@@ -111,4 +111,73 @@ class C9AnalyzerTest {
         // 单独 gmain（GLib 合法共存形态，calibration #9）不命中
         assertFalse(C9Analyzer.hasGlibPair(listOf("main", "gmain", "RenderThread")))
     }
+
+    // ---- D-Bus 握手候选端口（/proc/net/tcp 解析）----
+
+    /** 生成一行 /proc/net/tcp：地址 127.0.0.1:[port]，状态 [state]（0A = LISTEN，01 = ESTABLISHED）。 */
+    private fun tcpLine(port: Int, state: String = "0A") =
+        "   0: 0100007F:%04X 00000000:0000 $state 00000000:00000000 00:00000000 00000000 1000 0 12345".format(port)
+
+    @Test
+    fun dbusCandidates_defaultPortFirst_thenEphemeralListenersOnly() {
+        val lines = listOf(
+            "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode",
+            tcpLine(5555),                 // LISTEN，保留
+            tcpLine(8080, state = "01"),  // 已建立连接，不是监听端口
+            tcpLine(25),                   // LISTEN 但 <1024
+            tcpLine(C9Analyzer.FRIDA_DEFAULT_PORT), // 列表里已有默认端口 → 去重，不重复探
+        )
+        assertEquals(listOf(C9Analyzer.FRIDA_DEFAULT_PORT, 5555), C9Analyzer.dbusCandidatePorts(lines))
+    }
+
+    @Test
+    fun dbusCandidates_defaultPortSurvivesTheCap() {
+        // 监听端口多的设备：默认端口排末位会被上限截掉——最该探的端口反而探不到
+        val lines = List(C9Analyzer.MAX_DBUS_PROBE_PORTS + 5) { tcpLine(20_000 + it) }
+        val candidates = C9Analyzer.dbusCandidatePorts(lines)
+        assertEquals(C9Analyzer.MAX_DBUS_PROBE_PORTS, candidates.size)
+        assertEquals(C9Analyzer.FRIDA_DEFAULT_PORT, candidates.first())
+    }
+
+    @Test
+    fun dbusCandidates_unreadableProcNetFallsBackToTheDefaultPort() {
+        // API 28+：/proc/net/tcp 读不到（EACCES）→ 仅默认端口
+        assertEquals(listOf(27042), C9Analyzer.dbusCandidatePorts(emptyList()))
+        assertEquals(listOf(27042), C9Analyzer.dbusCandidatePorts(listOf("  sl  local_address rem_address   st")))
+        // 垃圾行不得抛出
+        assertEquals(listOf(27042), C9Analyzer.dbusCandidatePorts(listOf("header", "garbage", "", "a:b:c")))
+    }
+
+    // ---- D-Bus 认证应答判据（2026-12-15 按 frida 源码收紧）----
+
+    @Test
+    fun dbusReply_wholeRejectedLineListingAMechanism() {
+        // frida-server 所用 GDBus 认证状态机对裸 AUTH 的固定应答形态
+        assertTrue(C9Analyzer.isDBusAuthServerReply("REJECTED EXTERNAL DBUS_COOKIE_SHA1\r\n"))
+        assertTrue(C9Analyzer.isDBusAuthServerReply("REJECTED EXTERNAL ANONYMOUS\r\n"))
+        assertTrue(C9Analyzer.isDBusAuthServerReply("REJECTED EXTERNAL DBUS_COOKIE_SHA1 ANONYMOUS\r\n"))
+        // 同一次读里带后续行：只看首行
+        assertTrue(C9Analyzer.isDBusAuthServerReply("REJECTED EXTERNAL\r\nOK deadbeefdeadbeefdeadbeefdeadbeef\r\n"))
+        // 非标准机制名可以并列出现，但至少要有一个标准机制名
+        assertTrue(C9Analyzer.isDBusAuthServerReply("REJECTED ANONYMOUS CUSTOM_X1\r\n"))
+    }
+
+    @Test
+    fun dbusReply_anythingElseIsNotAFridaEndpoint() {
+        for (reply in listOf(
+            "REJECTED\r\n",                          // 没有机制列表
+            "REJECTED FOO BAR\r\n",                  // 没有任何标准机制名
+            "rejected external\r\n",                 // 大小写敏感
+            "ERROR \"Unknown command\"\r\n",         // GDBus 对无法解析的行的应答
+            "OK deadbeef\r\n",
+            "HTTP/1.1 400 Bad Request\r\nX-Auth: ANONYMOUS EXTERNAL\r\n", // 旧子串判据会误命中
+            "AUTH ANONYMOUS\r\n",
+            "xx REJECTED EXTERNAL\r\n",              // 不在行首
+            "REJECTED EXTERNAL\n",                   // 不是 CRLF 结尾的完整行
+            "REJECTED EXTERNAL DBUS-COOKIE\r\n",     // 机制名含非法字符
+            "",
+        )) {
+            assertFalse(C9Analyzer.isDBusAuthServerReply(reply), reply)
+        }
+    }
 }

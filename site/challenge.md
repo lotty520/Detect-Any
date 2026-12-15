@@ -6,7 +6,7 @@ This is the standing adversarial playground from the [pinned issue](https://gith
 
 ## How to participate
 
-1. Download the [latest APK](https://github.com/lotty520/Detect-Any/releases/latest) (Android 7.0+, no root needed, fully offline — installing it on a rooted device is fine)
+1. Download the [latest APK](https://github.com/lotty520/Detect-Any/releases/latest) (Android 7.0+, no root needed — L2 scans send no network traffic, so installing it on a rooted device is fine)
 2. Run an **L2 Full** scan
 3. Post a comment on [issue #1](https://github.com/lotty520/Detect-Any/issues/1) using the template: device/ROM, root solution, hiding stack + versions, manager visibility, L2 score + verdict, what it caught, what it missed (screenshots welcome)
 

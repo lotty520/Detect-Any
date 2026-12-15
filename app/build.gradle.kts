@@ -16,6 +16,16 @@ android {
         versionCode = 6
         versionName = "0.4.2"
 
+        // 特征热更新装配（2026-12-14 审计修复）：发布方经 Gradle 属性注入，缺省空 = 仅内置基线、不联网。
+        //   DA_SIGNATURE_PUBKEY_B64  ed25519 公钥（X.509 SubjectPublicKeyInfo 的 base64）；非空后签名导入/在线更新才可用
+        //   DA_SIGNATURE_UPDATE_URL  更新地址（HTTPS）：单份信封（SignedUpdate JSON）或索引（按版本列出各信封
+        //                            地址的 JSON 数组，设备只补拉缺失的版本——2026-12-15）；非空才在启动时后台刷新
+        val daPubkey = (project.findProperty("DA_SIGNATURE_PUBKEY_B64") as String?) ?: ""
+        val daUpdateUrl = (project.findProperty("DA_SIGNATURE_UPDATE_URL") as String?) ?: ""
+        fun quoted(v: String) = "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        buildConfigField("String", "DA_SIGNATURE_PUBKEY_B64", quoted(daPubkey))
+        buildConfigField("String", "DA_SIGNATURE_UPDATE_URL", quoted(daUpdateUrl))
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -60,6 +70,14 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    lint {
+        // 2026-12-14 审计修复：AGP 默认只分析 app 模块自身的源码，库模块（采集器/attestation…）
+        // 的 lint 结果不进入 :app:lintDebug——库里的 NewApi / MissingPermission error 从未被门禁
+        // 拦过（C5 signingInfo 在 API 24–27 崩、C11 缺权限、readNBytes 均属此类）。
+        // checkDependencies = true：依赖库随本任务一并分析，其 error 同样令门禁失败。
+        checkDependencies = true
     }
 }
 

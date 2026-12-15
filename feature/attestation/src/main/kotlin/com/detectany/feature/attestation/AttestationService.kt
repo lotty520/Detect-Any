@@ -19,7 +19,12 @@ class AttestationService(
 ) {
     sealed interface Outcome {
         /** 硬件可信 */
-        data class Trusted(val description: KeyDescriptionParser.KeyDescription, val findings: List<Finding>) : Outcome
+        data class Trusted(
+            val description: KeyDescriptionParser.KeyDescription,
+            val findings: List<Finding>,
+            /** 吊销检查实际依据的数据来源（2026-12-14：消费方必须能区分「已核未命中」与「没能检查」） */
+            val revocation: CrlStore.Revocation = CrlStore.Revocation(emptySet(), CrlStore.Source.UNAVAILABLE, "not checked"),
+        ) : Outcome
 
         /** 只采集不采信（first_api_level<26 / 软件链 / 不可用）——降级标注 */
         data class Degraded(val reason: String, val findings: List<Finding>) : Outcome
@@ -44,8 +49,11 @@ class AttestationService(
         val attested = client.attest()
             ?: return Outcome.Degraded("attestation unavailable (no keymaster or error)", emptyList())
         try {
-            val revoked = runCatching { crl.revokedSerials() }.getOrDefault(emptySet())
-            return when (val v = verifier.verify(attested.chain, attested.challenge, ownPackageName, revoked, AttestationVerifier.RkpPolicy(fal))) {
+            // 拉取失败不再静默退化成空集：来源随 Trusted 结果透传（UNAVAILABLE → 采集器标注降级）
+            val revocation = runCatching { crl.revocation() }.getOrElse {
+                CrlStore.Revocation(emptySet(), CrlStore.Source.UNAVAILABLE, "crl error (${it.javaClass.simpleName})")
+            }
+            return when (val v = verifier.verify(attested.chain, attested.challenge, ownPackageName, revocation.revokedSerials, AttestationVerifier.RkpPolicy(fal))) {
                 is AttestationVerifier.Verdict.Revoked -> Outcome.SpoofSuspected(
                     "revoked serial ${v.serialHex}",
                     listOf(
@@ -94,7 +102,7 @@ class AttestationService(
                             raw = emptyMap(),
                         )
                     }
-                    if (findings.isEmpty()) Outcome.Trusted(v.description, emptyList())
+                    if (findings.isEmpty()) Outcome.Trusted(v.description, emptyList(), revocation)
                     else Outcome.SpoofSuspected("cross-check anomalies: ${anomalies.size}", findings)
                 }
             }

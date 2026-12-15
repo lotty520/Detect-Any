@@ -11,6 +11,22 @@
 - Virtual Master `com.clone.android.dual.space`（Google Play）
 - 至此特征库 74 条；多开/虚拟化覆盖 8 族（v18 三族 + 本批四族 + HMA 间接）；容器进程内 TP（uid_mismatch/路径）待容器实测，装机面（C5）全部就绪
 
+## 2026-12-15 审计返修：设备验证清单（提交前必须补——当前只有主机侧验证）
+
+> 触发点：补齐 `INTERNET` / `ACCESS_NETWORK_STATE` 让三段此前恒失败的代码路径第一次真正生效；
+> Ed25519 验签由 JCA 换成 BouncyCastle。以下各项均无设备实证。
+
+- `SignatureVerifierDeviceTest`（新增）：设备上实际构造验签器 + RFC 8032 向量。原 JCA 实现在每台 Android 设备上构造即失败（平台 Conscrypt 无 Ed25519），主机测试却全绿
+- 热更新端到端：导入、重启恢复从没在设备上跑通过。自备 ed25519 密钥对，用 `-PDA_SIGNATURE_PUBKEY_B64` 构建；导入后杀进程重启，看 logcat `SIG` 的 `restored from disk`
+- 在线按序补齐：`DA_SIGNATURE_UPDATE_URL` 指向索引，设备停在落后两版的状态启动 → 应补到索引末尾版本，logcat 记 `Signatures updated …, 2 envelopes`
+- C9 `frida.dbus.port*`（B）真阳性：复用 2026-11-11 的 frida-server 17.26.2 模拟器环境（默认端口 27042）；改端口形态可沿用 P8 的 31337
+- C9 D-Bus 干净侧：全矩阵各跑一次 `scripts/fp_certify.sh`；API ≤27 镜像重点看多端口枚举（会对系统级监听端口逐个握手）
+- L3 吊销检查：联网 `crl=live` → 断网 `crl=snapshot` → 快照超龄或时钟回拨后 `crl=unavailable`
+- `attest.keybox_revoked`（A）真阳性：TrickyStore 实机——此前因吊销列表拉不到，该规则从未执行过
+- `network.vpn_active`：开启 VPN 后应产出、关闭后不产出
+- 32 位镜像 / 设备：L2 + `fp_certify.sh`（arm32 裸 syscall 修复后，C1/C2/C4/C8 的 svc 分支首次按设计工作）
+- API 24–27：C5 签名信息分支；设备测试全量 `connectedDebugAndroidTest`
+
 ## 2026-11-17 多开识别落地 + B6 尾巴闭环（P8）
 
 - **多开三防线**（COVERAGE 失实声称「C5 特征库覆盖 VMOS/Parallel Space」修正为真实覆盖）：①`virtual.clone_user(C)`——**原型验证推翻 999 假设**：P8 root 实造 CLONE profile（`pm create-user --user-type ...CLONE`）实测 userId=10 走普通序列，Type 字段才是真相 → 主判据改 API30+ user-type 语义（isProfile&&!isManagedProfile），999 仅 MIUI 老形态兜底；②`virtual.uid_mismatch(C)`（getPackagesForUid/cgroup 错位，容器 hook 路径后的补强）；③DB v18 三族多开工具（Dual Space/Parallel Space/VMOS——包名逐一 Play/官网实证）

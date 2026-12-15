@@ -65,8 +65,15 @@ class AppFingerprintCollector(
                     } else {
                         @Suppress("DEPRECATION") pm.getPackageInfo(name, PackageManager.GET_SIGNATURES)
                     }
-                    val cert = info.signingInfo?.apkContentsSigners?.firstOrNull()
-                        ?: @Suppress("DEPRECATION") info.signatures?.firstOrNull()
+                    // 2026-12-14 审计修复：取证书的两支必须彻底分开。原实现合流后无条件读
+                    // `info.signingInfo` —— 该字段 API 28 才有，低版本上直接字段访问抛
+                    // NoSuchFieldError，被下面的 runCatching 吞掉后整条查询返回 null：
+                    // API 24–27 上全部应用指纹（Magisk/KSU/APatch manager…）静默失效。
+                    val cert = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        info.signingInfo?.apkContentsSigners?.firstOrNull()
+                    } else {
+                        @Suppress("DEPRECATION") info.signatures?.firstOrNull()
+                    }
                     PackageHit(
                         installed = true,
                         certSha256Hex = cert?.let { sig ->

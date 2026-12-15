@@ -264,7 +264,7 @@
 | frida.maps_strings | /proc/self/maps 扫 frida-agent/linjector/gadget 模式 | B |
 | frida.thread_names | /proc/self/task/*/comm 扫 gum-js-loop/gmain/pool-frida | B |
 | frida.rwx_pages | 连续 RWX 匿名页 + Frida 典型布局 | B |
-| frida.dbus_port* | D-Bus AUTH 握手协议指纹 ⚠️ 端口枚举 API28+ 受 EACCES 门控（默认 27042 恒探测；多端口仅 root/旧版可达，改端口兜底=其余三防线） | B |
+| frida.dbus_port* | 对裸 AUTH 回整行 `REJECTED <机制列表>` 的 D-Bus 认证服务端——frida-server 所用 GDBus 认证状态机的固定应答（frida ≤16 与 17.x 同，源码取证 2026-12-15）；含 EXTERNAL / ANONYMOUS 字样的其它文本不算 ⚠️ 端口枚举 API28+ 受 EACCES 门控（默认 27042 恒探测且恒排候选首位；多端口仅 root/旧版可达，改端口兜底=其余三防线）。2026-12-14 起才在设备上真正生效（此前无 INTERNET），设备侧验证待补 | B |
 
 ---
 

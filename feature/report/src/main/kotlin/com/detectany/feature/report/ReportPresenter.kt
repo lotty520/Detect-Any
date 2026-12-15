@@ -44,7 +44,9 @@ object ReportPresenter {
         categories = report.verdict.categories.map { it.name },
         frameworkScores = report.verdict.frameworkScores,
         antiDetectPresent = report.verdict.antiDetectPresent,
-        findings = report.collectorResults.flatMap { r -> r.findings }.map { it.toView() },
+        // 2026-12-14 审计修复：管道外发现（selfguard 巡检）与采集器发现一并直译——
+        // 此前只进评分不进报告，A 级命中时页面仍显示「✓ Clean: no findings」
+        findings = (report.collectorResults.flatMap { r -> r.findings } + report.extraFindings).map { it.toView() },
         degradedCollectors = report.degradedCollectors.map { it.name },
         elapsedMs = report.elapsedMs,
     )
@@ -123,7 +125,7 @@ object ReportExporter {
         appVersion: String = "0.1.0",
         nowMs: Long = System.currentTimeMillis(),
     ): String {
-        val findings = report.collectorResults.flatMap { r -> r.findings }
+        val findings = report.collectorResults.flatMap { r -> r.findings } + report.extraFindings // 含 selfguard 巡检（与评分输入同集合）
         val model = ExportedReport(
             exportedAtMs = nowMs,
             appVersion = appVersion,

@@ -28,6 +28,7 @@
 | 检测项 | 级别 | 盲区说明 |
 |---|---|---|
 | frida.*（maps/thread/rwx/dbus） | B | 从未在装 Frida 的设备上正向验证——四防线仅有主机桩测试 |
+| frida.dbus.port*（B） | B | **设备上从未执行成功过**：2026-12-14 之前 app 无 INTERNET，回环 socket 也建不了（EACCES）；2026-11-11 的 frida-server 17.26.2 环境里命中的是 maps / 线程名（见上表）。补权限后首次生效——默认端口真阳性（可复用该环境）、改端口真阳性、干净侧（含 API ≤27 的多端口枚举）均待设备验证。应答判据 2026-12-15 按源码取证收紧为整行 `REJECTED <机制列表>`（frida-core 17.26.2 → Efni → frida-forks/glib `gdbusauth.c`）；主机侧握手脚本与应答判定由 InstrumentProbeDbusTest / C9AnalyzerTest 以回环假服务端固定 |
 | behavior.ksu_supercall / legacy_prctl | A/B | P8 是 APatch——KSU reboot 探针从未在 KSU 设备真命中 |
 | behavior.apatch_supercall | B | P8 superkey 未知——syscall45 HELLO 从未真响应验证 |
 | mem.known_path / injected_memfd / hidden_mapping / libart_cow / fd_data_adb | B/C | LSPosed/Zygisk 内存痕迹从未在真注入环境验证（P8 深隐藏不注入我进程） |
@@ -42,7 +43,8 @@
 | mount.overlay.* / source_magisk / debug_ramdisk / fstype_cross | B/C | Magisk 挂载形态从未在真 Magisk 设备验证（P8 是 susfs 全隐藏） |
 | fs.susfs | B | P8 的 susfs 隐藏了 /proc/filesystems——非隐藏 susfs 设备未测 |
 | speedhack.clock_drift | B | 干净侧漂移 0ms 已证；加速外挂真机未测 |
-| attest.cross.* / keybox_revoked / software_backed | A/B | ~~断链未接线~~ → **已接线（2026-11-12 审计修正：5ac1805 后 L3 实质判定，真机 TEE 已验）**；TP 侧对抗组（TrickyStore 实机）仍待补 |
+| attest.cross.* / software_backed | A/B | ~~断链未接线~~ → **已接线（2026-11-12 审计修正：5ac1805 后 L3 实质判定，真机 TEE 已验）**；TP 侧对抗组（TrickyStore 实机）仍待补 |
+| attest.keybox_revoked | A | **此前从未执行过**：app 未声明 INTERNET，吊销列表拉取恒 EACCES，被吞掉后按「列表为空」判 Trusted——「已核未命中」实为「没能检查」。2026-12-14 补权限 + TLS 钉根后才真正生效；真阳性（TrickyStore 实机）、L3 的 `crl=live`、离线快照降级均待设备验证 |
 
 ## 三、不可达 / 未接线 / 策展
 
@@ -50,7 +52,7 @@
 |---|---|---|
 | 策展（死探测为设计） | /data/adb 族路径 ×16 | **双锁实证（2026-11-11）**：stock Enforcing 下 SELinux MAC 拦截（root chmod 755 DAC 放行仍 EACCES——adb_data_file 域）；仅 permissive/定制 ROM/API≤8 可达。permissive 下六族全部真命中 |
 | 策展（历史版本） | path.debug_ramdisk.magisk（until v26.x） | 数据策展字段，v27+ 设备自然 miss |
-| 不可达 | frida.dbus 多端口枚举 | API28+ /proc/net/tcp EACCES（spec 已注明，27042 恒探测） |
+| 不可达 | frida.dbus 多端口枚举 | API28+ /proc/net/tcp EACCES（spec 已注明，27042 恒探测）；候选上限 20 且默认端口恒排首位（2026-12-15） |
 | 不可达 | sock.* 全部 6 条（现代设备） | /proc/net/unix 门控 DEGRADED；API≤8 或宽松环境可达 |
 | ~~未接线~~ 已接线（窄） | mount.too_clean / stdev_deviation | deviceBaselines 已有 2 条（TAS-AL00 / Pixel 8，v13 起）并接入 MountCollector——其余机型无基线时维持不判；st_dev 跨重启稳定性仍未验证（消费侧 C 级） |
 

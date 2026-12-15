@@ -17,6 +17,7 @@ import java.security.Signature
 import java.util.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** 任务 7.2/7.3 验证：证据回放与引擎输出一致 + 导出脱敏断言 + 导入等价在线更新。 */
@@ -76,6 +77,41 @@ class ReportTest {
     }
 
     @Test
+    fun extraFindingsAppearInPresenterAndExport() {
+        // 2026-12-14 审计修复：selfguard 等管道外发现只进评分不进报告 → A 级命中却显示「no findings」
+        val extra = Finding(
+            "selfguard.repackaged_signature", CollectorId.C7_CODE_INTEGRITY, Confidence.A, Finding.Category.REPACKAGED,
+            null, "APK signature digest mismatch (repackaged)", emptyMap(),
+        )
+        val report = DetectionEngine(listOf(FixedCollector()), RulesEngine(BundledRuleSet.ruleSet))
+            .scan(ScanInput(ScanTier.L2, 35, 35, "6.1.75", "arm64-v8a"), extraFindings = listOf(extra))
+        assertTrue(report.verdict.conclusive)
+
+        val model = ReportPresenter.present(report)
+        assertEquals(3, model.findings.size, "采集器发现 + 管道外发现")
+        assertEquals("selfguard.repackaged_signature", model.findings.last().ruleId)
+        assertEquals("STRONG", model.findings.last().confidenceLabel)
+        assertEquals(report.verdict.evidenceVector.size, model.findings.map { it.ruleId }.distinct().size)
+
+        val back = kotlinx.serialization.json.Json.decodeFromString(
+            ReportExporter.ExportedReport.serializer(), ReportExporter.export(report, nowMs = 1L),
+        )
+        assertEquals(3, back.findings.size, "导出与呈现同集合")
+        assertEquals("selfguard.repackaged_signature", back.findings.last().ruleId)
+        assertEquals("A", back.findings.last().confidence)
+    }
+
+    @Test
+    fun noExtraFindingsKeepsReportIdenticalToCollectorOutput() {
+        val report = engineReport()
+        assertTrue(report.extraFindings.isEmpty())
+        assertEquals(
+            report.collectorResults.flatMap { it.findings }.map { it.ruleId },
+            ReportPresenter.present(report).findings.map { it.ruleId },
+        )
+    }
+
+    @Test
     fun signatureImportEquivalentToOnlineApply() {
         val (pub, priv) = run {
             val kp = KeyPairGenerator.getInstance("Ed25519").genKeyPair()
@@ -103,5 +139,50 @@ class ReportTest {
         val store = SignatureStore(verifier = null)
         val r = SignatureImport(store).import("{ not json")
         assertTrue(r is SignatureImport.Result.Rejected)
+    }
+
+    @Test
+    fun signatureImportAllAppliesEnvelopesInOrderAndStopsAtFirstRejection() {
+        // 2026-12-15：在线通道按序补齐——设备落后几版时把错过的增量逐份装上
+        val kp = KeyPairGenerator.getInstance("Ed25519").genKeyPair()
+        val pub = Base64.getEncoder().encodeToString(kp.public.encoded)
+        val priv = kp.private
+        val base = BundledSignatureDb.db.version
+        val json = BundledSignatureDb.json
+
+        fun delta(version: Long, baseVersion: Long?): String {
+            val db = com.detectany.data.signature.SignatureDb(
+                version = version,
+                paths = listOf(
+                    com.detectany.data.signature.SignatureDb.PathEntry("path.chain_$version", "/data/adb/chain_$version", null, "C", "ROOT_USERSPACE"),
+                ),
+            )
+            val signature = Signature.getInstance("Ed25519").apply {
+                initSign(priv)
+                update(com.detectany.data.signature.UpdateCodec.payloadBytes(db))
+            }
+            val envelope = com.detectany.data.signature.SignedUpdate(version, baseVersion, db, Base64.getEncoder().encodeToString(signature.sign()))
+            return json.encodeToString(com.detectany.data.signature.SignedUpdate.serializer(), envelope)
+        }
+
+        // 设备在内置基线上，落后三版：三份连续增量按序装载
+        val store = SignatureStore(verifier = com.detectany.data.signature.SignatureVerifier(pub))
+        val caughtUp = SignatureImport(store).importAll(listOf(delta(base + 1, base), delta(base + 2, base + 1), delta(base + 3, base + 2)))
+        assertEquals(listOf(base + 1, base + 2, base + 3), caughtUp.appliedVersions)
+        assertNull(caughtUp.stopReason)
+        assertEquals(base + 3, store.current().version)
+
+        // 中间一份被篡改：停在那里，其后不再装载；之前的保留
+        val fresh = SignatureStore(verifier = com.detectany.data.signature.SignatureVerifier(pub))
+        val stopped = SignatureImport(fresh).importAll(
+            listOf(
+                delta(base + 1, base),
+                delta(base + 2, base + 1).replace("chain_${base + 2}", "tampered"),
+                delta(base + 3, base + 2),
+            ),
+        )
+        assertEquals(listOf(base + 1), stopped.appliedVersions)
+        assertTrue(stopped.stopReason.orEmpty().contains("signature"), stopped.stopReason)
+        assertEquals(base + 1, fresh.current().version)
     }
 }

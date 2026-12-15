@@ -25,7 +25,7 @@ jobs:
         run: ./gradlew :app:assembleDebug
 
       - name: Host unit tests (all modules)
-        # 根任务 `test` 是空操作（无聚合配置）——必须显式枚举模块（2026-11-13 实证）
+        # 显式枚举模块（与不带冒号的 `./gradlew test` 等价，2026-12-15 实测；⚠️ 带冒号的 `:test` 只匹配根项目且该任务不存在，会报错）
         run: ./gradlew $(grep -o 'include(":[^"]*")' settings.gradle.kts | sed 's/include("://;s/")//' | sed 's/$/:test/' | tr '\n' ' ')
 
       - name: Android Lint (NewApi = 0 enforced)

@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/lotty520/Detect-Any/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/lotty520/Detect-Any?style=social)](https://github.com/lotty520/Detect-Any)
 
-Android 7.0+ · no root required · scan runs fully offline · Apache-2.0
+Android 7.0+ · no root required · L1/L2 scans send no network traffic · Apache-2.0
 
 ---
 

@@ -4,6 +4,20 @@
     <!-- G5：系统录屏回调（API 34+ 安装时权限；低版本自动忽略） -->
     <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
 
+    <!-- 2026-12-14 审计修复：此前两项均未声明——
+         INTERNET 缺失使 C13 的 keybox 吊销列表拉取（L3，android.googleapis.com）从未成功过，
+         每次 EACCES 被 runCatching 吞掉后按「吊销列表为空」继续判定；
+         ACCESS_NETWORK_STATE 缺失使 C11 的 ConnectivityManager.activeNetwork 抛 SecurityException，
+         network.vpn_active 探针恒不触发。两者均为普通权限（无运行时弹窗）。
+         联网面（三处，另见 docs/RUNBOOK.md「联网面与权限」）：
+           1. L3 拉取 Google 吊销列表（TLS 钉 GTS 根，离线走快照）；
+           2. 特征在线更新——仅当构建配置了 DA_SIGNATURE_UPDATE_URL，每进程启动后一次；
+           3. C9 的 D-Bus 握手探测只连本机回环（127.0.0.1，流量不出设备）——回环 socket 同受
+              INTERNET 管辖，补权限后该探测才第一次真正生效。
+         除此之外 L1/L2 不联网。 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
     <!-- C5 应用指纹：声明式枚举（specs：不申报 QUERY_ALL_PACKAGES） -->
     <queries>
         <package android:name="com.topjohnwu.magisk" />

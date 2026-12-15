@@ -63,10 +63,10 @@ enum class Confidence { A(40), B(15), C(5) }
 
 ```bash
 ./gradlew assembleDebug                        # Build debug APK
-./gradlew $(grep -o 'include(":[^"]*")' settings.gradle.kts | sed 's/include("://;s/")//' | sed 's/$/:test/' | tr '\n' ' ')   # 全模块 host 测试（⚠️ 根任务 `test` 是空操作——2026-11-13 实证，必须显式列模块）
+./gradlew $(grep -o 'include(":[^"]*")' settings.gradle.kts | sed 's/include("://;s/")//' | sed 's/$/:test/' | tr '\n' ' ')   # 全模块 host 测试（与 CI 同形的显式枚举；不带冒号的 `./gradlew test` 等价——2026-12-15 实测 336 例全过。⚠️ 带冒号的 `:test` 只匹配根项目且该任务不存在，会报错）
 ./gradlew :app:connectedDebugAndroidTest      # Device tests (23 per device)
 ./gradlew :app:verify16kAlignment             # 16KB page alignment gate (MUST pass)
-./gradlew :app:lintDebug                      # Android Lint (NewApi=0 强制；2026-11-10 审计实证抓到 API 24-27 启动崩溃)
+./gradlew :app:lintDebug                      # Android Lint (NewApi=0 强制；2026-11-10 审计实证抓到 API 24-27 启动崩溃；2026-12-14 起 `lint.checkDependencies=true`——库模块的 error 同样拦门，此前采集器/attestation 库里的 NewApi 从不进报告)
 ```
 
 **Prerequisites**: JDK 17+, Android SDK (API 35), NDK 25.2+, CMake 3.22+
@@ -165,6 +165,7 @@ adb -s emulator-5554 shell cat /sdcard/verify.xml
 | 5 个 properties 主机单测 UnsatisfiedLinkError（被 -x 排除掩盖 2 天） | v6 把 PropJni.propGet 内联进纯 Kotlin 的 PropertyAnalyzer，破坏主机可测性；模块被排除后真回归无人察觉 | 2026-11-10 审计修复：native 直读改注入式（directRead 参数）；教训——**给模块加测试排除时要设定期复检点，排除不是永久豁免** |
 | 干净华为真机 58 分误定性（PIF build_pair×3 B 级假阳性） | 华为出厂 bootimage.build.tags=dev-keys vs 主指纹 release-keys、bootimage fingerprint 为 generic_a15 模板、vendor.product.* 全空——六对成对属性全部存在 OEM 出厂合法不一致；原 B 级仅在 Pixel 验证属验证面不足 | 2026-11-11 修复：六对全部降 C（PIF 定性改由 verified_boot_lie A 级承担）；华为系统无障碍入白名单（distributedpasteboard 拖拽服务）。教训——**OEM 属性形态必须在多厂商矩阵验证后才能定 B 级** |
 | 干净小米 Android 16 真机 98 分误定性（mount.overlay B×24 + mem.hidden_mapping B×12） | ① HyperOS 出厂用 overlayfs 定制 /product、/oem、/system 系目录，「fstype=overlay 即 B」未区分 OEM 形态；② C6 先读 maps 后读 solist，两快照之间 Adreno 图形栈 dlopen →「链表有 maps 无」竞态（diag 单独跑 uncovered=0 实证） | 2026-11-12 修复：① overlay 判定改 upperdir/workdir 含 /data/adb（模块物理指纹）才 B，OEM 定制区不产出、其余降 C；② solist 快移到 maps 快照之前（顺序方向决定竞态开闭，真抹除检测能力不变）；③ solist 输出改首个 allocatable 段真实映射地址。教训——**OEM 挂载形态必须矩阵验证后才能定 B；快照类交叉检查的读取顺序是正确性的一部分** |
+| 热更新通道在设备上从未可用，而主机测试全绿 | `SignatureVerifier` 用 JCA 算法名查找（`KeyFactory.getInstance("Ed25519")`），Android 平台的 Conscrypt 没有 Ed25519——构造即抛 `NoSuchAlgorithmException`，被 `runCatching` 吞成「通道未配置」。主机全绿只因桌面 JDK 自带 SunEC。同批发现：C9 D-Bus 探测与 CRL 拉取因缺 `INTERNET` 在设备上从未执行过（回环 socket 同受该权限管辖），补权限后才首次生效 | 2026-12-15 修复：验签改 BouncyCastle 轻量 API + 设备测试 `SignatureVerifierDeviceTest`；纯 JVM 模块加 API 等级守卫 `JvmModuleApiGuardTest`（这些模块不过 Android lint）。教训——**主机单测通过 ≠ 设备上能跑：JCA 算法、JDK 类、权限都要有设备侧实证；新增权限会点亮此前恒失败的代码路径，须按探针变更做干净环境验证** |
 
 ### Principle: false negatives are recoverable, false positives destroy trust
 
@@ -183,6 +184,9 @@ When uncertain about a detection signal's reliability:
 4. **APK-embedded native libs**: `extractNativeLibs=false` is the default; `locateOwnLib()` must handle this (solist approach, not maps phdr voting)
 5. **Seccomp on Android 8+**: Unlisted syscalls get SIGSYS (process kill), not ENOSYS; all raw syscalls must go through the guard
 6. **Conscrypt removed**: `conscrypt-android` 2.5.2 has 4KB-aligned .so; Android 7 TLS 1.3 uses GMS provider instead
+7. **Platform JCA has no Ed25519**: never resolve Ed25519 by JCA algorithm name — it works on desktop JDK and throws `NoSuchAlgorithmException` on every Android device. Use the BouncyCastle lightweight API (`org.bouncycastle.math.ec.rfc8032.Ed25519`; bcprov is already a dependency of `data/signature`)
+8. **Pure-JVM modules get no Android lint**: `core/*`, `data/*`, `feature/report`, `compat/platform` — JDK classes newer than API 24 (the JDK Base64 / `java.time` / `java.nio.file`) fail on device with `NoClassDefFoundError` and nothing reports it. `JvmModuleApiGuardTest` scans for them; keep the denylist current
+9. **Loopback sockets need `INTERNET` too**: any probe that opens a `Socket` is dead code until the permission is declared — and adding the permission makes it live for the first time, which counts as a probe change under the verification protocol
 
 ---
 

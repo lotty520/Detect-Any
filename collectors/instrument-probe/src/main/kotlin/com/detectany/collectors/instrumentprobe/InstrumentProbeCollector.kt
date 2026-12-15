@@ -26,6 +26,12 @@ import java.net.Socket
 class InstrumentProbeCollector(
     private val mapsLines: () -> List<String> = { com.detectany.core.nativeplatform.ProcSelfReads.readLines("/proc/self/maps") },
     private val threadComms: () -> List<String> = { com.detectany.core.nativeplatform.ProcSelfReads.threadComms() },
+    /** D-Bus 握手候选端口（见 [C9Analyzer.dbusCandidatePorts]）。读取源经构造参数注入，主机单测可注入桩。 */
+    private val dbusPorts: () -> List<Int> = {
+        C9Analyzer.dbusCandidatePorts(runCatching { File("/proc/net/tcp").readLines() }.getOrDefault(emptyList()))
+    },
+    /** 单个端口的连接 / 读超时，毫秒（calibration #7）；测试放宽。 */
+    private val dbusTimeoutMs: Int = 5,
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C9_INSTRUMENTATION
@@ -173,14 +179,17 @@ class InstrumentProbeCollector(
         } else emptyList()
     }
 
-    // ---- D-Bus 协议探测（限 /proc/net/tcp LISTEN 端口，calibration #7） ----
+    // ---- D-Bus 协议探测（calibration #7）----
+    // 候选端口见 C9Analyzer.dbusCandidatePorts：默认端口 27042 + /proc/net/tcp 里的系统级 LISTEN 端口。
+    // 平台边界（2026-11-10 审计实证）：API 28+ 未特权进程读 /proc/net/tcp 为 EACCES → 收敛为仅 27042；
+    // 改端口 Frida 由 maps/线程名/RWX 三防线兜底（spec 已注明门控）。
+    // 2026-12-15：app 补上 INTERNET 之前这段从未能建连（Socket() 构造即 EACCES）——本探测是从
+    // 2026-12-14 起才真正生效的；应答判据已按 frida 源码收紧（C9Analyzer.isDBusAuthServerReply），
+    // 设备侧真阳性 / 误报验证仍待补（docs/DETECTION_ACCURACY.md）。
 
     private fun probeDbusPorts(): List<Finding> {
-        // 解析 /proc/net/tcp 获取本进程可访问的 LISTEN 端口
-        val listenPorts = parseListenPorts()
         val findings = mutableListOf<Finding>()
-
-        for (port in listenPorts) {
+        for (port in runCatching { dbusPorts() }.getOrDefault(emptyList())) {
             if (isFridaDbusEndpoint(port)) {
                 findings += Finding(
                     ruleId = "frida.dbus.port$port",
@@ -197,39 +206,22 @@ class InstrumentProbeCollector(
         return findings
     }
 
-    private fun parseListenPorts(): List<Int> {
-        val ports = mutableListOf<Int>()
-        // 仅取 /proc/net/tcp 中 LISTEN (0A) 状态的端口。
-        // 平台边界（2026-11-10 审计实证）：API 28+ 未特权进程读 /proc/net/tcp 为
-        // EACCES → runCatching 吞掉后端口列表为空，探测收敛为 27042 兜底。
-        // 改端口 Frida 由 maps/线程名/RWX 三防线兜底（spec 已注明门控）。
-        runCatching {
-            File("/proc/net/tcp").readLines().drop(1).forEach { line ->
-                val fields = line.trim().split(Regex("\\s+"))
-                if (fields.size > 3 && fields[3] == "0A") { // TCP_LISTEN
-                    val portHex = fields[1].split(":").getOrNull(1)
-                    portHex?.toIntOrNull(16)?.let { ports.add(it) }
-                }
-            }
-        }
-        // 加上 Frida 默认端口
-        if (27042 !in ports) ports.add(27042)
-        return ports.filter { it in 1024..65535 }.take(20) // 限制最多 20 个端口（时延控制）
-    }
-
+    /**
+     * 发送 D-Bus 认证握手的起步行（NUL + 不带机制的 AUTH）并读应答，判据见
+     * [C9Analyzer.isDBusAuthServerReply]：一整行 `REJECTED <机制列表>`——frida-server 所用 GDBus
+     * 认证状态机对裸 AUTH 的固定应答（源码取证，frida ≤16 与 17.x 同）。命中定 B（需第二域共振）。
+     * 读超时保持 calibration #7 的 5ms；真阳性不命中时先查它。
+     */
     private fun isFridaDbusEndpoint(port: Int): Boolean = runCatching {
         Socket().use { socket ->
-            socket.soTimeout = 5 // 5ms connect timeout（calibration #7）
-            socket.connect(InetSocketAddress("127.0.0.1", port), 5)
+            socket.soTimeout = dbusTimeoutMs
+            socket.connect(InetSocketAddress("127.0.0.1", port), dbusTimeoutMs)
             // 发送 D-Bus AUTH 握手
             socket.getOutputStream().write(byteArrayOf(0) + "AUTH\r\n".toByteArray())
             socket.getOutputStream().flush()
-            // 读取响应——Frida 响应含 "REJECT" 或特定 D-Bus 错误模式
-            val buf = ByteArray(64)
+            val buf = ByteArray(128)
             val n = socket.getInputStream().read(buf)
-            n > 0 && String(buf, 0, n, Charsets.ISO_8859_1).let {
-                it.contains("EXTERNAL") || it.contains("ANONYMOUS") || it.contains("REJECTEXTERNAL")
-            }
+            n > 0 && C9Analyzer.isDBusAuthServerReply(String(buf, 0, n, Charsets.ISO_8859_1))
         }
     }.getOrDefault(false)
 }

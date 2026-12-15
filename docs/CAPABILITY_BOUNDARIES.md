@@ -9,7 +9,7 @@
 |---|---|---|
 | **KPM（内核补丁模块）存在性** | KPM 为纯内核态 ELF，加载/控制全部经 supercall（需 superkey），无用户态进程与驻留文件。公开文献不存在用户态 KPM 检测器 | C9 硬件证明（TrickyStore 类伪造会被证明链交叉捕获）；KPM 本体不做任何检出承诺 |
 | **susfs 完整配置下的部分静态痕迹** | susfs 的 sus_path/sus_mount/sus_kstat 可对非 SU 进程隐藏挂载与统计字段 | 三路一致性残差（libc vs svc 的 stat/statfs 字段级发散 → `mount.fstype_cross`）、挂载数基线偏离（`mount.too_clean`）、证明交叉。验收按对抗组「组合风险分捕获 ≥85%」口径，非单信号 100% |
-| **Play Integrity / 服务端图谱联合判定（L3 完整形态）** | 属 Phase 2 服务端（keybox 复用图谱、Integrity 解码通道） | 当前 C9 离线校验（双根锚定 + CRL + 字段交叉）已可用；服务端装配后升级 |
+| **Play Integrity / 服务端图谱联合判定（L3 完整形态）** | 属 Phase 2 服务端（keybox 复用图谱、Integrity 解码通道） | 当前 C13 本地校验已可用：双根锚定与字段交叉离线成立；CRL 吊销检查需联网或 ≤7 天的本地快照，否则标注降级（不计分）；服务端装配后升级 |
 | **redroid 类自托管容器农场（GitHub 活跃）** | LXC 容器跑完整 Android 系统：属性/构建指纹为真实形态，直通宿主外设时传感器节律也真实——与高端云手机同一客户端边界 | 虚拟外设形态可由 C 级合围（sensor rhythm B + battery cross-layer + SIM absent）；真实直通需服务端。2026-11-12 GitHub 审计点名 |
 
 ## 检出的概率性本质
@@ -27,12 +27,19 @@
 | Android 7（first_api_level < 26） | key attestation API 可用但硬件链不保证 → 只采集不采信，本地信号兜底（specs/attestation-verify「设备等级降级」） |
 | Android 10+ / 现代 targetSdk | /proc/net/unix EACCES → C4 透明降级（ProbeCap 门控），不产生误报 |
 | seccomp（Android 8+） | reboot 探针 fork 隔离执行；SIGSYS 死亡 = 不可判定而非证据 |
-| 未装配真实 Google 双根 PEM | C9 验证走 Degraded（不采信），绝不误报 Spoof |
+| 未装配真实 Google 双根 PEM | C13 验证走 Degraded（不采信），绝不误报 Spoof |
+| 无网络 / Google 吊销端点不可达 | C13 的吊销检查退到本地快照（≤7 天）；无有效快照则该采集器标注降级（`crl=unavailable`）——链校验结论本身不变，不计分 |
+| 吊销快照未签名 | `crl/status.json` 在 app 私有目录：root 可植入条目（让本机序列号「命中」）或删除（→ `crl=unavailable`）。前者只影响被 root 的设备自身；快照超 7 天、或系统时钟被回拨到保存时刻之前，一律不采用 |
+| 特征热更新（可选通道） | 公钥未配置 = 仅内置基线；验签为 BouncyCastle Ed25519（不依赖平台 JCA）。更新索引不被信任（只用于导航：信封地址须与索引同协议 / 主机 / 端口，每份信封各自验签，单次最多补 32 份）。落盘的信封链对 root 可写：可删除（回退基线）或截短成更旧但签名有效的序列；纯增量链超过 4MB 读盘上限后整链被弃——运营须定期发全量信封 |
+| C9 D-Bus 握手探测 | 判据是「端口上有 D-Bus 认证服务端」（整行 `REJECTED <机制列表>`，frida 源码取证），不是 Frida 独占指纹；2026-12-14 起才在设备上真正生效（此前无 INTERNET，回环 socket 建不了），设备侧真阳性 / 误报验证待补（DETECTION_ACCURACY） |
+| 系统信任库被植入第三方 CA | 吊销列表端点 TLS 钉 Google 自有根（GTS Root R1–R4）：握手失败 → 同上降级，不采用被中间人的列表。代价：Google 更换根密钥后需随版本更新 pin |
+| 单个采集器卡死 | 引擎单采集器预算（默认 10s）：逾期即降级（不计分），其余采集器结果保留；逾期本身不是证据。超时后的换池推迟到在途扫描收尾，不打断并发扫描 |
 | 发布构建未替换 XOR 常量 | 自保护签名/CRC 校验在 debug 构建以当前构建实测值为预期（机制由专项冒烟覆盖） |
 
 ## 合规
 
 - 应用枚举走 `<queries>` 声明式（不申报 QUERY_ALL_PACKAGES）。
+- 联网面：L1/L2 扫描不访问外网（C9 的 D-Bus 握手探测只连本机回环，流量不出设备）；L3 仅访问 Google 的 keybox 吊销列表端点（TLS 钉 GTS 根，主机写死）；特征在线更新仅在发布方配置地址时每进程启动后访问一次；无遥测、无设备标识上行。
 - 出端数据最小化：属性键仅哈希形态、值脱敏截断（`Redactor`）。
 - 遥测默认关闭；FP 申诉样本经结构化导出（ReportExporter）人工回传。
 

@@ -44,4 +44,51 @@ object C9Analyzer {
     /** GLib 运行时指纹：gmain 与 gdbus 线程共存。 */
     fun hasGlibPair(threadComms: List<String>): Boolean =
         threadComms.any { it == "gmain" } && threadComms.any { it == "gdbus" }
+
+    /** Frida 默认监听端口。 */
+    const val FRIDA_DEFAULT_PORT = 27042
+
+    /** D-Bus 握手候选端口上限（时延控制：每个端口至多 5ms 连接 + 5ms 读）。 */
+    const val MAX_DBUS_PROBE_PORTS = 20
+
+    /**
+     * D-Bus 握手候选端口（calibration #7）：默认端口恒在首位，其后是 /proc/net/tcp 里系统级的
+     * LISTEN 端口（≥1024），总量上限 [MAX_DBUS_PROBE_PORTS]。默认端口排首位是因为上限截断——
+     * 监听端口多的设备上排末位会被截掉，最该探的端口反而探不到（2026-12-15 审计返修）。
+     * [procNetTcp] 为文件全部行（含表头）。
+     */
+    fun dbusCandidatePorts(procNetTcp: List<String>): List<Int> {
+        val listening = procNetTcp.drop(1).mapNotNull { line ->
+            val fields = line.trim().split(Regex("\\s+"))
+            if (fields.size <= 3 || fields[3] != "0A") return@mapNotNull null // 仅 TCP_LISTEN
+            fields[1].split(":").getOrNull(1)?.toIntOrNull(16)
+        }
+        return (listOf(FRIDA_DEFAULT_PORT) + listening)
+            .filter { it in 1024..65535 }
+            .distinct()
+            .take(MAX_DBUS_PROBE_PORTS)
+    }
+
+    /** D-Bus 认证的标准机制名（协议层固定）。 */
+    private val KNOWN_DBUS_MECHANISMS = setOf("EXTERNAL", "DBUS_COOKIE_SHA1", "ANONYMOUS")
+
+    private val DBUS_REJECTED_LINE = Regex("^REJECTED(?: [A-Z0-9_]+)+\r\n")
+
+    /**
+     * D-Bus 认证服务端对裸 `AUTH` 的应答判据（2026-12-15 按源码取证收紧）。
+     *
+     * 应答必须是一整行 `REJECTED <机制1> <机制2> …\r\n`，且至少列出一个标准机制名：
+     * - frida-server（GLib 时代的 ≤16.x、Efni 时代的 17.x）都把入站连接交给 GDBus 的认证状态机，
+     *   对裸 AUTH 回「REJECTED + 受支持机制名列表 + CRLF」（frida-forks/glib 的 `gio/gdbusauth.c`，
+     *   SERVER_STATE_WAITING_FOR_AUTH 分支；Efni 固定该分支于 c0b58a6）；
+     * - 机制名属于协议层，改名壳改不动——改了自家客户端就连不上。
+     * 原判据是「前 64 字节里含 EXTERNAL / ANONYMOUS 子串」：任何恰好带这些大写词的文本都会命中。
+     *
+     * 命中只说明端口上有 D-Bus 认证服务端。Android 上没有系统级 D-Bus，回环 TCP 上出现它基本就是
+     * frida-server 一族——强指示而非独占指纹，故定 B。
+     */
+    fun isDBusAuthServerReply(reply: String): Boolean {
+        if (!DBUS_REJECTED_LINE.containsMatchIn(reply)) return false
+        return reply.substringAfter("REJECTED ").substringBefore("\r\n").split(' ').any { it in KNOWN_DBUS_MECHANISMS }
+    }
 }

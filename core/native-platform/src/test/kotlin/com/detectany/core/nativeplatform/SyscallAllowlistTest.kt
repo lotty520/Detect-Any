@@ -19,7 +19,39 @@ class SyscallAllowlistTest {
 
     @Test
     fun arm32AllowlistMatchesDocumentedNrs() {
-        assertEquals(setOf(322L, 6L, 300L, 334L, 266L, 88L, 172L, 26L, 46L), SyscallAllowlist.ARM32)
+        // ARM EABI（asm/unistd-eabi.h）：openat/close/fstatat64/faccessat + statfs64/reboot/prctl/ptrace
+        assertEquals(setOf(322L, 6L, 327L, 334L, 266L, 88L, 172L, 26L), SyscallAllowlist.ARM32)
+    }
+
+    @Test
+    fun arm32NumbersAreEabiNotCopiedFromArm64() {
+        // 2026-12-14 审计修复钉子（名值取自 NDK arm-linux-androideabi/asm/unistd-eabi.h）：
+        // 两架构同义调用不同号，照抄 arm64 数值会落到 ARM EABI 的另一个系统调用上——
+        // 例如 45 在 arm64 是 supercall(truncate)、在 ARM EABI 是 brk；46 是 setgid。
+        assertTrue(327L in SyscallAllowlist.ARM32, "fstatat64 在 ARM EABI 是 327")
+        assertEquals(emptySet<Long>(), SyscallAllowlist.ARM64 intersect SyscallAllowlist.ARM32, "两架构零同号（连 close 都是 57 vs 6）")
+        // arm64 探针号在 ARM EABI 的真实语义（全部不得出现在 arm32 白名单）
+        val eabiMeaningOfArm64Nrs = mapOf(
+            45L to "brk",
+            43L to "times",
+            142L to "_newselect",
+            167L to "undefined",
+            117L to "undefined",
+            48L to "undefined",
+            56L to "undefined",
+            57L to "setpgid",
+            79L to "settimeofday",
+        )
+        eabiMeaningOfArm64Nrs.forEach { (nr, name) ->
+            assertFalse(nr in SyscallAllowlist.ARM32, "arm64 号 $nr 在 ARM EABI 是 $name，不得进入 arm32 白名单")
+        }
+    }
+
+    @Test
+    fun historicalWrongArm32NumbersNeverReturn() {
+        // 300 = __NR_semctl（曾冒充 fstatat64）；46 = __NR_setgid（曾冒充 APatch supercall）
+        assertTrue(SyscallAllowlist.ARM32_FORBIDDEN.none { it in SyscallAllowlist.ARM32 })
+        assertEquals(setOf(300L, 46L), SyscallAllowlist.ARM32_FORBIDDEN)
     }
 
     @Test
@@ -32,8 +64,9 @@ class SyscallAllowlistTest {
 
     @Test
     fun allowlistsContainOnlyTheDocumentedSet() {
-        // 三路 diff 最小集(4) + 显式探针号(5: statfs/reboot/prctl/ptrace/supercall)
-        assertTrue(SyscallAllowlist.ARM64.size == 9 && SyscallAllowlist.ARM32.size == 9)
+        // arm64：三路 diff 最小集(4) + 显式探针号(5: statfs/reboot/prctl/ptrace/supercall)
+        // arm32：同族 8 个（无 supercall——KernelPatch 仅支持 arm64，32 位进程到不了该 hook）
+        assertTrue(SyscallAllowlist.ARM64.size == 9 && SyscallAllowlist.ARM32.size == 8)
     }
 
     @Test

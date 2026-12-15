@@ -50,7 +50,8 @@ class MainActivity : ComponentActivity() {
         // 显式 edge-to-edge + 让 M3 Scaffold/TopAppBar/NavigationBar 各自消费 insets
         // （跨版本一致行为：模拟器 35 与华为 31 均正常）
         this.enableEdgeToEdge()
-        val orchestrator = ScanOrchestrator(applicationContext)
+        // Application 级单例：Activity 重建不得重建（见 DetectAnyApp.scanOrchestrator）
+        val orchestrator = (application as? DetectAnyApp)?.scanOrchestrator ?: ScanOrchestrator(applicationContext)
         // Debug 专用扫描触发钩子：虚拟屏等场景 UI 输入注入不可达（input -d 对
         // scrcpy 虚拟屏结构性失效，双设备实证）——shell 可广播触发引擎路径。
         // 仅 debug 构建注册（BuildConfig.DEBUG），release 零表面。

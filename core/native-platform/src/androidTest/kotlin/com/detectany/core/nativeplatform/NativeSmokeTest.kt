@@ -51,7 +51,7 @@ class NativeSmokeTest {
     @Test
     fun syscallGuardRejectsForeignNr() {
         val arm64 = android.os.Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a"
-        val allowedNr = if (arm64) 79L else 300L  // newfstatat / fstatat64
+        val allowedNr = if (arm64) 79L else 327L  // newfstatat / fstatat64（ARM EABI 327；原 300 是 semctl）
         val statxNr = if (arm64) 291L else 397L
         assertTrue(SyscallJni.svcNrAllowed(allowedNr))
         assertTrue("statx 必须被 native 守卫拒绝", !SyscallJni.svcNrAllowed(statxNr))

@@ -112,7 +112,7 @@ class ScreenShareCollector(
         return findings
     }
 
-    // ---- 系统级录制状态（G5，API 34+；状态由 ScreenRecordingMonitor 持有） ----
+    // ---- 系统级录制状态（G5，API 35+；状态由 ScreenRecordingMonitor 持有） ----
 
     private fun checkScreenRecordingState(): List<Finding> {
         // null=未知（未注册/能力缺失）→ 不产出；true=系统确认本应用画面正被录制

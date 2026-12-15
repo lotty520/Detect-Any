@@ -358,7 +358,9 @@ class VirtualEnvCollector(
         val um = runCatching { context.getSystemService(android.os.UserManager::class.java) }.getOrNull()
         val ctx: ContainerMatching.UserContext = if (android.os.Build.VERSION.SDK_INT >= 30 && um != null) {
             ContainerMatching.classifyProfile(
-                isProfile = runCatching { um.isProfile }.getOrNull(),
+                // isProfile 为 API 33+：30–32 上此前靠 runCatching 吞 NoSuchMethodError 得 null → 数值兜底。
+                // 行为不变；2026-12-14 lint 门禁覆盖库模块后改为显式分派
+                isProfile = if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { um.isProfile }.getOrNull() else null,
                 isManagedProfile = runCatching { um.isManagedProfile }.getOrNull(),
             ) ?: ContainerMatching.classifyUser(userId)
         } else {

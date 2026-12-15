@@ -64,11 +64,28 @@ class SignatureStoreTest {
     fun goodUpdateAppliesImmediately() {
         val (pub, priv) = keyPair()
         val store = SignatureStore(verifier = SignatureVerifier(pub))
-        val newDb = store.current().copy(version = 5)
+        // 信封约定（2026-12-14）：version == payload.version——版本号在签名覆盖范围内
+        val newDb = store.current().copy(version = base + 1)
         val update = SignedUpdate(version = base + 1, payload = newDb, signatureBase64 = sign(priv, newDb))
         val r = store.apply(update)
         assertTrue(r is ApplyResult.Applied)
         assertEquals(base + 1, store.current().version) // 装载即生效
+    }
+
+    @Test
+    fun inflatedOuterVersionIsRejectedBeforeItCanPinTheStore() {
+        // 2026-12-14 审计修复：外层 version 不在签名内——若不绑定，攻击者只需改大它，
+        // 之后所有合法更新都被判「版本回退」，更新通道被永久锁死
+        val (pub, priv) = keyPair()
+        val store = SignatureStore(verifier = SignatureVerifier(pub))
+        val newDb = store.current().copy(version = base + 1)
+        val signature = sign(priv, newDb)
+        val inflated = SignedUpdate(version = 1L shl 40, payload = newDb, signatureBase64 = signature)
+        val r = store.apply(inflated)
+        assertTrue(r is ApplyResult.Rejected && r.reason.contains("not covered by signature"), r.toString())
+        assertEquals(base, store.current().version, "store 不得被钉在伪造的高版本上")
+        // 真信封随后照常可用
+        assertTrue(store.apply(SignedUpdate(version = base + 1, payload = newDb, signatureBase64 = signature)) is ApplyResult.Applied)
     }
 
     @Test
@@ -134,6 +151,29 @@ class SignatureStoreTest {
         val update = SignedUpdate(version = base + 2, baseVersion = base + 1, payload = delta, signatureBase64 = sign(priv, delta))
         val r = store.apply(update)
         assertTrue(r is ApplyResult.Rejected && r.reason.contains("base mismatch"))
+    }
+
+    @Test
+    fun rejectionKindsSeparateContentFromAlreadyIncludedAndChannel() {
+        // 持久化回放按 kind 区分处置：CONTENT 截断其后、ALREADY_INCLUDED 跳过、CHANNEL_UNAVAILABLE 不动文件
+        val (pub, priv) = keyPair()
+        val store = SignatureStore(verifier = SignatureVerifier(pub))
+        val newDb = store.current().copy(version = base + 1)
+
+        val badSignature = SignedUpdate(base + 1, null, newDb, sign(priv, newDb.copy(paths = emptyList())))
+        assertEquals(Rejection.CONTENT, (store.apply(badSignature) as ApplyResult.Rejected).kind)
+
+        assertTrue(store.apply(SignedUpdate(base + 1, null, newDb, sign(priv, newDb))) is ApplyResult.Applied)
+        val again = store.apply(SignedUpdate(base + 1, null, newDb, sign(priv, newDb)))
+        assertEquals(Rejection.ALREADY_INCLUDED, (again as ApplyResult.Rejected).kind)
+
+        val envelope = SignedUpdate(base + 2, null, newDb.copy(version = base + 2), sign(priv, newDb.copy(version = base + 2)))
+        val unconfigured = SignatureStore(verifier = null).apply(envelope) as ApplyResult.Rejected
+        assertEquals(Rejection.CHANNEL_UNAVAILABLE, unconfigured.kind)
+        assertTrue(unconfigured.reason.contains("not configured"), unconfigured.reason)
+        val unusable = SignatureStore(verifier = null, channelUnavailableReason = "key unusable").apply(envelope) as ApplyResult.Rejected
+        assertEquals(Rejection.CHANNEL_UNAVAILABLE, unusable.kind)
+        assertEquals("key unusable", unusable.reason)
     }
 
     @Test

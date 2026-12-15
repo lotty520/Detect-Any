@@ -126,6 +126,47 @@ class SecureChannelTest {
         }
     }
 
+    // --- getText：有界读取（2026-12-14 审计修复，替代 API 33 的 readNBytes） ---
+
+    @Test
+    fun getTextReturnsBodyAndCacheControl() {
+        server.createContext("/crl") { ex ->
+            val body = """{"entries":{}}""".toByteArray()
+            ex.responseHeaders.add("Cache-Control", "public, max-age=60")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            (ex.responseBody as OutputStream).use { it.write(body) }
+        }
+        val channel = SecureChannel(trustAnchors = listOf(caCert))
+        val got = channel.getText(URL("https://localhost:$port/crl"), maxBodyBytes = 1024)
+        assertEquals("""{"entries":{}}""", got.text)
+        assertEquals("public, max-age=60", got.cacheControl)
+    }
+
+    @Test
+    fun getTextRejectsOversizedBodyAndNon2xx() {
+        server.createContext("/big") { ex ->
+            val body = ByteArray(4096)
+            ex.sendResponseHeaders(200, body.size.toLong())
+            (ex.responseBody as OutputStream).use { it.write(body) }
+        }
+        server.createContext("/gone") { ex ->
+            ex.sendResponseHeaders(503, -1)
+            ex.close()
+        }
+        val channel = SecureChannel(trustAnchors = listOf(caCert))
+        val tooBig = assertFailsWith<IllegalArgumentException> {
+            channel.getText(URL("https://localhost:$port/big"), maxBodyBytes = 1024)
+        }
+        assertTrue(tooBig.message.orEmpty().contains("cap"), tooBig.message.orEmpty())
+        val gone = assertFailsWith<IllegalArgumentException> {
+            channel.getText(URL("https://localhost:$port/gone"), maxBodyBytes = 1024)
+        }
+        assertTrue(gone.message.orEmpty().contains("503"), gone.message.orEmpty())
+    }
+
+    // 注：平台信任库形态（SecureChannel.platformPinned）的 pin 行为由 GooglePinsTest 以真实受信链覆盖——
+    // OkHttp 的 CertificatePinner.check 先用平台信任库清理链，自签测试 CA 过不了这一步。
+
     // --- 证书生成（仅测试） ---
 
     private fun genCa(subject: String): Pair<X509Certificate, PrivateKey> {

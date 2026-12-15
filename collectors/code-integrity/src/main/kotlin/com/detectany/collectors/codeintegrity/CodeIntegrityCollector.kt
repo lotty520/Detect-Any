@@ -111,22 +111,40 @@ class CodeIntegrityCollector(
         private fun guessDiskPath(maps: List<com.detectany.collectors.memmap.MapEntry>): String? =
             maps.firstNotNullOfOrNull { m -> m.path?.takeIf { it.endsWith("/base.apk") } }
 
+        /**
+         * 从 APK 抽出自身库的磁盘参照（2026-12-14 审计修复：参照固定）。
+         *
+         * 这份磁盘字节是 prologue/GOT 比对的「真值」——参照一旦与进程内实际加载的字节不同源
+         * （陈旧缓存、被改写），比对结果就是「内存被 hook」的 A 级误报。原实现只比尺寸：
+         * 同尺寸的旧字节/被改字节可被当成真值。现在候选副本必须与 APK zip 条目的
+         * (size, CRC32) 印章一致才可采用；不一致则重新抽取（原子替换）并复验。
+         */
         private fun extractFromApk(context: Context): String? = runCatching {
             val ai = context.applicationInfo
-            val existing = java.io.File(ai.nativeLibraryDir, LIB_NAME)
-            if (existing.isFile) return existing.absolutePath
-            // 缓存副本必须与 APK 内条目尺寸一致——install -r 跨构建保留 cache，
-            // 旧字节会让 solist 符号验证静默失败（2026-11-10 回归发现的陈旧缓存类故障）
-            val out = java.io.File(context.cacheDir, LIB_NAME)
             ZipFile(ai.sourceDir).use { zip ->
                 val entry = zip.entries().asSequence().firstOrNull { it.name.endsWith(LIB_NAME) } ?: return null
-                if (!out.isFile || out.length() != entry.size) {
-                    zip.getInputStream(entry).use { input ->
-                        java.io.FileOutputStream(out).use { input.copyTo(it) }
-                    }
+                val stamp = ReferenceStamp(entry.size, entry.crc)
+                // 候选 1：系统解压副本（extractNativeLibs=true）；候选 2：cache 副本
+                listOf(java.io.File(ai.nativeLibraryDir, LIB_NAME), java.io.File(context.cacheDir, LIB_NAME))
+                    .firstOrNull { it.isFile && ReferenceStamp.of(it) == stamp }
+                    ?.let { return it.absolutePath }
+                // 重新抽取到 cache（tmp + rename 原子替换），抽出后再验一次印章
+                val out = java.io.File(context.cacheDir, LIB_NAME)
+                val tmp = java.io.File(context.cacheDir, "$LIB_NAME.tmp")
+                zip.getInputStream(entry).use { input ->
+                    java.io.FileOutputStream(tmp).use { input.copyTo(it) }
                 }
+                if (ReferenceStamp.of(tmp) != stamp) {
+                    // 抽出即不符（磁盘满/截断/并发写）：宁可不检出也不拿坏参照比内存
+                    tmp.delete()
+                    return null
+                }
+                if (!tmp.renameTo(out)) {
+                    tmp.delete()
+                    return null
+                }
+                out.absolutePath
             }
-            out.absolutePath
         }.getOrNull()
     }
 }
@@ -237,5 +255,28 @@ object IntegrityAnalyzer {
             v = (v shl 8) or (b[i].toLong() and 0xFF)
         }
         return v
+    }
+}
+
+/**
+ * 磁盘参照印章：APK zip 条目的 (未压缩尺寸, CRC32)。C7 的磁盘真值必须与该印章一致才可采用
+ * （2026-12-14 审计修复：原实现只比尺寸，同尺寸的旧字节/被改字节会被当成真值）。
+ * 纯 Kotlin，主机单测覆盖；IO 失败返回 null（调用方视为不可信）。
+ */
+internal data class ReferenceStamp(val size: Long, val crc32: Long) {
+    companion object {
+        fun of(file: java.io.File): ReferenceStamp? = runCatching {
+            if (!file.isFile) return null
+            val crc = java.util.zip.CRC32()
+            file.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    crc.update(buf, 0, n)
+                }
+            }
+            ReferenceStamp(file.length(), crc.value)
+        }.getOrNull()
     }
 }

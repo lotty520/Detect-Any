@@ -38,18 +38,26 @@ class ScanController(private val orchestrator: ScanOrchestrator) {
         scanning = true
         statusLine = null
         Thread {
-            val raw = orchestrator.scan(tier)
-            rawReport = raw
-            val model = ReportPresenter.present(raw)
-            val prev = reportModel
-            reportModel = model
-            lastTier = tier
-            // B1: 记录历史 + 计算 delta
-            scanHistory.add(model)
-            if (scanHistory.size > maxHistory) scanHistory.removeAt(0)
-            lastDelta = prev?.let { computeDelta(it, model) }
-            scanning = false
-            onDone()
+            try {
+                val raw = orchestrator.scan(tier)
+                rawReport = raw
+                val model = ReportPresenter.present(raw)
+                val prev = reportModel
+                reportModel = model
+                lastTier = tier
+                // B1: 记录历史 + 计算 delta
+                scanHistory.add(model)
+                if (scanHistory.size > maxHistory) scanHistory.removeAt(0)
+                lastDelta = prev?.let { computeDelta(it, model) }
+            } catch (e: Throwable) {
+                // 2026-12-14 审计修复：原线程体无 catch——任一步抛出即线程带异常终止，未捕获异常
+                // 直达默认处理器，进程当场崩溃（用户看到的是闪退）。失败必须可见且可重试。
+                android.util.Log.e("SCAN", "scan failed", e)
+                statusLine = "Scan failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                scanning = false
+                onDone()
+            }
         }.start()
     }
 

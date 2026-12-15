@@ -48,7 +48,7 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 | 企业/隐私 VPN 开 | network.vpn_active(C) | ⏳ 待设备 |
 | Work Profile（userId≥10） | 容器路径误报 | ⏳（代码已豁免，待实测） |
 | 深色 / 大字体（≥1.3） | UI 层（不影响 findings，视觉矩阵覆盖） | ⏳ HyperOS 受限，代码级保证 |
-| 系统录屏 / 合法投屏 | screenshare.recording_active | ⏳ API 34 回调路径待实测 |
+| 系统录屏 / 合法投屏 | screenshare.recording_active | ⏳ API 35 回调路径待实测（`addScreenRecordingCallback` 自 API 35 才存在；代码守卫 2026-12-14 由 34 更正为 35） |
 | 高通/联发科图形栈设备 | 本 session Adreno 教训泛化 | 部分（1 台高通） |
 | OEM 双开/应用分身（clone user） | virtual.clone_user 误伤合法单开 | ✅ P8 实造 CLONE 实证（TP）；C 级 weight-only 不参与定性 |
 | **外接显示器/投屏激活（Chromecast/DeX/副屏）** | screenshare.virtual_display_posture/observed 误伤合法虚拟屏 | ⏳ **virtual-display-detect 起步**（2026-11-19）：legit-cast-oem 白名单置空 + 全部未匹配落 unknown C 级不参与定性；矩阵核验（≥2 厂商）前禁 B |

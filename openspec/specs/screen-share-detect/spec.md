@@ -58,7 +58,7 @@ The system SHALL detect non-physical touch input: (a) `MotionEvent.FLAG_IS_ACCES
 - **THEN** B-grade synthetic input finding is produced
 
 ### Requirement: Screen recording detection
-The system SHALL detect screen recording on API 34+ via `WindowManager.addScreenRecordingCallback` (Android 15) and `Activity.registerScreenCaptureCallback` (Android 14). On API < 34 no finding is produced（**回退未实现**——MediaProjection 前台服务枚举因包可见性壁垒不可达，2026-11-10 审计；API<34 为静默降级）。This detection is advisory only (C-grade).
+The system SHALL detect screen recording on API 35+ via `WindowManager.addScreenRecordingCallback` (Android 15). On API < 35 no finding is produced（**回退未实现**——MediaProjection 前台服务枚举因包可见性壁垒不可达，2026-11-10 审计；API<35 为静默降级）。`Activity.registerScreenCaptureCallback`（API 34）未实现，不计入承诺（2026-12-15 更正：本条此前写作 API 34+ 并列出了该接口）。This detection is advisory only (C-grade).
 
 #### Scenario: MediaProjection recording detected on Android 15
 - **WHEN** screen recording callback fires with SCREEN_RECORDING_STATE_VISIBLE

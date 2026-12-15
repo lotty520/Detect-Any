@@ -19,6 +19,14 @@ import java.security.Security
  */
 class DetectAnyApp : Application() {
 
+    /**
+     * 扫描编排：进程级单例（2026-12-15 审计返修）。
+     * 此前在 MainActivity.onCreate 里每次重建都新建——引擎线程池、自保护调度器、CRL 执行器都随
+     * 实例走，且配置了更新地址后每次重建都发一次在线刷新请求。延迟到首次取用（仍在主线程
+     * onCreate 内），启动时机与接线前一致。
+     */
+    val scanOrchestrator: ScanOrchestrator by lazy { ScanOrchestrator(this) }
+
     override fun onCreate() {
         super.onCreate()
         installGmsConscryptIfAvailable()

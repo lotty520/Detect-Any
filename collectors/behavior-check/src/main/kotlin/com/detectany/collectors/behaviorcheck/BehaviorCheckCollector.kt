@@ -299,7 +299,13 @@ class BehaviorCheckCollector(
         if (modemCount <= 0) return@buildList
 
         val states = (0 until modemCount).map { slot ->
-            runCatching { tm.getSimState(slot) }.getOrDefault(android.telephony.TelephonyManager.SIM_STATE_UNKNOWN)
+            // getSimState(slot) 为 API 26+。此前低版本靠 runCatching 吞 NoSuchMethodError 落到 UNKNOWN——
+            // 行为不变，但 2026-12-14 lint 门禁覆盖库模块后改为显式分派（不再依赖「碰巧安全」）
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                runCatching { tm.getSimState(slot) }.getOrDefault(android.telephony.TelephonyManager.SIM_STATE_UNKNOWN)
+            } else {
+                android.telephony.TelephonyManager.SIM_STATE_UNKNOWN
+            }
         }
         lastSimStates = states.map { simStateName(it) }
 

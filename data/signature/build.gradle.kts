@@ -18,6 +18,7 @@ kotlin {
 
 dependencies {
     api(project(":core:model"))
+    implementation(project(":compat:platform")) // SecureChannel（在线更新通道；minSdk 24 安全的有界读取）
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.bouncycastle)
     testImplementation(kotlin("test"))

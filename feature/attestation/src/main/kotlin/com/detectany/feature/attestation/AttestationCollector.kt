@@ -21,10 +21,13 @@ import java.util.concurrent.TimeoutException
  * attestation 扩展，Verifier echo 校验证明「链为本调用现铸」——扫描级防重放已满足；
  * 外部 nonce 绑定属服务端流程（Play Integrity 域，不在此层）。
  */
-class AttestationCollector(
-    private val service: AttestationService,
-    private val timeoutMs: Long = 5000L,
+class AttestationCollector internal constructor(
+    /** service.run() 的可注入形态（主机单测注入固定结果；生产经次级构造传 AttestationService） */
+    private val run: () -> AttestationService.Outcome?,
+    private val timeoutMs: Long,
 ) : Collector {
+
+    constructor(service: AttestationService, timeoutMs: Long = 5000L) : this({ service.run() }, timeoutMs)
 
     override val id: CollectorId = CollectorId.C13_ATTESTATION
 
@@ -43,7 +46,7 @@ class AttestationCollector(
         // 重载 → Future.get() 恒 null（真机实证 lambda 返回 Degraded 但 outcome=null，
         // 伪装成永久 timeout）。显式 Callable 强制走带返回值的重载。
         val future: java.util.concurrent.Future<AttestationService.Outcome?> = executor.submit(
-            java.util.concurrent.Callable { runCatching { service.run() }.getOrNull() }
+            java.util.concurrent.Callable { runCatching { run() }.getOrNull() }
         )
         val outcome = try {
             future.get(timeoutMs, TimeUnit.MILLISECONDS)
@@ -63,16 +66,24 @@ class AttestationCollector(
                 findings = listOf(timeoutInfo()),
                 meta = mapOf("attest" to "timeout", "budgetMs" to timeoutMs.toString()),
             )
-            is AttestationService.Outcome.Trusted -> CollectorResult(
-                collector = id,
-                status = CollectorResult.Status.OK,
-                findings = outcome.findings,
-                meta = mapOf(
-                    "attest" to "trusted",
-                    "verdict" to "hardware-backed chain verified",
-                    "patchLevel" to (outcome.description.rootOfTrust?.verifiedBootState?.toString() ?: "?"),
-                ),
-            )
+            is AttestationService.Outcome.Trusted -> {
+                val revocation = outcome.revocation
+                // 2026-12-14 审计修复：吊销检查未能执行（离线且无有效快照）时不再以 OK 伪装成
+                // 「已核吊销」。链本身可信 ≠ 吊销状态已核——降级标注，不计分、不产出 Finding
+                // （C 级 Finding 会与 attest.software_backed(B) 同域共振 → 误定性）。
+                val crlUnavailable = revocation.source == CrlStore.Source.UNAVAILABLE
+                CollectorResult(
+                    collector = id,
+                    status = if (crlUnavailable) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
+                    findings = outcome.findings,
+                    meta = mapOf(
+                        "attest" to "trusted",
+                        "verdict" to "hardware-backed chain verified",
+                        "crl" to revocation.source.name.lowercase(),
+                        "patchLevel" to (outcome.description.rootOfTrust?.verifiedBootState?.toString() ?: "?"),
+                    ) + (revocation.reason?.let { mapOf("crlNote" to it.take(120)) } ?: emptyMap()),
+                )
+            }
             is AttestationService.Outcome.Degraded -> CollectorResult(
                 collector = id,
                 status = CollectorResult.Status.DEGRADED,

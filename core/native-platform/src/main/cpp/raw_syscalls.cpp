@@ -31,15 +31,19 @@ constexpr long kAllowedNrs[] = {
     117L,   // ptrace（C8 父进程注入残留探针）
     45L,    // APatch supercall（复用 truncate 号；无 superkey 时退化为 truncate 失败）
 #else
+    // ARM EABI（asm/unistd-eabi.h）与 arm64 asm-generic 不同号，禁止照抄 arm64 数值。
+    // 2026-12-14 审计修复：原表的 300 实为 semctl（fstatat64 是 327）、46 实为 setgid
+    // （非 supercall）——32 位进程上三路 diff 的 svc 支路从未拿到过正确的 stat 结果。
     322L,   // openat (arm32)
     6L,     // close (arm32)
-    300L,   // fstatat64/newfstatat (arm32)
+    327L,   // fstatat64 (arm32)：bionic fstatat 的内核号
     334L,   // faccessat (arm32)
     266L,   // statfs64 (arm32)
     88L,    // reboot (arm32)
     172L,   // prctl (arm32)
     26L,    // ptrace (arm32)
-    46L,    // APatch supercall (arm32: __NR3264_truncate)
+    // arm32 无 supercall 号：KernelPatch 仅支持 arm64，supercall 只挂 64 位调用表的 45 号；
+    // 32 位进程走独立的 compat 调用表，结构上到不了该 hook（见 da_apatch_supercall）。
 #endif
 };
 
@@ -68,9 +72,9 @@ int errno_of(long ret) {
 
 long da_svc_fstatat(int dirfd, const char *path, struct stat *st, int flags) {
 #if defined(__aarch64__)
-    constexpr long kNr = 79L;
+    constexpr long kNr = 79L;   // newfstatat
 #else
-    constexpr long kNr = 300L;
+    constexpr long kNr = 327L;  // fstatat64（ARM EABI；原 300 是 semctl）
 #endif
     return guarded(kNr, dirfd, reinterpret_cast<long>(path), reinterpret_cast<long>(st), flags, true);
 }
@@ -129,7 +133,9 @@ long da_svc_statfs(const char *path, unsigned long *f_type, unsigned long *bsize
 #else
     constexpr long kNr = 266L;
     struct statfs64 st {};
-    const long ret = guarded(kNr, reinterpret_cast<long>(path), reinterpret_cast<long>(&st), sizeof(st), 0, true);
+    // statfs64(path, size, buf)：内核校验 size == sizeof(struct statfs64)。
+    // 2026-12-14 审计修复：原参数序 (path, &st, sizeof) 把指针当 size，恒 -EINVAL。
+    const long ret = guarded(kNr, reinterpret_cast<long>(path), sizeof(st), reinterpret_cast<long>(&st), 0, false);
 #endif
     if (ret == 0) {
         *f_type = static_cast<unsigned long>(st.f_type);
@@ -169,18 +175,27 @@ long da_legacy_prctl_probe(long option, long arg2, long arg3, long arg4, long ar
 long da_apatch_supercall(const char *key, long ver_and_cmd, long arg3, long arg4) {
 #if defined(__aarch64__)
     constexpr long kNr = 45L;
-#else
-    constexpr long kNr = 46L;
-#endif
     return guarded(kNr, reinterpret_cast<long>(key), ver_and_cmd, arg3, arg4, true);
+#else
+    // arm32：不发起任何调用（2026-12-14 审计修复）。KernelPatch 仅支持 arm64，
+    // supercall 只挂 64 位调用表的 45 号；32 位进程走独立 compat 表，到不了该 hook。
+    // 原实现用 46 号——在 ARM EABI 是 setgid，与 supercall 毫无关系。
+    (void) key;
+    (void) ver_and_cmd;
+    (void) arg3;
+    (void) arg4;
+    return -ENOSYS;
+#endif
 }
 
-// ftruncate 裸调用（syscall 46，APatch 不 hook 此调用——用于时序基线对比）
+// ftruncate 裸调用（时序基线对比用；APatch 不 hook 此调用）。
+// arm64 = 46、ARM EABI = 93（2026-12-14 修正，原注释「arm32 也是 46」有误——46 是 setgid）。
+// 两架构均未入白名单：守卫直接 -EPERM 拒绝，从不真正发起调用。
 long da_svc_ftruncate(int fd, long length) {
 #if defined(__aarch64__)
     constexpr long kNr = 46L;
 #else
-    constexpr long kNr = 46L; // arm32 ftruncate 也是 46
+    constexpr long kNr = 93L;
 #endif
     return guarded(kNr, fd, length, 0, 0, true);
 }
