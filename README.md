@@ -14,7 +14,7 @@
 
 [![Download APK](https://img.shields.io/badge/Download-Latest_APK-3DDC84?logo=android&logoColor=white)](https://github.com/lotty520/Detect-Any/releases/latest)
 
-Install the APK (**Android 7.0+**, no root required — L1/L2 scans send no network traffic; only the L3 hardware-attestation tier fetches Google's public keybox revocation list, over pinned TLS with an offline-snapshot fallback) and hit **Start Scan** — 12 collectors probe your device in parallel and produce a weighted 0-100 risk score with per-item evidence replay. The demo below shows an L2 full scan on a stock emulator (the only findings are genuine emulator signals — qemu / sdk_gphone):
+Install the APK (**Android 7.0+**, no root required — L1/L2 scans send no network traffic. The app uses the network for exactly two things: one HTTPS check for signed signature-DB updates when it starts (GitHub Release assets; fails soft offline), and the L3 hardware-attestation tier fetching Google's public keybox revocation list over pinned TLS with an offline-snapshot fallback) and hit **Start Scan** — 12 collectors probe your device in parallel and produce a weighted 0-100 risk score with per-item evidence replay. The demo below shows an L2 full scan on a stock emulator (the only findings are genuine emulator signals — qemu / sdk_gphone):
 
 ![Detect-Any demo — L2 scan on a stock emulator (UI v18)](screenshots/demo-scan-v18.gif)
 
