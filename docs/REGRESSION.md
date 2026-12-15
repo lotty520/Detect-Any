@@ -11,21 +11,139 @@
 - Virtual Master `com.clone.android.dual.space`（Google Play）
 - 至此特征库 74 条；多开/虚拟化覆盖 8 族（v18 三族 + 本批四族 + HMA 间接）；容器进程内 TP（uid_mismatch/路径）待容器实测，装机面（C5）全部就绪
 
-## 2026-12-15 审计返修：设备验证清单（提交前必须补——当前只有主机侧验证）
+## 2026-12-15 审计返修：设备验证清单（真机项仍待补；模拟器项已实证，见下节）
 
 > 触发点：补齐 `INTERNET` / `ACCESS_NETWORK_STATE` 让三段此前恒失败的代码路径第一次真正生效；
-> Ed25519 验签由 JCA 换成 BouncyCastle。以下各项均无设备实证。
+> Ed25519 验签由 JCA 换成 BouncyCastle。模拟器（API 35）能覆盖的各项已实证，其余仍无设备实证。
 
-- `SignatureVerifierDeviceTest`（新增）：设备上实际构造验签器 + RFC 8032 向量。原 JCA 实现在每台 Android 设备上构造即失败（平台 Conscrypt 无 Ed25519），主机测试却全绿
-- 热更新端到端：导入、重启恢复从没在设备上跑通过。自备 ed25519 密钥对，用 `-PDA_SIGNATURE_PUBKEY_B64` 构建；导入后杀进程重启，看 logcat `SIG` 的 `restored from disk`
-- 在线按序补齐：`DA_SIGNATURE_UPDATE_URL` 指向索引，设备停在落后两版的状态启动 → 应补到索引末尾版本，logcat 记 `Signatures updated …, 2 envelopes`
-- C9 `frida.dbus.port*`（B）真阳性：复用 2026-11-11 的 frida-server 17.26.2 模拟器环境（默认端口 27042）；改端口形态可沿用 P8 的 31337
-- C9 D-Bus 干净侧：全矩阵各跑一次 `scripts/fp_certify.sh`；API ≤27 镜像重点看多端口枚举（会对系统级监听端口逐个握手）
-- L3 吊销检查：联网 `crl=live` → 断网 `crl=snapshot` → 快照超龄或时钟回拨后 `crl=unavailable`
-- `attest.keybox_revoked`（A）真阳性：TrickyStore 实机——此前因吊销列表拉不到，该规则从未执行过
-- `network.vpn_active`：开启 VPN 后应产出、关闭后不产出
-- 32 位镜像 / 设备：L2 + `fp_certify.sh`（arm32 裸 syscall 修复后，C1/C2/C4/C8 的 svc 分支首次按设计工作）
-- API 24–27：C5 签名信息分支；设备测试全量 `connectedDebugAndroidTest`
+- ✅ `SignatureVerifierDeviceTest`（新增）：设备上实际构造验签器 + RFC 8032 向量，2/2 通过。原 JCA 实现在每台 Android 设备上构造即失败（平台 Conscrypt 无 Ed25519），主机测试却全绿
+- ✅ 热更新端到端：杀进程重启后从磁盘恢复（`signature db restored from disk: v21`）；更新源 404 / 断网时同样恢复——见「2026-12-15 热更新通道：GitHub Release 资产端到端」。手动导入（系统文件选择器）未自动化，未单独跑
+- ✅ 在线按序补齐：落后两版的设备启动后补到索引末尾（`Signatures updated to v21 (effective immediately), 2 envelopes`），篡改信封被拒且不落盘——同上
+- C9 `frida.dbus.port*`（B）真阳性：✅ 模拟 D-Bus 应答在模拟器（4/4）与干净真机 `2607DRA18C`（2/2）均命中；读预算已按负载实测从 5ms 改为总量 100ms——见「2026-12-15 D-Bus 读预算与时延断言」。⚠️ 真实 frida-server 17.26.2 仍待——复用 2026-11-11 的模拟器环境（默认端口 27042），改端口形态可沿用 P8 的 31337
+- C9 D-Bus 干净侧：✅ API 35 模拟器零产出、非 D-Bus 应答不命中、静默监听不命中；✅ `scripts/fp_certify.sh` 在 `2607DRA18C`（Android 16）PASS；⚠️ 矩阵其余机型（`23124RN87C` / Pixel 4）与 API ≤27 的多端口枚举（会对系统级监听端口逐个握手）仍待
+- ✅ L3 吊销检查：联网 `crl=live` → 断网 `crl=snapshot` → 快照超龄或时钟回拨后 `crl=unavailable`（模拟器四态实证）
+- ⚠️ `attest.keybox_revoked`（A）真阳性：TrickyStore 实机——此前因吊销列表拉不到，该规则从未执行过
+- `network.vpn_active`：✅ 关闭时不产出（模拟器）；⚠️ 开启 VPN 后应产出仍待
+- ⚠️ 32 位镜像 / 设备：L2 + `fp_certify.sh`（arm32 裸 syscall 修复后，C1/C2/C4/C8 的 svc 分支首次按设计工作）
+- API 24–27：⚠️ C5 签名信息分支仍待；设备测试全量 `connectedDebugAndroidTest` ✅ API 35 模拟器已跑（`TimingProbeTest` 抖动已于同日修掉）；`2607DRA18C` 的结果见「2026-12-15 D-Bus 读预算与时延断言」
+
+## 2026-12-15 审计返修：干净模拟器实证（同机 A/B）
+
+> 设备：`detectany_demo`（API 35 google_apis arm64，`sdk_gphone64_arm64`，emulator 37.2.13；无第三方包、无 frida/magisk 残留）。
+> 启动参数沿用本 AVD 惯例（`-no-snapshot -gpu swiftshader_indirect`），另加 `-read-only`——写入落临时覆盖层，AVD 数据未动。
+> 对照组：`git archive ec44c20` 导出 main 到临时目录构建，同一台模拟器先后安装。2026-11-10 的「70 分 / 7 威胁」出自更早的模拟器实例（本 AVD 创建于 11-18），且其后 main 又新增了探针——当日 main 在本 AVD 上的读数是 78 分 / 9 条，故以同机 A/B 为准。
+
+| | main `ec44c20` | `4ba8440` |
+|---|---|---|
+| 正常启动 L2 | 78 分 / 9 条（2 轮） | 78 分 / 9 条（3 轮），ruleId 集合严格相同 |
+| instrumented L2 | 92 分 / 10 条，1A·7B·2C | 逐字节相同 |
+| L3 | 84 分 / 10 条 | 相同 |
+| 采集器状态 | 11 OK / 1 degraded / 0 blocked | 相同 |
+
+- **FP 中性（四条门槛全过）**：预存 9 条 = `emulator.qemu`(A) + `emulator.{build.sdk_gphone, build.ranchu, avd_name, sensor_goldfish, gl.emulator_translator, gl.avd}`(B) + `emulator.gl.swiftshader`(C) + `screenshare.adb_session`；instrumented 下换成 `automation.instrumented`(B) + `screenshare.adb_enabled`(C)。零 `frida.dbus.*`、零 `network.vpn*`、零新增 HOOK/ROOT/INSTRUMENTATION。唯一的 degraded 是 C4——API 35 应用无权读 `/proc/net`，两版相同
+- **验签器**：`SignatureVerifierDeviceTest` 2/2（`verifierConstructsAndVerifiesOnDevice`、`malformedConfiguredKeyFailsLoudlyAtConstruction`）——BouncyCastle 实现在设备上可构造、可验签
+- **CRL 四态**（临时 instrumented 探针直读 `CrlStore`，装配同编排器；探针只在临时源码副本，未入库）：联网无快照 → `LIVE`（拉取 590ms / 191,852 字节 / `max-age=86400`，1875 条吊销序列号，快照落盘）；联网有快照的新进程 → `LIVE`（拉取 883ms）；飞行模式 → `SNAPSHOT`（`fetch failed (UnknownHostException…); using snapshot`，仍 1875 条）；断网 + 时钟回拨 → `UNAVAILABLE`（`snapshot age unknown (clock set back since it was saved)`）；断网 + 快照过龄 → `UNAVAILABLE`（`snapshot expired (9 days old)`）
+- **D-Bus 探针**（客体内 toybox `nc` 监听 127.0.0.1:27042 的假服务）：D-Bus 应答 `REJECTED EXTERNAL DBUS_COOKIE_SHA1 ANONYMOUS\r\n` → 4/4 轮命中 `frida.dbus.port27042`(B，框架 frida，78 → 94 分)；带 `REJECTED` / `EXTERNAL` / `ANONYMOUS` 字样的 HTTP 应答 → 0/2 轮，读数与干净基线逐条相同（整行判据的特异性）。⚠️ 读预算 5ms 很紧：经 `adb reverse` 接宿主机假服务（往返数十毫秒）连接成功但不命中——真机高负载下有漏报风险（同日已按负载实测改定，见「2026-12-15 D-Bus 读预算与时延断言」）
+- `network.vpn_active` 干净侧：全部 L2 轮次零产出；阳性仍待
+- 冷启动首轮 L3 等不到 CRL 拉取（扫描路径有界等待 1000ms），后台完成后落快照。模拟器上 C13 恒 DEGRADED，原因是软件 keymaster 的链不链 Google 根（`attest.rejected` C），与 CRL 来源无关
+- ⚠️ **`TimingProbeTest` 抖动——非回归，但官方门禁在本机模拟器上不稳定**：`connectedDebugAndroidTest` 新包 3 跑 2 败（L2 平均 5248 / 5928ms，断言 `< 3000ms`）1 过（918ms；第 3 跑在同源临时副本上、多带一个临时探针测试）；main 1 跑过（1208ms，临时目录构建）。判为负载敏感的依据：① 安静时同机单跑 `TimingProbeTest` 做 A/B/A——新 953 / 旧 915 / 新 1501ms（L2 平均）；② 不经 Gradle、`am instrument` 整套同进程连跑——新 26/26（L2 557-1254ms）、旧 24/24（684-1108ms）；③ main 在开机后的繁忙时段正常启动 L2 同为 3808 / 5584ms（C6 5273 / C9 5496 / C7 4008ms）；④ 失败轮 logcat 里 GMS 与 Digital Wellbeing 密集活动。两次失败发生在为测 CRL 改客体时钟 / 飞行模式后约 10 分钟内，可能有贡献但未证实。→ 同日按负载实测重做断言，见「2026-12-15 D-Bus 读预算与时延断言」
+- ⚠️ **仍待（模拟器覆盖不了）**：真实 frida-server TP；`network.vpn_active` 阳性；`attest.keybox_revoked` 阳性；`fp_certify.sh` 全矩阵；32 位；API 24–27
+
+## 2026-12-15 热更新通道：GitHub Release 资产端到端
+
+> 落地内容：`tools/sigdb` 签名工具 + `scripts/sigdb.sh`（签名 / 索引 / 发布）、界面显示生效版本、
+> `check_release_hygiene.sh` 第 5 项；发布约定与地址见 RUNBOOK「发布流程：GitHub Release 资产」。
+> 设备：`detectany_demo`（API 35，`-read-only`）。资产临时挂在 Latest（`v0.4.2`）上，测后删除并核对——资产集合、
+> APK 的 size / digest、发布时间与基线一致。密钥为一次性测试密钥，测后销毁，未入库。
+
+- **正式地址形态**：`DA_SIGNATURE_UPDATE_URL=https://github.com/lotty520/Detect-Any/releases/latest/download/index.json`——
+  设备经两次重定向（latest → 带 tag 地址 → `release-assets.githubusercontent.com`）取到索引与信封，TLS 走系统信任库
+- **在线补齐 + 拒绝篡改**（冷启动，内置 v19）：`I SIG online signature refresh: Signatures updated to v21 (effective
+  immediately), 2 envelopes; stopped: bad ed25519 signature`。索引列 v20（属性条目）/ v21（路径条目）/ v22（签名后篡改 payload）：
+  前两份按序装载，v22 被拒。L2 扫描 11 条 = 干净基线 9 条 + 两个金丝雀（`prop.sigdb_e2e_v20` 经 C3、`path.sigdb_e2e_v21` 经 C1）——
+  两份信封各自生效，其余读数不变。Scan 页显示 `signature DB v21`，Settings 显示 `Signature DB v21 (bundled v19) · Rules v1 · online channel on`
+- **重启恢复**：`I SIG signature db restored from disk: v21`，`W SIG online signature refresh: Import rejected: bad ed25519 signature`
+  （v22 再次被拒）。落盘的信封链为 `[(20, 基线 19), (21, 基线 20)]`，592 字节——被拒的信封没有落盘
+- **更新源消失**（删除资产、缓存过期后启动）：`W SIG online signature refresh unavailable: IllegalArgumentException`（HTTP 404），
+  仍恢复到 v21。断网（飞行模式）启动：`online signature refresh unavailable: UnknownHostException`，同样恢复到 v21
+- ⚠️ **删除资产后约 1 分钟内设备仍能取到旧内容**（GitHub 边缘缓存；宿主机 curl 约 20 秒后转 404，模拟器里更久）。
+  撤回一份已发布的信封不会立刻生效——篡改 / 错发的信封靠签名被拒兜底，不能指望删除
+- ⚠️ **文件系统类条目在 API 35 上不产出**：`/proc/filesystems` 对 `untrusted_app` 不可读
+  （`avc: denied { read } … tcontext=u:object_r:proc_filesystems:s0`），`MountCollector.checkRegisteredFilesystems`
+  读不到即返回空。最初用 `tmpfs` 条目做 v21 金丝雀因此没有命中，换成路径条目后才有上述证据
+- 主机侧：`./gradlew test` 383 次执行（246 个用例；Android 库 debug / release 各一遍）0 失败，其中 `tools/sigdb` 8 例；
+  `:app:lintDebug` 0 错误；`check_release_hygiene.sh` PASS（第 5 项在无已入库信封时 SKIP，放一个未发布的信封即 FAIL）
+- **首次正式发布（2026-12-15）**：运营密钥已生成（私钥在维护者机器 `~/keys/sigdb-ed25519.pem`，0600，未入库；
+  公钥入库 `db/pubkey.b64`）。`sigdb-v20.json` 是开通通道的空增量（`{"version":20}`，基线 19，无条目变更），
+  与 `index.json` 一起发布到 Latest（`v0.4.2`）。核验：从 `releases/latest/download/index.json` 下载到的索引与信封
+  同本地逐字节一致、与 GitHub 报告的 digest 一致，用 `db/pubkey.b64` 回放通过；`check_release_hygiene.sh` PASS（第 5 项 PASS）
+- 首次发布过程中修掉的工具缺陷（端到端时传的是绝对路径和显式 `--repo`，都没暴露）：① Gradle `run` 的工作目录是模块目录，
+  相对路径 `db/` 落进了 `tools/sigdb/db/`——改为 `workingDir = rootDir`；② 从 origin 推断仓库名的 `sed` 用了 BSD sed
+  不支持的惰性量词；③ 上传后自检只探一次——地址不久前被探测过 404 时要等约 30 秒（边缘负缓存）才转 200，改为重试
+- 仍待：**带公钥与地址的 APK 尚未发布**——已发布的 v0.4.2 APK 没有更新通道，通道要随下一个 app 版本才到达用户；
+  真实设备上的确认
+
+## 2026-12-15 D-Bus 读预算与时延断言：按负载实测重定
+
+> 起因：上两节留下的两条待办——D-Bus 探针读预算 5ms「很紧」，`TimingProbeTest` 设备一忙就失败。
+> 设备：`detectany_demo`（API 35，`-read-only`）；干净真机 `2607DRA18C`（Redmi Note 17 Pro / HyperOS / Android 16）。
+> 取数用的 instrumented 探针只在临时文件里，测完已删，未入库。
+
+**D-Bus 读预算（C9 `frida.dbus.port*`）**——同一个握手（`\0AUTH\r\n` → `REJECTED …\r\n`），模拟器上的应答时延与各预算下的命中率（n=600，进程内假服务）：
+
+| 模拟器状态 | connect p99 / max | read p50 / p99 / max | 5ms | 20ms | 50ms | 100ms |
+|---|---|---|---|---|---|---|
+| 安静 | 2.7 / 9.0ms | 0.57 / 3.5 / 34ms | 99.5% | 99.8% | 100% | 100% |
+| 开机后繁忙（交换区打满、`kswapd0` 占 60% CPU） | 104 / 541ms | 6.3 / 286 / 659ms | 43% | 80% | 91% | 96% |
+| 客体 8 进程抢 4 核 | 10.7 / 23.8ms | 0.64 / 25.0 / 38.8ms | 76% | 97.5% | 100% | 100% |
+
+走生产探测代码、对客体内独立进程假服务（toybox `nc`）的命中率同向：繁忙时段 5ms 30% / 50ms 80%；客体抢占下 5ms 93% / 100ms 100%。
+游戏 + Frida 恰是设备高负载的场景，所以这不是边角情况。
+
+- **改动**：等待预算改为总量 100ms，按候选端口数平摊，单端口下限 5ms（`C9Analyzer.dbusPortTimeoutMs`）。等待只花在
+  「端口开着却不应答」的连接上——关着的端口在回环上即刻 ECONNREFUSED，D-Bus 服务端读到握手行就应答。现代设备（API 28+）
+  候选只有 27042，整份预算归它，干净设备零成本；候选满 20 个时逐端口仍是原来的 5ms。总等待上限 = max(预算, 5ms × 候选数)。
+- **静默监听的代价**（真静默：连着、不应答、挂到对端关闭）：单次探测 5ms → 6.8ms，20ms → 21.9ms，50ms → 54.1ms，100ms → 104.5ms，
+  全部零命中。编排器 A/B/A：C9 180–226 → 280–347 → 206–253ms；整次扫描耗时不变（527–543ms）——这台模拟器上关键路径是 C11 的固定 500ms 窗口。
+- **设备实证**：模拟器干净侧 instrumented L2 92 分 / 10 条 ×5 轮、UI 正常启动 78 分 / 9 条，零 `frida.dbus.*`；假服务应答
+  安静 3/3 + 2/2、客体抢占下（L2 2.5–3.3s）4/4 命中 `frida.dbus.port27042`。真机 `2607DRA18C`：shell 用户起 `nc`（不需要 root），
+  干净 36 分 / 8 条 → 假服务 52 分 / 9 条定性（`frida.dbus.port27042`(B) 2/2），`fp_certify.sh` PASS
+- **主机侧**：`InstrumentProbeDbusTest` 5 例 / `C9AnalyzerTest` 16 例（debug、release 各一遍）。**更正一个假测试**：原 `FakeServer(null)`
+  读到握手字节就关连接，不是静默——「不应答的连接」用例此前测的其实是「读完即关」，等待成本量不出来。改为挂到对端关闭，
+  并新增两条：单候选的静默成本 ≈ 预算；多候选时静默不放大等待（21 候选含 1 个静默，总耗时 14–18ms）
+- **仍待**：真实 frida-server 的应答（不是假服务）；改端口形态；API ≤27 多端口枚举的真机干净侧；矩阵其余机型（`23124RN87C` / Pixel 4）的 `fp_certify.sh`
+
+**时延断言与负载**——同一份包在模拟器上的 L2 墙钟：重启后安静 518–711ms；开机后繁忙 2570 / 5126ms；客体 8 进程抢 4 核 3392–7904ms；
+16 进程 3019–3962ms；宿主机 16 个负载进程（10 核）1377–2162ms。
+
+- **试过但不成立的两条路**：① 用进程 CPU 时间当「与负载无关」的指标——内存吃紧时连纯计算循环的 CPU 时间都涨 2–3 倍
+  （这台虚拟机的 CPU 记账本身不可靠）；② 「扫描耗时 ÷ 参考计算耗时」归一化——单线程纯计算循环在抢占下吃亏远小于多线程、
+  频繁读 proc 的扫描，比值从安静时的 10–15 涨到 17–38；且 CPU 快、I/O 慢的真机上天然偏高，没法拿模拟器的数定门槛
+- **采用**：取 5 轮最小值（噪声只会增加耗时）；L2 门槛只在最快的一轮**没被 CPU 饿死**（墙钟 ≤ 进程 CPU 时间）时生效。
+  依据：L2 的采集器并行跑，没被抢时墙钟 / CPU = 0.5–0.8（模拟器）、≈ 0.28（`2607DRA18C`）；客体里被抢 2.8–4.3，开机后繁忙 1.3
+- **分不清的两处**（已写进 `TimedScan.starved` 的注释）：宿主机侧的抢占会让 CPU 时间跟着墙钟涨，本判据不触发（实测墙钟 / CPU 仍 < 1）；
+  等待型回归（某个采集器多等了几秒）与本判据同形，会被当成饿死而放行——那类回归只能靠安静时重跑发现
+- **实证**：模拟器安静 ×4 通过（`starved=false`，L2 522–539ms）；客体 8 进程 `L2ms=[2120,1884,1917,1612,1657]`、`starved=true`；
+  16 进程 `L2ms=[3019,3545,3268,3281,3962]`（平均 3415ms——**旧断言在这一轮失败**，新断言通过并留一条告警）。
+  真机 `2607DRA18C` ×2 通过（`L2ms=[932,814,832,909,873]` / `[892,1518,849,797,822]`，`starved=false`）
+
+**顺带发现**
+
+- ⚠️ **`detectany_demo` 内存不够**：`hw.ramSize=1536M`，客体交换区（1.9G）开机十几分钟即打满，`kswapd0` 长期占 CPU，
+  `lmkd` 以「low on swap and thrashing」连杀 GMS 与测试进程（instrumentation 报 `Process crashed.`——不是 app 崩溃：crash 缓冲区
+  无 tombstone、无 Fatal signal）。此前记的「安静 L2 ≈ 950ms」是这个退化态的读数，重启后是 518–711ms。建议把这个 AVD 的内存调到
+  ≥ 3G（未改——AVD 配置属维护者）
+- ⚠️ **冷启动首轮扫描在重负载下会超引擎预算**：客体 8 进程抢 4 核时首扫 C6 / C9 均 > 10s 被 BLOCKED(timeout)，热身后 2.3–3.2s。
+  引擎按设计降级、整次扫描 10s 返回
+- ⚠️ **Mac 接电池时空闲即睡**：长跑的 `connectedDebugAndroidTest` 会被挂起（本次实测被挂起约 3 小时，客体时钟随之一跳），需要 `caffeinate -i`
+- ⚠️ **`ReportUiSmokeTest#activityLaunchesAndScreenshotCaptured` 在 `2607DRA18C` 上卡死**（本次未改动该用例）：`ActivityScenario.launch`
+  发出 START（`flg=0x10008000`）后主页始终没有显示，InstrumentationThread 一直在睡眠；同一台机器上 `am start` 冷启动 1.5s 正常。
+  整套 `connectedDebugAndroidTest` 因此停在 14/26（前 14 个全部通过），中止后逐类单跑其余用例：`TimingProbeTest` 1、
+  `SignatureVerifierDeviceTest` 2、`SelfGuardSmokeTest` 6 通过，`VirtualDisplayTpTest` 按假设跳过（无 scrcpy 会话）。
+  属既有的「界面走查在这类机型上跑不完」，根因未查
+- **真机 `2607DRA18C` 的新无障碍服务**：MIUI 系统截图的 `com.miui.screenshot/.accessibility.ScreenshotAccessibilityService`
+  （`/product/app/MIUIScreenshot`，SYSTEM 标志，签名证书与 `android` 相同）建基线时未启用，启用后 `fp_certify.sh` 基线外 ×1
+  （`automation.unknown.com.miui.screenshot`(C)，36 → 38 分）。按 CarWith 的同款先例入白名单后回到 36 分 / 8 条，PASS
 
 ## 2026-11-17 多开识别落地 + B6 尾巴闭环（P8）
 
@@ -179,6 +297,14 @@ Android 8-12 中端 ≥2 台（含骁龙 7 系时延基准机）、Android 13-16
 ```
 
 ### 真机数据点（滚动记录）
+
+| 设备 | 日期 | 结果 | 备注 |
+|---|---|---|---|
+| Latest Release `v0.4.2` | 2026-12-15 | **特征库热更新首次发布**：运营密钥生成，v20 空增量（无条目变更）+ `index.json` 上架；下载件与本地逐字节一致，`db/pubkey.b64` 验签通过；卫生检查 PASS | 带公钥 / 地址的 APK 待下一个 app 版本 |
+| **模拟器 `detectany_demo`（热更新端到端，一次性密钥）** | 2026-12-15 | **经 GitHub Release 资产在线补齐 v19 → v21（2 envelopes）、篡改信封被拒不落盘、重启恢复 v21、更新源 404 / 断网仍恢复**；金丝雀条目经 C3 / C1 各自命中 | 地址走正式形态 `releases/latest/download/index.json`；详见「2026-12-15 热更新通道：GitHub Release 资产端到端」 |
+| **模拟器 `detectany_demo`（干净，API 35 google_apis arm64，`sdk_gphone64_arm64`）** | 2026-12-15 | **同机 A/B：main（ec44c20）→ 审计返修（4ba8440）逐条一致**——正常启动 L2 78 分 / 9 条（8 条 `emulator.*` + `screenshare.adb_session`）、instrumented L2 92 分 / 10 条（1A·7B·2C）、L3 84 分 / 10 条；采集器 11 OK / 1 degraded（C4）。零 `frida.dbus.*`、零 `network.vpn*` | 四条门槛全过。首次设备实证：`SignatureVerifierDeviceTest` 2/2、CRL 四态（`LIVE` 1875 条吊销序列号 → `SNAPSHOT` → 时钟回拨 / 过龄 `UNAVAILABLE`）、D-Bus 假服务命中 4/4；`connectedDebugAndroidTest` 新包 3 跑 2 败于 `TimingProbeTest`（负载敏感，非回归——同日已修，见下）。详见「2026-12-15 审计返修：干净模拟器实证」 |
+| **Redmi Note 17 Pro `2607DRA18C`（HyperOS / Android 16，干净）** | 2026-12-15 | **`fp_certify.sh` PASS：36 分 Inconclusive，8 条 = 基线**。D-Bus 读预算改 100ms 后干净零产出；shell 用户起假 D-Bus 服务 → `frida.dbus.port27042`(B) 2/2（36 → 52 分定性）；`TimingProbeTest` 新断言 ×2 通过。整套设备测试：前 14 个通过后卡在界面截图用例（既有问题，根因未查），其余逐类单跑通过 | 首次运行基线外 ×1——MIUI 系统截图无障碍服务（平台签名）未白名单，已入白名单。详见「2026-12-15 D-Bus 读预算与时延断言」 |
+| **模拟器 `detectany_demo`（D-Bus 读预算 / 时延断言）** | 2026-12-15 | 干净：instrumented L2 92 分 / 10 条 ×5 轮、UI 正常启动 78 分 / 9 条，零 `frida.dbus.*`；假服务应答 3/3（安静）、4/4（客体抢占下）；真静默监听零产出、成本 = 预算；`TimingProbeTest` 安静 ×4 通过，客体 16 进程下 L2 平均 3415ms（旧断言失败 / 新断言通过） | 取数时发现 AVD 内存不足（交换区打满、lmkd 杀测试进程）。详见同上节 |
 
 | 设备 | 日期 | 结果 | 备注 |
 |---|---|---|---|

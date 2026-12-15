@@ -10,7 +10,7 @@ Detect-Any — Android environment integrity detection framework. Detects root f
 
 ## Architecture
 
-21 Gradle modules, all detection flows through a single pipeline:
+22 Gradle modules, all detection flows through a single pipeline:
 
 ```
 Collector (C1-C12) → DetectionEngine (parallel) → RulesEngine → ScoreModel → ScanReport
@@ -56,6 +56,7 @@ enum class Confidence { A(40), B(15), C(5) }
 | `compat/platform` | API 24-16 capability gating (ProbeCap) |
 | `selfguard` | Anti-debug, repackaging detection, silent response |
 | `app` | Compose UI + navigation (4 tabs: Scan/Threats/Capabilities/Settings) |
+| `tools/sigdb` | Desktop-only CLI (not shipped): signs hot-update envelopes, builds the index, publishes to GitHub Release assets |
 
 ---
 
@@ -64,7 +65,7 @@ enum class Confidence { A(40), B(15), C(5) }
 ```bash
 ./gradlew assembleDebug                        # Build debug APK
 ./gradlew $(grep -o 'include(":[^"]*")' settings.gradle.kts | sed 's/include("://;s/")//' | sed 's/$/:test/' | tr '\n' ' ')   # 全模块 host 测试（与 CI 同形的显式枚举；不带冒号的 `./gradlew test` 等价——2026-12-15 实测 336 例全过。⚠️ 带冒号的 `:test` 只匹配根项目且该任务不存在，会报错）
-./gradlew :app:connectedDebugAndroidTest      # Device tests (23 per device)
+./gradlew :app:connectedDebugAndroidTest      # Device tests (26 per device)
 ./gradlew :app:verify16kAlignment             # 16KB page alignment gate (MUST pass)
 ./gradlew :app:lintDebug                      # Android Lint (NewApi=0 强制；2026-11-10 审计实证抓到 API 24-27 启动崩溃；2026-12-14 起 `lint.checkDependencies=true`——库模块的 error 同样拦门，此前采集器/attestation 库里的 NewApi 从不进报告)
 ```
@@ -136,6 +137,13 @@ adb -s emulator-5554 shell uiautomator dump /sdcard/verify.xml
 adb -s emulator-5554 shell cat /sdcard/verify.xml
 ```
 
+> **环境注意（2026-12-15 实测）**：
+> ① Mac 接电池时空闲即睡，长跑的设备测试会被挂起数小时（`pmset -g log` 里能看到 Maintenance Sleep）——跑之前套 `caffeinate -i`。
+> ② `detectany_demo` 的内存只有 1.5G，客体交换区开机十几分钟即打满，`lmkd` 会以「low on swap and thrashing」杀掉 GMS 和测试进程
+> （instrumentation 只报 `Process crashed.`，crash 缓冲区里没有 tombstone）。读数异常或进程「崩溃」先查这条，再看代码。
+> ③ 设备忙时墙钟量的是环境：`TimingProbeTest` 在最快一轮被 CPU 饿死（墙钟 > 进程 CPU 时间）时不判 L2 超线，只留告警
+> （`DetectAnyTiming`）。要量时延，先重启模拟器再测。
+
 ### Pass criteria
 
 - Zero findings from the new probe on clean emulator
@@ -166,6 +174,8 @@ adb -s emulator-5554 shell cat /sdcard/verify.xml
 | 干净华为真机 58 分误定性（PIF build_pair×3 B 级假阳性） | 华为出厂 bootimage.build.tags=dev-keys vs 主指纹 release-keys、bootimage fingerprint 为 generic_a15 模板、vendor.product.* 全空——六对成对属性全部存在 OEM 出厂合法不一致；原 B 级仅在 Pixel 验证属验证面不足 | 2026-11-11 修复：六对全部降 C（PIF 定性改由 verified_boot_lie A 级承担）；华为系统无障碍入白名单（distributedpasteboard 拖拽服务）。教训——**OEM 属性形态必须在多厂商矩阵验证后才能定 B 级** |
 | 干净小米 Android 16 真机 98 分误定性（mount.overlay B×24 + mem.hidden_mapping B×12） | ① HyperOS 出厂用 overlayfs 定制 /product、/oem、/system 系目录，「fstype=overlay 即 B」未区分 OEM 形态；② C6 先读 maps 后读 solist，两快照之间 Adreno 图形栈 dlopen →「链表有 maps 无」竞态（diag 单独跑 uncovered=0 实证） | 2026-11-12 修复：① overlay 判定改 upperdir/workdir 含 /data/adb（模块物理指纹）才 B，OEM 定制区不产出、其余降 C；② solist 快移到 maps 快照之前（顺序方向决定竞态开闭，真抹除检测能力不变）；③ solist 输出改首个 allocatable 段真实映射地址。教训——**OEM 挂载形态必须矩阵验证后才能定 B；快照类交叉检查的读取顺序是正确性的一部分** |
 | 热更新通道在设备上从未可用，而主机测试全绿 | `SignatureVerifier` 用 JCA 算法名查找（`KeyFactory.getInstance("Ed25519")`），Android 平台的 Conscrypt 没有 Ed25519——构造即抛 `NoSuchAlgorithmException`，被 `runCatching` 吞成「通道未配置」。主机全绿只因桌面 JDK 自带 SunEC。同批发现：C9 D-Bus 探测与 CRL 拉取因缺 `INTERNET` 在设备上从未执行过（回环 socket 同受该权限管辖），补权限后才首次生效 | 2026-12-15 修复：验签改 BouncyCastle 轻量 API + 设备测试 `SignatureVerifierDeviceTest`；纯 JVM 模块加 API 等级守卫 `JvmModuleApiGuardTest`（这些模块不过 Android lint）。教训——**主机单测通过 ≠ 设备上能跑：JCA 算法、JDK 类、权限都要有设备侧实证；新增权限会点亮此前恒失败的代码路径，须按探针变更做干净环境验证** |
+| C9 D-Bus 读预算 5ms 在设备忙时漏掉多数应答（主机测试全绿） | 预算是按时延上限拍的，从没在负载下量过；同一台模拟器开机后的繁忙时段（交换区打满、`kswapd0` 活跃）回环 connect p99 104ms、read p99 286ms，5ms 只读到 43% 的应答。同批发现主机侧的「静默」假服务读到握手字节即关连接，等待成本从未被量过 | 2026-12-15 修复：等待预算改为总量 100ms 按候选端口数平摊（单端口下限 5ms）——等待只发生在端口开着却不应答时，干净设备零成本；假服务改为挂到对端关闭。教训——**超时类参数必须在「设备忙」的状态下取数，安静时的命中率说明不了什么** |
+| 干净 Redmi Note 17 Pro（`2607DRA18C`）`fp_certify.sh` 基线外 ×1（`automation.unknown.com.miui.screenshot` C） | MIUI 系统截图的无障碍服务（`/product/app/MIUIScreenshot`，SYSTEM 标志，平台签名）未入白名单——建基线时它没启用，启用后才暴露；与华为 distributedpasteboard（11-11）、小米 carlink（11-12）同源 | 2026-12-15 入白名单，重跑 PASS（36 分 / 8 条 = 基线）。教训——**OEM 无障碍白名单只覆盖「核准当时已启用」的服务；系统更新或用户开启新功能后会再触发，核准失败先看 L1 的「无障碍服务」信息项** |
 
 ### Principle: false negatives are recoverable, false positives destroy trust
 
@@ -192,12 +202,18 @@ When uncertain about a detection signal's reliability:
 
 ## Signature Database
 
-Versioned, ed25519-signed, hot-updatable. Current: **v17**.
+Versioned, ed25519-signed, hot-updatable. Current: **v19**.
 
 ```bash
 # Location: data/signature/src/main/kotlin/.../BundledSignatureDb.kt
 # Update flow: edit entries → bump version
 # Verify: ./gradlew :data:signature:test :feature:report:test
+# Hot update (no app release needed): scripts/sigdb.sh sign → PR → scripts/sigdb.sh publish
+#   Envelopes live in db/ and are published to GitHub Release assets; the update URL baked into
+#   the APK is releases/latest/download/index.json, so re-run publish after every app release.
+#   The public key is db/pubkey.b64 (in the repo); the private key never enters the repo.
+#   Channel live since 2026-12-15 (v20 bootstrap, no entry changes) — bundled v19 + hot updates.
+#   Adding entries via hot update is still a signature-DB change: FP-certify first (docs/FP_CERTIFICATION.md).
 ```
 
 **Note**: 测试动态取 `BundledSignatureDb.db.version`，**无需**随版本号手改测试文件（2026-11-12 实证——早前「tests hardcode version」的说法已过时）。

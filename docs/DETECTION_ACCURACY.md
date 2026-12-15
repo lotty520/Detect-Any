@@ -27,8 +27,8 @@
 
 | 检测项 | 级别 | 盲区说明 |
 |---|---|---|
-| frida.*（maps/thread/rwx/dbus） | B | 从未在装 Frida 的设备上正向验证——四防线仅有主机桩测试 |
-| frida.dbus.port*（B） | B | **设备上从未执行成功过**：2026-12-14 之前 app 无 INTERNET，回环 socket 也建不了（EACCES）；2026-11-11 的 frida-server 17.26.2 环境里命中的是 maps / 线程名（见上表）。补权限后首次生效——默认端口真阳性（可复用该环境）、改端口真阳性、干净侧（含 API ≤27 的多端口枚举）均待设备验证。应答判据 2026-12-15 按源码取证收紧为整行 `REJECTED <机制列表>`（frida-core 17.26.2 → Efni → frida-forks/glib `gdbusauth.c`）；主机侧握手脚本与应答判定由 InstrumentProbeDbusTest / C9AnalyzerTest 以回环假服务端固定 |
+| frida.*（maps/thread/rwx） | B | ~~从未在装 Frida 的设备上正向验证~~ → 已补齐（2026-12-15 核对更正）：maps / 线程名 2026-11-11（模拟器 + frida-server 17.26.2 注入，见上表）；rwx.anon_clusters / external_mapping / glib_threads 2026-11-16（P8 改名 gadget 注入下三防线全中，见 REGRESSION 当日节）。四防线里只剩 dbus 的真实 frida-server 应答未测（下一行） |
+| frida.dbus.port*（B） | B | **模拟应答已实证（模拟器 + 真机），真实 frida-server 仍未测**：2026-12-14 之前 app 无 INTERNET，回环 socket 也建不了（EACCES），本探测在设备上从未执行成功过。2026-12-15 模拟器（API 35）：客体内假服务回整行 `REJECTED EXTERNAL DBUS_COOKIE_SHA1 ANONYMOUS\r\n` → 命中 `frida.dbus.port27042`（安静 4/4、3/3；客体 CPU 被抢占时 4/4）；带同样字样的 HTTP 应答不命中（0/2 轮）；干净侧零产出（UI 正常启动 78 分 / 9 条、instrumented 多轮）；真静默监听（连着不应答）零产出。真机 `2607DRA18C`（Android 16）：shell 用户起假服务 → 2/2 命中（36 → 52 分定性），`fp_certify.sh` PASS。**读预算**原为每端口 5ms，是按时延上限拍的：设备忙时（模拟器开机后繁忙时段）同一个握手只读到 43% 的应答——2026-12-15 改为总量 100ms 按候选数平摊、单端口下限 5ms（干净设备零成本，见 REGRESSION 当日节）。⚠️ 仍待：真实 frida-server 17.26.2 的应答（复用 2026-11-11 的环境，默认端口 27042；该次命中的是 maps / 线程名，见上表）、改端口形态、API ≤27 多端口枚举的真机干净侧（会对系统级监听端口逐个握手）。应答判据 2026-12-15 按源码取证收紧为整行 `REJECTED <机制列表>`（frida-core 17.26.2 → Efni → frida-forks/glib `gdbusauth.c`）；主机侧握手脚本与应答判定由 InstrumentProbeDbusTest / C9AnalyzerTest 以回环假服务端固定 |
 | behavior.ksu_supercall / legacy_prctl | A/B | P8 是 APatch——KSU reboot 探针从未在 KSU 设备真命中 |
 | behavior.apatch_supercall | B | P8 superkey 未知——syscall45 HELLO 从未真响应验证 |
 | mem.known_path / injected_memfd / hidden_mapping / libart_cow / fd_data_adb | B/C | LSPosed/Zygisk 内存痕迹从未在真注入环境验证（P8 深隐藏不注入我进程） |
@@ -41,10 +41,9 @@
 | emulator.cpu_mismatch / virtual.container.path | C | 无对应环境 |
 | prop.area_anomaly | B | resetprop 痕迹扫描无对抗组验证 |
 | mount.overlay.* / source_magisk / debug_ramdisk / fstype_cross | B/C | Magisk 挂载形态从未在真 Magisk 设备验证（P8 是 susfs 全隐藏） |
-| fs.susfs | B | P8 的 susfs 隐藏了 /proc/filesystems——非隐藏 susfs 设备未测 |
 | speedhack.clock_drift | B | 干净侧漂移 0ms 已证；加速外挂真机未测 |
 | attest.cross.* / software_backed | A/B | ~~断链未接线~~ → **已接线（2026-11-12 审计修正：5ac1805 后 L3 实质判定，真机 TEE 已验）**；TP 侧对抗组（TrickyStore 实机）仍待补 |
-| attest.keybox_revoked | A | **此前从未执行过**：app 未声明 INTERNET，吊销列表拉取恒 EACCES，被吞掉后按「列表为空」判 Trusted——「已核未命中」实为「没能检查」。2026-12-14 补权限 + TLS 钉根后才真正生效；真阳性（TrickyStore 实机）、L3 的 `crl=live`、离线快照降级均待设备验证 |
+| attest.keybox_revoked | A | **此前从未执行过**：app 未声明 INTERNET，吊销列表拉取恒 EACCES，被吞掉后按「列表为空」判 Trusted——「已核未命中」实为「没能检查」。2026-12-14 补权限 + TLS 钉根后生效；2026-12-15 模拟器四态实证：联网 `crl=live`（1875 条吊销序列号，快照落盘）→ 断网 `crl=snapshot` → 快照超龄或时钟回拨 `crl=unavailable`（不计分）。⚠️ 真阳性仍待：TrickyStore 实机的吊销 keybox |
 
 ## 三、不可达 / 未接线 / 策展
 
@@ -53,6 +52,7 @@
 | 策展（死探测为设计） | /data/adb 族路径 ×16 | **双锁实证（2026-11-11）**：stock Enforcing 下 SELinux MAC 拦截（root chmod 755 DAC 放行仍 EACCES——adb_data_file 域）；仅 permissive/定制 ROM/API≤8 可达。permissive 下六族全部真命中 |
 | 策展（历史版本） | path.debug_ramdisk.magisk（until v26.x） | 数据策展字段，v27+ 设备自然 miss |
 | 不可达 | frida.dbus 多端口枚举 | API28+ /proc/net/tcp EACCES（spec 已注明，27042 恒探测）；候选上限 20 且默认端口恒排首位（2026-12-15） |
+| 不可达 | fs.susfs（API 29+） | `/proc/filesystems` 对不可信应用不可读——AOSP `app_neverallows.te` 自 `android10-release` 起把 `proc_filesystems` 列入屏蔽清单，`android11-release` 起写明「仅 mediaprovider_app 可读」；API 35 模拟器实证 `avc: denied { read }`。**此前记为「P8 的 susfs 隐藏了 /proc/filesystems」属归因错误**（2026-12-15 更正）：没命中是平台策略所致，与 susfs 是否隐藏无关。API ≤28 能否读到未验证；susfs 的定性实际只靠 `mount.fstype_cross.*` |
 | 不可达 | sock.* 全部 6 条（现代设备） | /proc/net/unix 门控 DEGRADED；API≤8 或宽松环境可达 |
 | ~~未接线~~ 已接线（窄） | mount.too_clean / stdev_deviation | deviceBaselines 已有 2 条（TAS-AL00 / Pixel 8，v13 起）并接入 MountCollector——其余机型无基线时维持不判；st_dev 跨重启稳定性仍未验证（消费侧 C 级） |
 

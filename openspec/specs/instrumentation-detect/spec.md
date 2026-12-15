@@ -19,13 +19,19 @@ The system SHALL probe all TCP ports for Frida's D-Bus protocol handshake, not o
 - **权限前提（2026-12-15 更正）**：回环 socket 同受 INTERNET 管辖——2026-12-14 之前 app 未声明
   该权限，本探测在设备上从未能建连（`Socket()` 构造即 EACCES），补声明后才第一次真正生效。
   候选端口上限 20 个，默认端口 MUST 恒排首位（截断不得挤掉它）。应答判据已按 frida 源码取证收紧
-  （2026-12-15，见上）；本场景的设备实证仍待补（docs/DETECTION_ACCURACY.md）。
+  （2026-12-15，见上）。设备实证（2026-12-15，假服务）：干净模拟器 API 35 与真机 2607DRA18C（Android 16）
+  的默认端口均命中，含客体 CPU 被抢占时；真实 frida-server 仍待（docs/DETECTION_ACCURACY.md）。
+- **等待预算（2026-12-15 按负载实测重定）**：单个候选端口的连接 / 读超时 = 总预算 100ms ÷ 候选数，
+  下限 5ms。等待只发生在端口开着却不应答时——原值每端口 5ms 是按时延上限拍的，模拟器开机后的
+  繁忙时段同一个握手只读到 43% 的应答。现代设备候选只有默认端口，干净设备零成本；候选满额时
+  逐端口仍是 5ms，总等待上限不超过 max(预算, 5ms × 候选数)
 
 #### Scenario: No false positive on clean device
 - **WHEN** no Frida instance is running
 - **THEN** the D-Bus probe returns no match on any port
-- **验证状态（2026-12-15）**：干净设备实证待补——含 API ≤27 上多端口枚举可达的环境；
-  主机侧仅以回环假服务端固定了握手脚本（HTTP 应答 / 不应答 / 无监听均不产出）
+- **验证状态（2026-12-15）**：✅ 干净模拟器（API 35，UI 全扫 + instrumented 多轮）与干净真机 2607DRA18C
+  （`fp_certify.sh` PASS）零产出；真静默监听（连着不应答）不产出，代价 = 预算；主机侧以回环假服务端
+  固定了握手脚本（HTTP 应答 / 静默 / 无监听均不产出）。⚠️ API ≤27 上多端口枚举可达的环境仍待
 
 ### Requirement: Frida artifacts in memory maps
 The system SHALL scan `/proc/self/maps` for Frida agent patterns: `frida-agent`, `linjector`, `frida-gadget`, and anonymous RWX pages with Frida-typical sizes. The system MUST also scan `/proc/self/task/*/comm` for thread names including `gum-js-loop`, `gmain`, and `pool-frida`.

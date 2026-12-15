@@ -51,7 +51,8 @@ $RE -dW "$SO" | grep NEEDED   # 仅允许 liblog/libm/libdl/libc
   外层字段不在签名字节内——不绑定的话，把外层 `version` 改大即可把 store 钉在高版本，
   之后一切合法更新都被「版本回退」检查拒绝。`SignatureStore.apply` 对不相等的信封一律拒绝
   （`envelope version … not covered by signature`）。
-- 发布流程：改动条目 → 递增 `version`（payload 内同步）→ 运营密钥签名 → 下发或手动导入。
+- 发布流程：改动条目 → 递增 `version`（payload 内同步）→ 运营密钥签名 → 发布到 GitHub Release 资产
+  （工具与步骤见本节末「发布流程：GitHub Release 资产」）。
 - **验签实现**：BouncyCastle 轻量 API，**不走 JCA 算法名查找**。Android 平台的 Conscrypt 没有 Ed25519，
   `KeyFactory.getInstance("Ed25519")` 在设备上必然抛 `NoSuchAlgorithmException`——2026-12-15 审计返修：
   此前的 JCA 实现让更新通道在设备上从未可用，而主机测试全绿（桌面 JDK 自带 Ed25519）。
@@ -79,8 +80,7 @@ $RE -dW "$SO" | grep NEEDED   # 仅允许 liblog/libm/libdl/libc
       索引**不需要签名，也不被信任**：它只决定去哪里取信封，每份信封仍各自过 ed25519 验签。被篡改的
       索引最多让设备多拉几份装不上的信封（信封地址必须与索引同协议 / 主机 / 端口），或拿不到更新
       （等价于断网）。单次刷新最多补 32 份，落后更多时分几次启动追平。
-      发布：信封照旧逐份签名，再把版本和地址追加进索引文件。
-  - 例：`./gradlew assembleRelease -PDA_SIGNATURE_PUBKEY_B64=<base64> -PDA_SIGNATURE_UPDATE_URL=https://<host>/db.json`
+  - 例：`./gradlew assembleRelease -PDA_SIGNATURE_PUBKEY_B64=<base64> -PDA_SIGNATURE_UPDATE_URL=https://github.com/<owner>/<repo>/releases/latest/download/index.json`
 - **持久化（信封链）**：落盘的是**按应用顺序排列的信封链**（`noBackupFilesDir/signature/update.json`，
   JSON 数组），不是最后一份——增量只含相对其基线的条目，单存最后一份时重启后必然
   `delta base mismatch`、此前应用的增量全部丢失（2026-12-15 审计返修）。
@@ -94,6 +94,56 @@ $RE -dW "$SO" | grep NEEDED   # 仅允许 liblog/libm/libdl/libc
   （`ScanOrchestrator.importSignatureUpdate`，两条调用方串行化）。
 - 失效条目：置 `until`（框架版本区间），不需要代码变更。
 
+### 发布流程：GitHub Release 资产
+
+信封与索引都放在 Release 资产上。编进 APK 的地址固定为：
+
+```
+https://github.com/<owner>/<repo>/releases/latest/download/index.json
+```
+
+- **Latest 的 app Release 始终带齐全部信封 + `index.json`。** GitHub 的 latest 不能指向没有 APK 的页面
+  （与 release-hygiene 契约冲突），所以数据库单独更新**不新建 Release**——把新信封传到当前 Latest 并覆盖它的
+  `index.json`；每次 app 发版后对新 tag 再发布一次。忘了发，`scripts/check_release_hygiene.sh` 第 5 项会拦。
+- 索引里的信封地址是带 tag 的不可变地址，与索引同在 `github.com`（设备只保留同源条目）。取资产要经过两次
+  重定向（`releases/latest` → 带 tag 地址 → `release-assets.githubusercontent.com`），应用默认跟随。
+- 信封文件随代码入库（`db/sigdb-vNN.json`，可审、可回溯）；索引在发布时由信封生成，不单独维护。
+- **运营公钥入库**：`db/pubkey.b64`（X.509 SPKI 的 base64）——没有私钥的构建机（CI、别人的机器）靠它编出
+  带更新通道的 APK，也用它离线核验已发布的信封。私钥永不入库。
+- 发布后地址可能要等几十秒才从 404 转 200（GitHub 边缘缓存；不久前被探测过 404 的地址尤其明显），
+  `publish` 会重试。反过来，删除或替换资产后旧内容也可能被继续取到约 1 分钟。
+- ⚠️ 地址编进 APK 后改不了——要换位置只能发新版。目标设备若在中国大陆，GitHub 的资产域可能不通；
+  失败只是退回内置库，但等于没有热更新。
+
+工具 `scripts/sigdb.sh`（`tools/sigdb` 模块）：签名、验签、合并、索引规划全部复用应用侧实现，每份信封签完
+都会用设备上同一段 `apply` 回放，装不上就不落盘。
+
+```bash
+# 运营公钥：db/pubkey.b64（随信封入库）。私钥离线保管，永不入库。
+# 2026-12-15 已生成并完成首次发布：v20 是开通通道的空增量（无条目变更），挂在 v0.4.2 上。
+# 重新生成密钥 = 换公钥 = 必须发新版 APK，别轻易做：
+#   scripts/sigdb.sh gen-key --out ~/keys/sigdb-ed25519.pem
+#   scripts/sigdb.sh pubkey --key ~/keys/sigdb-ed25519.pem > db/pubkey.b64
+PUB=$(cat db/pubkey.b64)
+
+# 每次更新：手编增量 payload（只含新条目，version 高于当前库）→ 签名 → db/sigdb-vNN.json
+#   全量信封：scripts/sigdb.sh export > full.json，改完加 --full
+scripts/sigdb.sh sign --payload delta.json --key ~/keys/sigdb-ed25519.pem
+scripts/sigdb.sh verify --pubkey "$PUB"            # 整链回放
+# → 提交 db/sigdb-vNN.json（PR）→ 合并后发布（目标缺省为 Latest；--tag <tag> 指定）：
+scripts/sigdb.sh publish
+```
+
+带更新通道的构建：
+
+```bash
+./gradlew assembleRelease -PDA_SIGNATURE_PUBKEY_B64="$PUB" \
+  -PDA_SIGNATURE_UPDATE_URL=https://github.com/<owner>/<repo>/releases/latest/download/index.json
+```
+
+设备侧确认（logcat，tag `SIG`）：`online signature refresh: Signatures updated to vN (effective immediately)`
+→ 杀进程重启后 `signature db restored from disk: vN`；Scan 页的 `signature DB vN` 显示的是生效版本。
+
 ## 联网面与权限（2026-12-14）
 
 app 声明的权限：`DETECT_SCREEN_RECORDING`（G5 录屏回调）、`INTERNET`、`ACCESS_NETWORK_STATE`
@@ -102,12 +152,13 @@ app 声明的权限：`DETECT_SCREEN_RECORDING`（G5 录屏回调）、`INTERNET
 > 此前 app 未声明 `INTERNET` 与 `ACCESS_NETWORK_STATE`：吊销列表拉取从未成功过（每次 EACCES 被
 > 吞掉后按「列表为空」继续判定 `Trusted`），C11 的 VPN 探针恒不触发。两者已于 2026-12-14 补齐。
 > 回环 socket 同受 `INTERNET` 管辖：补权限也让 C9 的 D-Bus 握手探测第一次真正可建连（此前 `Socket()`
-> 构造即 EACCES）。该探测的设备侧真阳性 / 误报验证待补，见 `docs/DETECTION_ACCURACY.md`。
+> 构造即 EACCES）。该探测的设备侧验证 2026-12-15 已以假服务补上——干净零产出、应答命中、真静默监听不命中
+> （模拟器 + 真机 `2607DRA18C`）；真实 frida-server 仍待，见 `docs/DETECTION_ACCURACY.md`。
 
 | 行为 | 何时联网 | 目标 | 保护 |
 |---|---|---|---|
 | L1 / L2 扫描 | 不访问外网 | — | — |
-| C9 D-Bus 握手探测（随每次扫描） | 仅本机回环 | `127.0.0.1:<端口>` | 流量不出设备；默认端口 27042 + 系统级监听端口（上限 20 个，API 28+ 仅默认端口） |
+| C9 D-Bus 握手探测（随每次扫描） | 仅本机回环 | `127.0.0.1:<端口>` | 流量不出设备；默认端口 27042 + 系统级监听端口（上限 20 个，API 28+ 仅默认端口）。等待上限 100ms，且只在端口开着却不应答时才等 |
 | L3 keybox 吊销列表 | 仅 L3 扫描、且本地无 max-age 内缓存时 | `https://android.googleapis.com/attestation/status` | TLS 钉 GTS Root R1–R4 的 SPKI（`GooglePins`）；响应 ≤1MB；主机写死——换成别的主机直接拒绝 |
 | 特征在线更新 | 仅当配置了 `DA_SIGNATURE_UPDATE_URL`，每进程启动后一次 | 发布方地址 | ed25519 端到端验签 + 版本单调（不 pin：主机由发布方决定） |
 
@@ -138,6 +189,8 @@ pin 轮换：Google 若改用不在 `GooglePins.GTS_ROOT_SPKI` 内的根密钥�
 3. 更新密钥（ed25519 公钥）：经 Gradle 属性 `DA_SIGNATURE_PUBKEY_B64` 注入（见「特征热更新运营」）。
    仓库内不存在签名私钥；信封 `version` 必须等于 `payload.version`。
 4. keybox 黑名单/机型基线随特征数据下发。
+5. **发版后发布特征库**：`scripts/sigdb.sh publish --tag <新 tag>`——编进 APK 的更新地址指向
+   `releases/latest/download/index.json`，新 Release 不带齐信封 + 索引，已装设备的更新通道即断。
 
 ## 排障速查
 
@@ -157,3 +210,6 @@ pin 轮换：Google 若改用不在 `GooglePins.GTS_ROOT_SPKI` 内的根密钥�
 | logcat `SIG`：`online signature refresh: … stopped: delta base mismatch …` | 索引缺了中间版本，或有条目因不同源被丢弃 → 核对索引是否完整、信封地址是否与索引同协议 / 主机 / 端口 |
 | 导入特征文件被拒 `envelope version … not covered by signature` | 信封外层 `version` 与 `payload.version` 不等 → 签名工具需把两者写成同值 |
 | 页面显示 `Scan failed: …` | 扫描线程内未捕获异常（2026-12-14 之前是进程直接崩溃，现在可见可重试）→ 看 logcat tag `SCAN` 的 `scan failed` |
+| 设备测试 `TimingProbeTest` 通过，但 logcat `DetectAnyTiming` 有 W 级「超线但最快的一轮被 CPU 饿死」 | 环境负载让 L2 超过了参考上限（最快一轮的墙钟 > 进程 CPU 时不判失败）→ 安静时重跑确认。安静时仍超线才是回归——注意等待型回归在忙时与被抢占同形，只有安静时才暴露 |
+| instrumentation 报 `Process crashed.`，crash 缓冲区里却没有 tombstone | 系统低内存杀手杀掉了测试进程（`lowmemorykiller: Kill 'com.detectany.app' … low on swap and thrashing`）——不是 app 崩溃。模拟器上给 AVD 加内存（`detectany_demo` 的 1.5G 不够，交换区十几分钟即打满）；真机换设备或清后台 |
+| 长跑的设备测试在 Mac 上无端挂起几小时 | 接电池时空闲即睡（`pmset -g log` 里能看到 Maintenance Sleep），客体时钟醒来后一跳 → 跑测试时套 `caffeinate -i` |

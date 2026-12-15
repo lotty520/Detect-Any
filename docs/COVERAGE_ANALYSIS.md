@@ -104,7 +104,7 @@
 | **KernelSU** | supercall + 包名 + ksud + /proc/modules + 基线 | ✅ **多路** | — |
 | **KSU-Next/SukiSU** | 包名 + spoofed 内容指纹 | ✅ | — |
 | **APatch** | supercall + 包名 + /data/adb/ap | ✅ | — |
-| **隐藏栈 susfs** | fstype 交叉 + fs.susfs + 三路 diff + too-clean（机型命中时） | ⬜ **降权** | v2.x 用户态 umount 一致化 |
+| **隐藏栈 susfs** | fstype 交叉 + 三路 diff + too-clean（机型命中时）；另有 fs.susfs，但 API 29+ 平台禁读 `/proc/filesystems`（见 DETECTION_ACCURACY 第三节） | ⬜ **降权** | v2.x 用户态 umount 一致化 |
 | **Shamiko** | too-clean + anti_detect | ⬜ **间接** | 无直接特征 |
 | **KPM** | — | ⛔ | **物理不可检测**（内核态，唯一边界）|
 
@@ -180,7 +180,7 @@
 | G1 | 速度篡改检测 | `speedhack.clock_drift`（BOOTTIME vs MONOTONIC，500ms 窗口，B 级）|
 | G2 | GL 渲染器指纹 | `virtual.gl_renderer`（SwiftShader C 级，calibration #6）|
 | G3 | Frida server 路径 | 特征库 v4：frida-server/hluda/florida/gadget 4 条 B 级 |
-| — | 深度隐藏穿透 | v5 zygisk.denylists 残留（B）+ v6 verified boot 矛盾（A）+ v7 fs.susfs（B），P8 深隐藏实证 50 分检出 |
+| — | 深度隐藏穿透 | v5 zygisk.denylists 残留（B）+ v6 verified boot 矛盾（A），P8 深隐藏实证 50 分检出。v7 的 fs.susfs（B）不参与：`/proc/filesystems` 在 API 29+ 对不可信应用不可读（2026-12-15 更正，此前把它列为该次检出的依据） |
 | — | 其余 TOP 10 残留 | v7：7 框架模块目录 + ksud/apd/kpm + LSPatch/MagiskDelta 包指纹 |
 | — | GPS/摄像头/设备伪造 | v8-v10：fakegps + fakecamera（DRVCAM 实机正向验证）+ deviceidchanger + virtualnet + screenrecorder |
 | — | **scrcpy `--new-display` 虚拟显示器**（2026-11-19） | C12 四防线：DisplayManager 枚举 + 五类分类（shell-owned/container/legit-cast-oem/dev-simulate/unknown）+ 复合 B（shell 屏 × ADB 姿态）；干净模拟器零 FP + 活 scrcpy 会话设备级 TP 双验证（VirtualDisplayTpTest） |

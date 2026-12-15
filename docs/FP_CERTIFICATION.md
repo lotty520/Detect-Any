@@ -42,7 +42,7 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 |---|---|---|
 | ADB 调试开 + USB 连接 | 开发者常态；screenshare.adb_enabled(C) 姿态 | ✅ Pixel4/小米 A16（2026-11-12） |
 | 无 SIM（WiFi 平板/备机） | sim.all_absent(C) | ✅ 同上 |
-| 无障碍开启（TalkBack/密码管理器/OEM 车联） | automation.unknown 误伤 OEM 服务 | ✅ 小米 carlink（华为 pasteboard 2026-11-11） |
+| 无障碍开启（TalkBack/密码管理器/OEM 车联、截图） | automation.unknown 误伤 OEM 服务 | ✅ 小米 carlink（华为 pasteboard 2026-11-11）、小米 screenshot（2026-12-15，`2607DRA18C` 首次跑即基线外 ×1 → 入白名单后 PASS） |
 | OEM 出厂 overlayfs（/product /oem /system 系） | mount.overlay 误定性 | ✅ 小米 A16（2026-11-12 根因修复） |
 | GPU 栈运行时加载（Adreno 等） | solist/maps 竞态 | ✅ 小米 A16（同上） |
 | 企业/隐私 VPN 开 | network.vpn_active(C) | ⏳ 待设备 |

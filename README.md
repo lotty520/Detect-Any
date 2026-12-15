@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![minSdk](https://img.shields.io/badge/minSdk-24_(Android_7.0)-orange.svg)](app/build.gradle.kts)
 [![16KB](https://img.shields.io/badge/Page_Size-16KB_Aligned-green.svg)](docs/RUNBOOK.md)
-[![Tests](https://img.shields.io/badge/Tests-181_total-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/Tests-277_total-brightgreen.svg)](#testing)
 [![CI](https://github.com/lotty520/Detect-Any/actions/workflows/ci.yml/badge.svg)](https://github.com/lotty520/Detect-Any/actions/workflows/ci.yml)
 
 ---
@@ -152,8 +152,8 @@ cd Detect-Any
 ## Testing
 
 ```bash
-./gradlew test                              # host unit tests (158)
-./gradlew :app:connectedDebugAndroidTest    # device tests (23 per device)
+./gradlew test                              # host unit tests (251)
+./gradlew :app:connectedDebugAndroidTest    # device tests (26 per device)
 ./gradlew :app:verify16kAlignment           # 16KB alignment gate
 ./gradlew :app:lintDebug                    # NewApi = 0 enforced
 ```

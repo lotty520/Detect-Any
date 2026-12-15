@@ -146,6 +146,9 @@ class MountCollector(
 
         // /proc/filesystems 内核注册类型比对（v7）：susfs 等以 register_filesystem 注册的
         // 挂载名在非隐藏场景残留；名字由内核持有，无法被用户态改名（深隐藏配置会藏掉 → 漏检可接受）
+        // 平台边界（2026-12-15 实证）：API 29+ 该文件对不可信应用不可读（AOSP app_neverallows.te
+        // 屏蔽清单；API 35 模拟器 avc denied read）。读不到即无产出——这段在现行系统上是死探测，
+        // 没命中与 susfs 是否隐藏无关，susfs 的定性实际由上面的 statfs 交叉承担。
         findings += checkRegisteredFilesystems()
         CollectorResult(
             collector = id,

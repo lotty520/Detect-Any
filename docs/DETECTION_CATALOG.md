@@ -264,7 +264,7 @@
 | frida.maps_strings | /proc/self/maps 扫 frida-agent/linjector/gadget 模式 | B |
 | frida.thread_names | /proc/self/task/*/comm 扫 gum-js-loop/gmain/pool-frida | B |
 | frida.rwx_pages | 连续 RWX 匿名页 + Frida 典型布局 | B |
-| frida.dbus_port* | 对裸 AUTH 回整行 `REJECTED <机制列表>` 的 D-Bus 认证服务端——frida-server 所用 GDBus 认证状态机的固定应答（frida ≤16 与 17.x 同，源码取证 2026-12-15）；含 EXTERNAL / ANONYMOUS 字样的其它文本不算 ⚠️ 端口枚举 API28+ 受 EACCES 门控（默认 27042 恒探测且恒排候选首位；多端口仅 root/旧版可达，改端口兜底=其余三防线）。2026-12-14 起才在设备上真正生效（此前无 INTERNET），设备侧验证待补 | B |
+| frida.dbus_port* | 对裸 AUTH 回整行 `REJECTED <机制列表>` 的 D-Bus 认证服务端——frida-server 所用 GDBus 认证状态机的固定应答（frida ≤16 与 17.x 同，源码取证 2026-12-15）；含 EXTERNAL / ANONYMOUS 字样的其它文本不算 ⚠️ 端口枚举 API28+ 受 EACCES 门控（默认 27042 恒探测且恒排候选首位；多端口仅 root/旧版可达，改端口兜底=其余三防线）。2026-12-14 起才在设备上真正生效（此前无 INTERNET）；2026-12-15 设备实证（模拟器 + 真机 `2607DRA18C`，假服务）：干净零产出、应答命中（含负载下）、真静默监听不命中；真实 frida-server 仍待。等待预算 = 总量 100ms ÷ 候选数（下限 5ms）——原 5ms 在设备忙时漏掉多数应答，等待只发生在端口开着却不应答时，干净设备零成本 | B |
 
 ---
 
