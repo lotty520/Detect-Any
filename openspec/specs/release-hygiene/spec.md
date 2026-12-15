@@ -52,6 +52,22 @@ README 的 APK 下载入口 MUST 使用 `releases/latest` 永久链接形式（�
 - **WHEN** 维护者发布 `v0.5.0` Release 且未改动 README
 - **THEN** README 中的下载链接解析到 `v0.5.0` 的 APK 资产
 
+### Requirement: Latest Release 携带特征库热更新资产
+
+APK 内编入的特征库更新地址指向 `releases/latest/download/index.json`；因此仓库一旦有已签名信封（`db/sigdb-v*.json`）入库，最新 GitHub Release MUST 携带全部已入库信封与由其生成的 `index.json`。特征库单独更新 MUST NOT 另建 Release——GitHub 的 latest 不得指向没有 APK 的页面（与「Tag release 资产完备」冲突），新信封上传到当前 Latest 并覆盖其索引；每次新版本 Release 发布后 MUST 重新发布。仓库尚无已签名信封时本要求不适用。
+
+#### Scenario: 新版本发版后通道仍可用
+
+- **WHEN** 维护者发布 `v0.5.0` Release 并对其执行特征库发布脚本
+
+- **THEN** `releases/latest/download/index.json` 列出全部已入库信封，且每个条目地址可取、与索引同源
+
+#### Scenario: 漏发即被拦
+
+- **WHEN** 仓库有已入库信封，而最新 Release 缺少 `index.json` 或任一信封
+
+- **THEN** 校验脚本以非零退出码报告缺失的资产
+
 ### Requirement: 演示资产随 UI 版本更新
 
 README demo GIF 与 GitHub social preview MUST 反映当前发布版本的 UI 形态；UI 主版本更替进入发布时，两者 MUST 在同一变更内更新。

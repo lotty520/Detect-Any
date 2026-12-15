@@ -50,3 +50,6 @@ include(":data:signature")
 include(":compat:platform")
 
 include(":selfguard")
+
+// 桌面工具（不进 APK）：特征库热更新的签名 / 索引 / 发布
+include(":tools:sigdb")

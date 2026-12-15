@@ -97,6 +97,9 @@ class ScanController(private val orchestrator: ScanOrchestrator) {
         statusLine = orchestrator.importSignatureUpdate(jsonText)
     }
 
+    /** 当前生效的特征库版本（含热更新）；读的是编排器的快照状态，版本变化时自动重绘。 */
+    val signatureDbVersion: Int get() = orchestrator.signatureDbVersion.intValue
+
     val hasFindings: Boolean get() = (reportModel?.findings?.size ?: 0) > 0
 }
 

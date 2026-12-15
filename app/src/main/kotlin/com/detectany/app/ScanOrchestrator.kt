@@ -58,6 +58,13 @@ class ScanOrchestrator(context: Context) {
     private val signatureUpdateStore = SignedUpdateStore(
         File(File(appContext.noBackupFilesDir, "signature"), "update.json"),
     )
+
+    /**
+     * 当前生效的特征库版本（内置 + 已应用的热更新）。Compose 快照状态：在线刷新由后台线程发起、
+     * 不经 UI，版本变化后界面据此自动重绘。此前界面读的是 BundledSignatureDb.db.version——
+     * 热更新生效后仍显示内置版本，真机上无从确认更新是否落地。
+     */
+    val signatureDbVersion = androidx.compose.runtime.mutableIntStateOf(BundledSignatureDb.db.version.toInt())
     // 自保护：release 走 native XOR 分散常量（发布装配替换真值）；
     // debug 构建占位常量必然不匹配 → 以当前构建实测值为预期（机制由 SelfGuardSmokeTest 专项覆盖）
     private val selfGuard: SelfGuardService =
@@ -120,7 +127,10 @@ class ScanOrchestrator(context: Context) {
     init {
         // 必须先于引擎装配：采集器在构造时读取当前特征库快照
         when (val loaded = signatureUpdateStore.load(signatureStore)) {
-            is SignedUpdateStore.Loaded.Applied -> android.util.Log.i("SIG", "signature db restored from disk: v${loaded.version}" + (loaded.note?.let { " ($it)" } ?: ""))
+            is SignedUpdateStore.Loaded.Applied -> {
+                signatureDbVersion.intValue = loaded.version.toInt()
+                android.util.Log.i("SIG", "signature db restored from disk: v${loaded.version}" + (loaded.note?.let { " ($it)" } ?: ""))
+            }
             is SignedUpdateStore.Loaded.Ignored -> android.util.Log.w("SIG", "persisted signature updates not loaded: ${loaded.reason}")
             SignedUpdateStore.Loaded.Absent -> Unit
         }
@@ -160,6 +170,7 @@ class ScanOrchestrator(context: Context) {
         // 落盘刚经验签装载的信封（追加到信封链）；下次启动逐份重验回放
         applied.indices.forEach { signatureUpdateStore.save(jsonTexts[it]) }
         if (applied.isEmpty()) return "Import rejected: ${outcome.stopReason}"
+        signatureDbVersion.intValue = signatureStore.current().version.toInt()
         rebuildEngine()
         val count = if (applied.size > 1) ", ${applied.size} envelopes" else ""
         val stopped = outcome.stopReason?.let { "; stopped: $it" } ?: ""

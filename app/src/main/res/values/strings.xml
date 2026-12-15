@@ -72,7 +72,10 @@
     <string name="boundary_api24">Android 7 attestation</string>
     <string name="boundary_api24_desc">Collect-but-dont-trust when hardware chain unassured; local signals as backstop</string>
     <string name="settings_about">About</string>
-    <string name="settings_versions">Signature DB v%1$d · Rules v%2$d · online channel pending</string>
+    <!-- 生效版本 = 内置基线 + 已应用的热更新；通道状态是构建期事实（DA_SIGNATURE_UPDATE_URL） -->
+    <string name="settings_versions">Signature DB v%1$d (bundled v%2$d) · Rules v%3$d · online channel %4$s</string>
+    <string name="channel_on">on</string>
+    <string name="channel_off">off</string>
     <string name="settings_targets">25+ targets: Magisk / KernelSU family / APatch / ZN / ReZygisk / LSPosed / LSPatch / TrickyStore / susfs / Shamiko / PIF / Frida / emulators / spoofing tools</string>
     <string name="import_cancelled">Import cancelled</string>
     <string name="import_failed">Import failed: cannot read file</string>

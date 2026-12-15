@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.detectany.app.R
 import com.detectany.app.ui.theme.MonoEmphasis
 import com.detectany.core.model.ScanTier
-import com.detectany.data.signature.BundledSignatureDb
 import com.detectany.feature.report.ReportModel
 
 /**
@@ -95,7 +94,7 @@ fun ScanScreen(
                 ) { Text(stringResource(R.string.tier_l3)) }
             }
             Text(
-                tierDescription(tier),
+                tierDescription(tier, controller.signatureDbVersion),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -140,10 +139,11 @@ fun ScanScreen(
     }
 }
 
+/** L2 的描述带特征库版本——显示的是生效版本（含热更新），不是内置基线。 */
 @Composable
-private fun tierDescription(tier: ScanTier): String = when (tier) {
+private fun tierDescription(tier: ScanTier, dbVersion: Int): String = when (tier) {
     ScanTier.L1 -> stringResource(R.string.tier_l1_desc)
-    ScanTier.L2 -> stringResource(R.string.tier_l2_desc, BundledSignatureDb.db.version)
+    ScanTier.L2 -> stringResource(R.string.tier_l2_desc, dbVersion)
     ScanTier.L3 -> stringResource(R.string.tier_l3_desc)
 }
 

@@ -86,8 +86,11 @@ fun SettingsScreen(controller: ScanController) {
             Text(
                 stringResource(
                     R.string.settings_versions,
+                    controller.signatureDbVersion,
                     com.detectany.data.signature.BundledSignatureDb.db.version,
                     com.detectany.core.rules.BundledRuleSet.ruleSet.version,
+                    // 通道是否装配是构建期事实（DA_SIGNATURE_UPDATE_URL），不是运行期状态
+                    stringResource(if (BuildConfig.DA_SIGNATURE_UPDATE_URL.isNotBlank()) R.string.channel_on else R.string.channel_off),
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -28,6 +28,10 @@ render.experimental.xml
 *.jks
 *.keystore
 
+# Hot-update signing keys (scripts/sigdb.sh gen-key): never commit — keep them outside the repo
+db/**/*.pem
+db/**/*.key
+
 # Google Services (e.g. APIs or Firebase)
 google-services.json
 
