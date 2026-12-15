@@ -120,7 +120,8 @@ https://github.com/<owner>/<repo>/releases/latest/download/index.json
 
 ```bash
 # 运营公钥：db/pubkey.b64（随信封入库）。私钥离线保管，永不入库。
-# 2026-12-15 已生成并完成首次发布：v20 是开通通道的空增量（无条目变更），挂在 v0.4.2 上。
+# 2026-12-15 生成密钥，v20（开通通道的空增量，无条目变更）首发到 v0.4.2；2026-12-16 起的 v0.4.3
+# 是第一个带更新通道的 APK（按下面的构建命令装配）。
 # 重新生成密钥 = 换公钥 = 必须发新版 APK，别轻易做：
 #   scripts/sigdb.sh gen-key --out ~/keys/sigdb-ed25519.pem
 #   scripts/sigdb.sh pubkey --key ~/keys/sigdb-ed25519.pem > db/pubkey.b64

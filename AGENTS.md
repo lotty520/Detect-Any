@@ -213,6 +213,9 @@ Versioned, ed25519-signed, hot-updatable. Current: **v19**.
 #   the APK is releases/latest/download/index.json, so re-run publish after every app release.
 #   The public key is db/pubkey.b64 (in the repo); the private key never enters the repo.
 #   Channel live since 2026-12-15 (v20 bootstrap, no entry changes) — bundled v19 + hot updates.
+#   Shipping in APKs since v0.4.3 (2026-12-16): release builds MUST pass
+#   -PDA_SIGNATURE_PUBKEY_B64="$(cat db/pubkey.b64)" and -PDA_SIGNATURE_UPDATE_URL (docs/RUNBOOK.md), or the
+#   released app has no channel.
 #   Adding entries via hot update is still a signature-DB change: FP-certify first (docs/FP_CERTIFICATION.md).
 ```
 

@@ -80,8 +80,12 @@
 - 首次发布过程中修掉的工具缺陷（端到端时传的是绝对路径和显式 `--repo`，都没暴露）：① Gradle `run` 的工作目录是模块目录，
   相对路径 `db/` 落进了 `tools/sigdb/db/`——改为 `workingDir = rootDir`；② 从 origin 推断仓库名的 `sed` 用了 BSD sed
   不支持的惰性量词；③ 上传后自检只探一次——地址不久前被探测过 404 时要等约 30 秒（边缘负缓存）才转 200，改为重试
-- 仍待：**带公钥与地址的 APK 尚未发布**——已发布的 v0.4.2 APK 没有更新通道，通道要随下一个 app 版本才到达用户；
-  真实设备上的确认
+- **v0.4.3 已发布（2026-12-16）**：首个带更新公钥与地址的 APK（`Detect-Any-v0.4.3-debug-signed.apk`，versionCode 7，
+  SHA-256 `f18ed32468cdcc96011ebb266bd3fe7c8f74e18411f1e4b7c563f535877dcf72`，签名证书与 v0.4.2 相同）。发布包在干净模拟器上
+  按全新安装验证两次（发布前对 Latest=v0.4.2 的索引、发布后对 Latest=v0.4.3）：首启 `Signatures updated to v20 (effective immediately)`，
+  Scan 页 `signature DB v20`，界面 L2 78 分 / 9 条，重启 `signature db restored from disk: v20`。发布后执行了
+  `scripts/sigdb.sh publish --tag v0.4.3`（`index.json` 指向 v0.4.3 下的 `sigdb-v20.json`，与本地逐字节一致），
+  `check_release_hygiene.sh` 五项 PASS。⚠️ 仍待：真实设备、真实网络上的确认（做这一步时真机已断开）
 
 ## 2026-12-15 D-Bus 读预算与时延断言：按负载实测重定
 
@@ -300,6 +304,7 @@ Android 8-12 中端 ≥2 台（含骁龙 7 系时延基准机）、Android 13-16
 
 | 设备 | 日期 | 结果 | 备注 |
 |---|---|---|---|
+| Latest Release `v0.4.3` | 2026-12-16 | **首个带更新通道的 APK 发布**：tag `29d129e`，APK SHA-256 `f18ed324…dcf72`（GitHub 记录一致），签名证书与 v0.4.2 相同；发布包全新安装在干净模拟器上首启拉到 v20、界面 L2 78 分 / 9 条；`sigdb publish --tag v0.4.3` 完成，卫生检查五项 PASS | 真机 / 真实网络确认待补；探针改动的 FP 核准只在 `2607DRA18C` 一台上做过 |
 | Latest Release `v0.4.2` | 2026-12-15 | **特征库热更新首次发布**：运营密钥生成，v20 空增量（无条目变更）+ `index.json` 上架；下载件与本地逐字节一致，`db/pubkey.b64` 验签通过；卫生检查 PASS | 带公钥 / 地址的 APK 待下一个 app 版本 |
 | **模拟器 `detectany_demo`（热更新端到端，一次性密钥）** | 2026-12-15 | **经 GitHub Release 资产在线补齐 v19 → v21（2 envelopes）、篡改信封被拒不落盘、重启恢复 v21、更新源 404 / 断网仍恢复**；金丝雀条目经 C3 / C1 各自命中 | 地址走正式形态 `releases/latest/download/index.json`；详见「2026-12-15 热更新通道：GitHub Release 资产端到端」 |
 | **模拟器 `detectany_demo`（干净，API 35 google_apis arm64，`sdk_gphone64_arm64`）** | 2026-12-15 | **同机 A/B：main（ec44c20）→ 审计返修（4ba8440）逐条一致**——正常启动 L2 78 分 / 9 条（8 条 `emulator.*` + `screenshare.adb_session`）、instrumented L2 92 分 / 10 条（1A·7B·2C）、L3 84 分 / 10 条；采集器 11 OK / 1 degraded（C4）。零 `frida.dbus.*`、零 `network.vpn*` | 四条门槛全过。首次设备实证：`SignatureVerifierDeviceTest` 2/2、CRL 四态（`LIVE` 1875 条吊销序列号 → `SNAPSHOT` → 时钟回拨 / 过龄 `UNAVAILABLE`）、D-Bus 假服务命中 4/4；`connectedDebugAndroidTest` 新包 3 跑 2 败于 `TimingProbeTest`（负载敏感，非回归——同日已修，见下）。详见「2026-12-15 审计返修：干净模拟器实证」 |
