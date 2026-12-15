@@ -148,6 +148,29 @@ class C9AnalyzerTest {
         assertEquals(listOf(27042), C9Analyzer.dbusCandidatePorts(listOf("header", "garbage", "", "a:b:c")))
     }
 
+    // ---- 单端口等待预算（2026-12-15：原 5ms 在设备忙时漏掉多数应答）----
+
+    @Test
+    fun dbusTimeout_budgetIsSplitAcrossCandidatesWithAFloor() {
+        val budget = C9Analyzer.DBUS_PROBE_BUDGET_MS
+        assertEquals(budget, C9Analyzer.dbusPortTimeoutMs(budget, 1)) // 现代设备：只有默认端口，整份预算
+        assertEquals(budget / 2, C9Analyzer.dbusPortTimeoutMs(budget, 2))
+        assertEquals(budget, C9Analyzer.dbusPortTimeoutMs(budget, 0))
+        // 候选满额 / 预算比候选还少：不被摊到 0，停在原值
+        assertEquals(C9Analyzer.DBUS_MIN_PORT_TIMEOUT_MS, C9Analyzer.dbusPortTimeoutMs(budget, C9Analyzer.MAX_DBUS_PROBE_PORTS))
+        assertEquals(C9Analyzer.DBUS_MIN_PORT_TIMEOUT_MS, C9Analyzer.dbusPortTimeoutMs(12, 40))
+    }
+
+    @Test
+    fun dbusTimeout_totalWaitNeverExceedsTheUnsplitWorstCase() {
+        // 平摊的本意：候选再多，一轮扫描的总等待上限也不超过 max(预算, 最初的「每端口 5ms」上限)
+        for (candidates in 1..C9Analyzer.MAX_DBUS_PROBE_PORTS) {
+            val perPort = C9Analyzer.dbusPortTimeoutMs(C9Analyzer.DBUS_PROBE_BUDGET_MS, candidates)
+            val unsplit = C9Analyzer.DBUS_MIN_PORT_TIMEOUT_MS * candidates
+            assertTrue(perPort * candidates <= maxOf(C9Analyzer.DBUS_PROBE_BUDGET_MS, unsplit), "candidates=$candidates perPort=$perPort")
+        }
+    }
+
     // ---- D-Bus 认证应答判据（2026-12-15 按 frida 源码收紧）----
 
     @Test

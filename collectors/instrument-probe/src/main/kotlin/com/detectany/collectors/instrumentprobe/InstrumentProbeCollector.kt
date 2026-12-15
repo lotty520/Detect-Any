@@ -30,8 +30,8 @@ class InstrumentProbeCollector(
     private val dbusPorts: () -> List<Int> = {
         C9Analyzer.dbusCandidatePorts(runCatching { File("/proc/net/tcp").readLines() }.getOrDefault(emptyList()))
     },
-    /** 单个端口的连接 / 读超时，毫秒（calibration #7）；测试放宽。 */
-    private val dbusTimeoutMs: Int = 5,
+    /** D-Bus 握手阶段的总等待预算（毫秒），按候选端口数平摊（[C9Analyzer.dbusPortTimeoutMs]）；测试放宽。 */
+    private val dbusBudgetMs: Int = C9Analyzer.DBUS_PROBE_BUDGET_MS,
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C9_INSTRUMENTATION
@@ -184,13 +184,17 @@ class InstrumentProbeCollector(
     // 平台边界（2026-11-10 审计实证）：API 28+ 未特权进程读 /proc/net/tcp 为 EACCES → 收敛为仅 27042；
     // 改端口 Frida 由 maps/线程名/RWX 三防线兜底（spec 已注明门控）。
     // 2026-12-15：app 补上 INTERNET 之前这段从未能建连（Socket() 构造即 EACCES）——本探测是从
-    // 2026-12-14 起才真正生效的；应答判据已按 frida 源码收紧（C9Analyzer.isDBusAuthServerReply），
-    // 设备侧真阳性 / 误报验证仍待补（docs/DETECTION_ACCURACY.md）。
+    // 2026-12-14 起才真正生效的；应答判据已按 frida 源码收紧（C9Analyzer.isDBusAuthServerReply）。
+    // 设备侧实证（模拟器，假服务）：干净零产出、D-Bus 应答命中；真实 frida-server 仍待
+    // （docs/DETECTION_ACCURACY.md）。
 
     private fun probeDbusPorts(): List<Finding> {
+        val ports = runCatching { dbusPorts() }.getOrDefault(emptyList())
+        if (ports.isEmpty()) return emptyList()
+        val timeoutMs = C9Analyzer.dbusPortTimeoutMs(dbusBudgetMs, ports.size)
         val findings = mutableListOf<Finding>()
-        for (port in runCatching { dbusPorts() }.getOrDefault(emptyList())) {
-            if (isFridaDbusEndpoint(port)) {
+        for (port in ports) {
+            if (isFridaDbusEndpoint(port, timeoutMs)) {
                 findings += Finding(
                     ruleId = "frida.dbus.port$port",
                     collector = id,
@@ -210,12 +214,15 @@ class InstrumentProbeCollector(
      * 发送 D-Bus 认证握手的起步行（NUL + 不带机制的 AUTH）并读应答，判据见
      * [C9Analyzer.isDBusAuthServerReply]：一整行 `REJECTED <机制列表>`——frida-server 所用 GDBus
      * 认证状态机对裸 AUTH 的固定应答（源码取证，frida ≤16 与 17.x 同）。命中定 B（需第二域共振）。
-     * 读超时保持 calibration #7 的 5ms；真阳性不命中时先查它。
+     * 连接与读各给 [timeoutMs]（[C9Analyzer.dbusPortTimeoutMs]）。原值 5ms 是按时延上限拍的，没在
+     * 负载下量过：2026-12-15 模拟器开机后的繁忙时段（交换区打满、kswapd 活跃），同一个握手
+     * 5ms 只读到 43% 的应答——回环上 connect p99 就有 104ms、read p99 286ms。等待只花在开着却
+     * 不应答的端口上，所以给足预算对干净设备零成本。真阳性不命中时先查它。
      */
-    private fun isFridaDbusEndpoint(port: Int): Boolean = runCatching {
+    private fun isFridaDbusEndpoint(port: Int, timeoutMs: Int): Boolean = runCatching {
         Socket().use { socket ->
-            socket.soTimeout = dbusTimeoutMs
-            socket.connect(InetSocketAddress("127.0.0.1", port), dbusTimeoutMs)
+            socket.soTimeout = timeoutMs
+            socket.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
             // 发送 D-Bus AUTH 握手
             socket.getOutputStream().write(byteArrayOf(0) + "AUTH\r\n".toByteArray())
             socket.getOutputStream().flush()

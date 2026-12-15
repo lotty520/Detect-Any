@@ -48,8 +48,14 @@ object C9Analyzer {
     /** Frida 默认监听端口。 */
     const val FRIDA_DEFAULT_PORT = 27042
 
-    /** D-Bus 握手候选端口上限（时延控制：每个端口至多 5ms 连接 + 5ms 读）。 */
+    /** D-Bus 握手候选端口上限（单端口等待的上限由 [dbusPortTimeoutMs] 的预算平摊决定）。 */
     const val MAX_DBUS_PROBE_PORTS = 20
+
+    /** D-Bus 握手阶段的总等待预算（毫秒），见 [dbusPortTimeoutMs]。 */
+    const val DBUS_PROBE_BUDGET_MS = 100
+
+    /** 单个候选端口的等待下限（毫秒）——平摊前的原值（每端口 5ms 连接 + 5ms 读）。 */
+    const val DBUS_MIN_PORT_TIMEOUT_MS = 5
 
     /**
      * D-Bus 握手候选端口（calibration #7）：默认端口恒在首位，其后是 /proc/net/tcp 里系统级的
@@ -68,6 +74,19 @@ object C9Analyzer {
             .distinct()
             .take(MAX_DBUS_PROBE_PORTS)
     }
+
+    /**
+     * 单个候选端口的连接 / 读超时（毫秒）：[budgetMs] 平摊到 [candidates] 个端口，
+     * 下限 [DBUS_MIN_PORT_TIMEOUT_MS]。
+     *
+     * 等待只花在「端口开着但没应答」的连接上——关着的端口在回环上即刻 ECONNREFUSED，
+     * D-Bus 服务端读到握手行就应答。所以预算要防的只是静默监听：现代设备（API 28+）候选
+     * 只有默认端口，整份预算都归它；候选多时（root / 旧版本的端口枚举）平摊到每个端口。
+     * 平摊后一轮扫描的总等待上限是 max(预算, 下限 × 候选数)：候选满额时逐端口仍是最初的 5ms，
+     * 任何候选数下总等待都不超过预算与「最初的 20 端口 × 5ms」中的较大者。
+     */
+    fun dbusPortTimeoutMs(budgetMs: Int, candidates: Int): Int =
+        if (candidates <= 0) budgetMs else (budgetMs / candidates).coerceAtLeast(DBUS_MIN_PORT_TIMEOUT_MS)
 
     /** D-Bus 认证的标准机制名（协议层固定）。 */
     private val KNOWN_DBUS_MECHANISMS = setOf("EXTERNAL", "DBUS_COOKIE_SHA1", "ANONYMOUS")
