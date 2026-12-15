@@ -65,6 +65,9 @@ class BehaviorCheckCollector(
         // 2026-11-12 小米 Android 16 真机实证：CarWith 车联聚焦服务
         // （/product/app/CarWith + SYSTEM 标志——OEM 系统功能，非用户装自动化）
         "com.miui.carlink",
+        // 2026-12-15 同机实证：系统截图的无障碍入口（/product/app/MIUIScreenshot，SYSTEM 标志，
+        // 签名证书同 android）——启用后误入未知名单，fp_certify 基线外 ×1
+        "com.miui.screenshot",
     )
 
     override fun collect(input: ScanInput): CollectorResult = try {
