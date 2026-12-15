@@ -13,8 +13,8 @@ android {
         applicationId = "com.detectany.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.2"
+        versionCode = 7
+        versionName = "0.4.3"
 
         // 特征热更新装配（2026-12-14 审计修复）：发布方经 Gradle 属性注入，缺省空 = 仅内置基线、不联网。
         //   DA_SIGNATURE_PUBKEY_B64  ed25519 公钥（X.509 SubjectPublicKeyInfo 的 base64）；非空后签名导入/在线更新才可用
