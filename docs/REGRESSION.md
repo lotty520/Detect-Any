@@ -20,10 +20,10 @@
 - ✅ 热更新端到端：杀进程重启后从磁盘恢复（`signature db restored from disk: v21`）；更新源 404 / 断网时同样恢复——见「2026-12-15 热更新通道：GitHub Release 资产端到端」。手动导入（系统文件选择器）未自动化，未单独跑
 - ✅ 在线按序补齐：落后两版的设备启动后补到索引末尾（`Signatures updated to v21 (effective immediately), 2 envelopes`），篡改信封被拒且不落盘——同上
 - C9 `frida.dbus.port*`（B）真阳性：✅ 模拟 D-Bus 应答在模拟器（4/4）与干净真机 `2607DRA18C`（2/2）均命中；读预算已按负载实测从 5ms 改为总量 100ms——见「2026-12-15 D-Bus 读预算与时延断言」。⚠️ 真实 frida-server 17.26.2 仍待——复用 2026-11-11 的模拟器环境（默认端口 27042），改端口形态可沿用 P8 的 31337
-- C9 D-Bus 干净侧：✅ API 35 模拟器零产出、非 D-Bus 应答不命中、静默监听不命中；✅ `scripts/fp_certify.sh` 在 `2607DRA18C`（Android 16）PASS；⚠️ 矩阵其余机型（`23124RN87C` / Pixel 4）与 API ≤27 的多端口枚举（会对系统级监听端口逐个握手）仍待
+- C9 D-Bus 干净侧：✅ API 35 模拟器零产出、非 D-Bus 应答不命中、静默监听不命中；✅ `scripts/fp_certify.sh` 在 `2607DRA18C`（Android 16）PASS；`23124RN87C`（Android 15）干净全扫零 `frida.dbus.*`，但核准因这台手机当时开着 VPN 和代理而未过（两条都是如实检出，见「D-Bus 读预算与时延断言」）；⚠️ Pixel 4 与 API ≤27 的多端口枚举（会对系统级监听端口逐个握手）仍待
 - ✅ L3 吊销检查：联网 `crl=live` → 断网 `crl=snapshot` → 快照超龄或时钟回拨后 `crl=unavailable`（模拟器四态实证）
 - ⚠️ `attest.keybox_revoked`（A）真阳性：TrickyStore 实机——此前因吊销列表拉不到，该规则从未执行过
-- `network.vpn_active`：✅ 关闭时不产出（模拟器）；⚠️ 开启 VPN 后应产出仍待
+- `network.vpn_active`：✅ 关闭时不产出（模拟器）；✅ 开启后产出（2026-12-16，`23124RN87C` 真机，Clash 的 `tun0` 在线）——同时命中 `network.proxy_set`(C)（所连 WiFi 配有代理），未多报其它项。首例真机真阳性
 - ⚠️ 32 位镜像 / 设备：L2 + `fp_certify.sh`（arm32 裸 syscall 修复后，C1/C2/C4/C8 的 svc 分支首次按设计工作）
 - API 24–27：⚠️ C5 签名信息分支仍待；设备测试全量 `connectedDebugAndroidTest` ✅ API 35 模拟器已跑（`TimingProbeTest` 抖动已于同日修掉）；`2607DRA18C` 的结果见「2026-12-15 D-Bus 读预算与时延断言」
 
@@ -85,7 +85,9 @@
   按全新安装验证两次（发布前对 Latest=v0.4.2 的索引、发布后对 Latest=v0.4.3）：首启 `Signatures updated to v20 (effective immediately)`，
   Scan 页 `signature DB v20`，界面 L2 78 分 / 9 条，重启 `signature db restored from disk: v20`。发布后执行了
   `scripts/sigdb.sh publish --tag v0.4.3`（`index.json` 指向 v0.4.3 下的 `sigdb-v20.json`，与本地逐字节一致），
-  `check_release_hygiene.sh` 五项 PASS。⚠️ 仍待：真实设备、真实网络上的确认（做这一步时真机已断开）
+  `check_release_hygiene.sh` 五项 PASS。✅ 真机、真实网络确认（2026-12-16，`23124RN87C` / Android 15 / WiFi）：从 Release 下载的 APK
+  （SHA-256 一致）全新安装首启 `Signatures updated to v20 (effective immediately)`，Scan 页 `signature DB v20`，
+  重启 `signature db restored from disk: v20`
 
 ## 2026-12-15 D-Bus 读预算与时延断言：按负载实测重定
 
@@ -148,6 +150,10 @@
 - **真机 `2607DRA18C` 的新无障碍服务**：MIUI 系统截图的 `com.miui.screenshot/.accessibility.ScreenshotAccessibilityService`
   （`/product/app/MIUIScreenshot`，SYSTEM 标志，签名证书与 `android` 相同）建基线时未启用，启用后 `fp_certify.sh` 基线外 ×1
   （`automation.unknown.com.miui.screenshot`(C)，36 → 38 分）。按 CarWith 的同款先例入白名单后回到 36 分 / 8 条，PASS
+- **第二台真机 `23124RN87C`（Redmi 13C 5G / Android 15，v0.4.3 发布包，2026-12-16）**：D-Bus 假服务 → `frida.dbus.port27042`(B) 2/2
+  （46 → 60 分定性）；`TimingProbeTest` ×2 通过（`L2ms=[1481,1425,1463,1470,1415]`，`starved=false`——低端机 L2 约 1.43s，
+  墙钟 / CPU ≈ 0.29）。`fp_certify.sh` **未过**，基线外 ×2：`network.vpn_active`(C) + `network.proxy_set`(C)。这台手机当时开着
+  Clash（`tun0` 在线）且所连 WiFi 配有代理——两条都是如实检出，不是误报；干净态核准需要先断开 VPN、换不带代理的网络再跑
 
 ## 2026-11-17 多开识别落地 + B6 尾巴闭环（P8）
 
@@ -304,7 +310,8 @@ Android 8-12 中端 ≥2 台（含骁龙 7 系时延基准机）、Android 13-16
 
 | 设备 | 日期 | 结果 | 备注 |
 |---|---|---|---|
-| Latest Release `v0.4.3` | 2026-12-16 | **首个带更新通道的 APK 发布**：tag `29d129e`，APK SHA-256 `f18ed324…dcf72`（GitHub 记录一致），签名证书与 v0.4.2 相同；发布包全新安装在干净模拟器上首启拉到 v20、界面 L2 78 分 / 9 条；`sigdb publish --tag v0.4.3` 完成，卫生检查五项 PASS | 真机 / 真实网络确认待补；探针改动的 FP 核准只在 `2607DRA18C` 一台上做过 |
+| Latest Release `v0.4.3` | 2026-12-16 | **首个带更新通道的 APK 发布**：tag `29d129e`，APK SHA-256 `f18ed324…dcf72`（GitHub 记录一致），签名证书与 v0.4.2 相同；发布包全新安装在干净模拟器上首启拉到 v20、界面 L2 78 分 / 9 条；`sigdb publish --tag v0.4.3` 完成，卫生检查五项 PASS | 真机 / 真实网络确认：✅ `23124RN87C`（2026-12-16）；探针改动的 FP 核准只在 `2607DRA18C` 上 PASS |
+| **Redmi 13C 5G `23124RN87C`（HyperOS / Android 15，v0.4.3 发布包）** | 2026-12-16 | **更新通道在真实网络下生效**：全新安装首启拉到 v20、重启恢复；D-Bus 假服务 → `frida.dbus.port27042`(B) 2/2；`TimingProbeTest` ×2 通过（L2 ≈ 1.43s，starved=false）；干净全扫零 `frida.dbus.*` | `fp_certify.sh` 未过，基线外 ×2（`network.vpn_active` + `network.proxy_set`）——手机当时开着 Clash 且 WiFi 带代理，属真阳性；干净态核准待补 |
 | Latest Release `v0.4.2` | 2026-12-15 | **特征库热更新首次发布**：运营密钥生成，v20 空增量（无条目变更）+ `index.json` 上架；下载件与本地逐字节一致，`db/pubkey.b64` 验签通过；卫生检查 PASS | 带公钥 / 地址的 APK 待下一个 app 版本 |
 | **模拟器 `detectany_demo`（热更新端到端，一次性密钥）** | 2026-12-15 | **经 GitHub Release 资产在线补齐 v19 → v21（2 envelopes）、篡改信封被拒不落盘、重启恢复 v21、更新源 404 / 断网仍恢复**；金丝雀条目经 C3 / C1 各自命中 | 地址走正式形态 `releases/latest/download/index.json`；详见「2026-12-15 热更新通道：GitHub Release 资产端到端」 |
 | **模拟器 `detectany_demo`（干净，API 35 google_apis arm64，`sdk_gphone64_arm64`）** | 2026-12-15 | **同机 A/B：main（ec44c20）→ 审计返修（4ba8440）逐条一致**——正常启动 L2 78 分 / 9 条（8 条 `emulator.*` + `screenshare.adb_session`）、instrumented L2 92 分 / 10 条（1A·7B·2C）、L3 84 分 / 10 条；采集器 11 OK / 1 degraded（C4）。零 `frida.dbus.*`、零 `network.vpn*` | 四条门槛全过。首次设备实证：`SignatureVerifierDeviceTest` 2/2、CRL 四态（`LIVE` 1875 条吊销序列号 → `SNAPSHOT` → 时钟回拨 / 过龄 `UNAVAILABLE`）、D-Bus 假服务命中 4/4；`connectedDebugAndroidTest` 新包 3 跑 2 败于 `TimingProbeTest`（负载敏感，非回归——同日已修，见下）。详见「2026-12-15 审计返修：干净模拟器实证」 |

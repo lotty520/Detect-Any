@@ -45,7 +45,8 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 | 无障碍开启（TalkBack/密码管理器/OEM 车联、截图） | automation.unknown 误伤 OEM 服务 | ✅ 小米 carlink（华为 pasteboard 2026-11-11）、小米 screenshot（2026-12-15，`2607DRA18C` 首次跑即基线外 ×1 → 入白名单后 PASS） |
 | OEM 出厂 overlayfs（/product /oem /system 系） | mount.overlay 误定性 | ✅ 小米 A16（2026-11-12 根因修复） |
 | GPU 栈运行时加载（Adreno 等） | solist/maps 竞态 | ✅ 小米 A16（同上） |
-| 企业/隐私 VPN 开 | network.vpn_active(C) | ⏳ 待设备 |
+| 企业/隐私 VPN 开 | network.vpn_active(C) | ✅ Redmi 13C 5G `23124RN87C`（2026-12-16）：Clash TUN 在线时产出 `network.vpn_active`(C)，所连 WiFi 配有代理时另有 `network.proxy_set`(C)，无其它新增。⚠️ VPN 关闭态在这台机器上的核准待补 |
+| WiFi 配置了 HTTP 代理 | network.proxy_set(C) | ✅ 同上 |
 | Work Profile（userId≥10） | 容器路径误报 | ⏳（代码已豁免，待实测） |
 | 深色 / 大字体（≥1.3） | UI 层（不影响 findings，视觉矩阵覆盖） | ⏳ HyperOS 受限，代码级保证 |
 | 系统录屏 / 合法投屏 | screenshare.recording_active | ⏳ API 35 回调路径待实测（`addScreenRecordingCallback` 自 API 35 才存在；代码守卫 2026-12-14 由 34 更正为 35） |

@@ -22,6 +22,7 @@
 | **screenshare.scrcpy_socket（A）** | permissive 模式实证（abstract socket @scrcpy_XXX 可见）；Enforcing API35 走门控不可达——与 ProbeCap 语义一致 |
 | **path 族 6 族（C）** | permissive 模式实证：mkdir /data/adb/{ksu,tricky_store,ap,lspd,modules,pif.json} + chmod 755 → KernelSU/APatch(×2)/ZygiskNext/LSPosed/TrickyStore/PIF 六族全命中 |
 | **screenshare.virtual_display_observed（C）/ shell_control（B）/ posture（C）（2026-11-19）** | **双验证（真机端到端）**：① 模拟器 VirtualDisplayTpTest 采集器级命中；② **Pixel 8 / Android 16 真机端到端**——app 落 scrcpy 虚拟屏（am start --display）→ debug 广播触发 L2（虚拟屏 UI 输入注入结构性不可用，input -d 双设备实证失效）→ DA-FIND 证据向量含 `screenshare.virtual_display_shell_control`（复合 B 全链路：onResume 供数→枚举→SHELL_OWNED→ADB 共现→定性）；③ 干净侧：模拟器 UI 全扫 + P8 对抗基线（9 findings）均零 virtual_display 命中 |
+| network.vpn_active / network.proxy_set（C） | 2026-12-16 `23124RN87C` 真机：Clash 的 `tun0` 在线 → `network.vpn_active`，所连 WiFi 配有代理 → `network.proxy_set`，未多报其它项（两段探针 2026-12-14 补 `INTERNET` 前从未执行过） |
 
 ## 二、仅 FP 侧验证（干净不误报已证，真阳性从未见过）⚠️ 准确性盲区
 
