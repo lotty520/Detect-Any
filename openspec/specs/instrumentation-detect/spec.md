@@ -20,7 +20,9 @@ The system SHALL probe all TCP ports for Frida's D-Bus protocol handshake, not o
   该权限，本探测在设备上从未能建连（`Socket()` 构造即 EACCES），补声明后才第一次真正生效。
   候选端口上限 20 个，默认端口 MUST 恒排首位（截断不得挤掉它）。应答判据已按 frida 源码取证收紧
   （2026-12-15，见上）。设备实证（2026-12-15，假服务）：干净模拟器 API 35 与真机 2607DRA18C（Android 16）
-  的默认端口均命中，含客体 CPU 被抢占时；真实 frida-server 仍待（docs/DETECTION_ACCURACY.md）。
+  的默认端口均命中，含客体 CPU 被抢占时。**真实 frida-server 2026-12-16 实测（P8）：漏报**——16.5.7–17.26.2
+  的控制端口是 HTTP 服务（libsoup），对握手回 `HTTP/1.0 400`，D-Bus 走 `/ws` 的 WebSocket，上述应答判据在裸 TCP 上
+  遇不到；修复（分支 `fix/dbus-ws-transport`，待核准）落地后本条的判据随之修订（docs/DETECTION_ACCURACY.md）。
 - **等待预算（2026-12-15 按负载实测重定）**：单个候选端口的连接 / 读超时 = 总预算 100ms ÷ 候选数，
   下限 5ms。等待只发生在端口开着却不应答时——原值每端口 5ms 是按时延上限拍的，模拟器开机后的
   繁忙时段同一个握手只读到 43% 的应答。现代设备候选只有默认端口，干净设备零成本；候选满额时
