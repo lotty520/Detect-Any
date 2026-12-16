@@ -214,3 +214,4 @@ pin 轮换：Google 若改用不在 `GooglePins.GTS_ROOT_SPKI` 内的根密钥�
 | 设备测试 `TimingProbeTest` 通过，但 logcat `DetectAnyTiming` 有 W 级「超线但最快的一轮被 CPU 饿死」 | 环境负载让 L2 超过了参考上限（最快一轮的墙钟 > 进程 CPU 时不判失败）→ 安静时重跑确认。安静时仍超线才是回归——注意等待型回归在忙时与被抢占同形，只有安静时才暴露 |
 | instrumentation 报 `Process crashed.`，crash 缓冲区里却没有 tombstone | 系统低内存杀手杀掉了测试进程（`lowmemorykiller: Kill 'com.detectany.app' … low on swap and thrashing`）——不是 app 崩溃。模拟器上给 AVD 加内存（`detectany_demo` 的 1.5G 不够，交换区十几分钟即打满）；真机换设备或清后台 |
 | 长跑的设备测试在 Mac 上无端挂起几小时 | 接电池时空闲即睡（`pmset -g log` 里能看到 Maintenance Sleep），客体时钟醒来后一跳 → 跑测试时套 `caffeinate -i` |
+| 干净设备 `fp_certify.sh` 报 `frida.dbus.port27042`(B) | 多半是此前做真阳性时起的假 D-Bus 服务没清干净（孤儿 `nc`，下一次扫描应答一次即退出）→ 握手确认：`adb shell 'printf "\0AUTH\r\n" \| nc -W 2 127.0.0.1 27042'` 须输出 `Connection refused`；仍在应答就 `pkill -f 'nc -l -p 2704[2]'` 后重跑。进程名 grep 查不出它（`ps -A` 的进程名在行尾）。设备上没起过假服务却仍在应答 → 27042 上确有 D-Bus 服务，按真阳性取证 |

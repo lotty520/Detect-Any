@@ -21,6 +21,7 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 | C10 传感器 | SensorManager | `dumpsys sensors` grep goldfish |
 | C11 无障碍 | ENABLED_ACCESSIBILITY_SERVICES 串 | `settings get secure` + 白名单比对 |
 | C9/C6 内存/线程 | /proc（native 读） | （动态面，由 L2 覆盖） |
+| C9 D-Bus 默认端口 | 27042 上的监听与应答 | ⏳ 未入脚本。手工：`printf "\0AUTH\r\n" \| nc -W 2 127.0.0.1 27042` 须输出 `Connection refused`（2026-12-16：TP 假服务的残留污染过一轮核准，见「FP 事件响应闭环」） |
 
 `scripts/fp_certify.sh` 第 1 段自动执行全部核验并打印 PRESENT/ABSENT；任何 PRESENT 于干净设备 = 核准失败，先修探针再谈扫描。
 
@@ -45,7 +46,7 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 | 无障碍开启（TalkBack/密码管理器/OEM 车联、截图） | automation.unknown 误伤 OEM 服务 | ✅ 小米 carlink（华为 pasteboard 2026-11-11）、小米 screenshot（2026-12-15，`2607DRA18C` 首次跑即基线外 ×1 → 入白名单后 PASS） |
 | OEM 出厂 overlayfs（/product /oem /system 系） | mount.overlay 误定性 | ✅ 小米 A16（2026-11-12 根因修复） |
 | GPU 栈运行时加载（Adreno 等） | solist/maps 竞态 | ✅ 小米 A16（同上） |
-| 企业/隐私 VPN 开 | network.vpn_active(C) | ✅ Redmi 13C 5G `23124RN87C`（2026-12-16）：Clash TUN 在线时产出 `network.vpn_active`(C)，所连 WiFi 配有代理时另有 `network.proxy_set`(C)，无其它新增。⚠️ VPN 关闭态在这台机器上的核准待补 |
+| 企业/隐私 VPN 开 | network.vpn_active(C) | ✅ Redmi 13C 5G `23124RN87C`（2026-12-16）：Clash TUN 在线时产出 `network.vpn_active`(C)，所连 WiFi 配有代理时另有 `network.proxy_set`(C)，无其它新增。关闭态：Clash 退出、代理撤掉后同机 `fp_certify.sh` PASS ×2（36 分 / Inconclusive / 8 条 = 基线） |
 | WiFi 配置了 HTTP 代理 | network.proxy_set(C) | ✅ 同上 |
 | Work Profile（userId≥10） | 容器路径误报 | ⏳（代码已豁免，待实测） |
 | 深色 / 大字体（≥1.3） | UI 层（不影响 findings，视觉矩阵覆盖） | ⏳ HyperOS 受限，代码级保证 |
@@ -98,6 +99,11 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 4. 机型基线更新（新形态入 expected）
 5. **全矩阵复跑**（防修 A 坏 B）
 6. AGENTS Critical Lessons 表补录
+
+**先排除测试者自己的残留（2026-12-16 教训）**：`23124RN87C` 的干净态核准有一轮报 `frida.dbus.port27042`(B)、52 分定性，来源不是探针，
+而是此前同机做真阳性时起的假 D-Bus 服务没清干净——清理只杀了循环脚本，正在等连接的 `nc` 成了孤儿，下一次全扫时应答一次即退出。
+基线外命中若落在刚做过 TP 的探针族上，先确认该探针的输入源确已消失，再分析探针。假服务的清理以**握手被拒**为准，
+进程名 grep 不可靠（`ps -A` 的进程名在行尾，`grep -c "nc "` 恒为 0）。同机清空端口后 PASS ×2，记录见 REGRESSION「D-Bus 读预算与时延断言」。
 
 ### 判定输出
 

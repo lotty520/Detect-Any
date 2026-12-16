@@ -143,6 +143,9 @@ adb -s emulator-5554 shell cat /sdcard/verify.xml
 > （instrumentation 只报 `Process crashed.`，crash 缓冲区里没有 tombstone）。读数异常或进程「崩溃」先查这条，再看代码。
 > ③ 设备忙时墙钟量的是环境：`TimingProbeTest` 在最快一轮被 CPU 饿死（墙钟 > 进程 CPU 时间）时不判 L2 超线，只留告警
 > （`DetectAnyTiming`）。要量时延，先重启模拟器再测。
+> ④ 在设备上起过假服务做真阳性后，清理以**握手被拒**为准（如 `printf "\0AUTH\r\n" | nc -W 2 127.0.0.1 27042` 须 `Connection refused`），
+> 不能用进程名 grep——`ps -A` 的进程名在行尾，`grep -c "nc "` 恒为 0。2026-12-16 `23124RN87C` 的干净态核准因此被残留的孤儿 `nc`
+> （服务一次连接即退出）污染出一轮 `frida.dbus.port27042`(B)。
 
 ### Pass criteria
 
