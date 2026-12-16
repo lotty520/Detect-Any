@@ -40,8 +40,14 @@
   漏了外面这层传输。当前判据对实测到的全部版本（16.5.7–17.26.2）漏报；更早的版本没有样本，未验证
 - **修复**（分支 `fix/dbus-ws-transport`，未并入）：判据改两段——握手回 HTTP 400 后另起连接发 `/ws` 升级请求，
   `101` 且 `Sec-WebSocket-Accept` 等于对固定 Key 的规定值才算；只回 400 的普通 HTTP 服务不产出。ruleId 不变（`frida.dbus.port*` B）
-- **未完成**：`scripts/tp_certify.sh` 与全量设备测试没跑成——设备在 `adb install` 中途断开（约 15:33），
-  运行了一个月的 adb 服务同时僵死（`adb kill-server` 无响应，按 pid 杀掉重启后恢复）。设备重连后补
+- **未完成**：`scripts/tp_certify.sh` 与全量设备测试没跑成——**设备的 system_server 在 15:29:32 卡死**（Google Play 商店
+  自己的安装会话 1741721273 卡住：`dumpsys package` 报 `DUMP TIMEOUT`，`pm` 60 秒无返回，传感器 HAL 持续报
+  `is system_server running?`；`kill -3` 也取不到转储）。此后 `adb install` 两次挂住，15:33 那次「断开」只是表象。
+  时间上与我以 root 运行旧版 frida-server 做版本矩阵重叠，但这台机器开机 3 分钟后（14:49）就有一条 ANR 记录，
+  且 HMA 在 system_server 里挂钩包管理——无法归因。设备需重启并解锁后才能补测
+- **修复的模拟器验证未做成**：带修复的包已构建（单测 27 例 × 2 通过），但模拟器刚开机时客体负载 30–46，
+  app 启动超时被杀（`ANR … failed to complete startup`）；主机同时有 8–11 GB 交换区在用（其它应用），
+  客体安静不下来。按规程未过干净模拟器验证不得提交，修复停留在分支的工作区
 
 ## 2026-12-15 审计返修：设备验证清单（真机项仍待补；模拟器项已实证，见下节）
 
@@ -354,7 +360,7 @@ Android 8-12 中端 ≥2 台（含骁龙 7 系时延基准机）、Android 13-16
 |---|---|---|---|
 | Latest Release `v0.4.3` | 2026-12-16 | **首个带更新通道的 APK 发布**：tag `29d129e`，APK SHA-256 `f18ed324…dcf72`（GitHub 记录一致），签名证书与 v0.4.2 相同；发布包全新安装在干净模拟器上首启拉到 v20、界面 L2 78 分 / 9 条；`sigdb publish --tag v0.4.3` 完成，卫生检查五项 PASS | 真机 / 真实网络确认：✅ `23124RN87C`（2026-12-16）；探针改动的 FP 核准：`2607DRA18C` PASS，`23124RN87C` 用发布包 PASS ×2（2026-12-16），Pixel 4 仍缺 |
 | **Redmi 13C 5G `23124RN87C`（HyperOS / Android 15，v0.4.3 发布包）** | 2026-12-16 | **更新通道在真实网络下生效**：全新安装首启拉到 v20、重启恢复；D-Bus 假服务 → `frida.dbus.port27042`(B) 2/2；`TimingProbeTest` ×2 通过（L2 ≈ 1.43s，starved=false）；**`fp_certify.sh` 干净态 PASS ×2**（36 分 / 8 条 = 基线） | 共跑四轮：开 Clash 时基线外 ×2（`network.vpn_active` + `network.proxy_set`，真阳性）→ Clash 退出后一轮被测试残留的假 D-Bus 服务污染（`frida.dbus.port27042`，非探针误报）→ 清空端口后 PASS ×2 |
-| **Pixel 8 `39011FDJH00G5G`（P8 对抗组：APatch + SukiSU + HMA + 自动化工具，Android 16，v0.4.3 发布包）** | 2026-12-16 | **v0.4.2 → v0.4.3 升级路径**：首启 `Signatures updated to v20`、界面 v20、重启 `restored from disk: v20`、再启动 `already up to date`。**真实 frida-server 漏报**：17.26.2 以 root 监听 27042 期间 3 次全扫零 `frida.dbus.*`；版本矩阵（16.5.7–17.26.2）对握手一律回 HTTP 400 | 设备在 `adb install` 中途断开（约 15:33）：`tp_certify.sh` 与全量设备测试未跑；探针修复在分支 `fix/dbus-ws-transport` |
+| **Pixel 8 `39011FDJH00G5G`（P8 对抗组：APatch + SukiSU + HMA + 自动化工具，Android 16，v0.4.3 发布包）** | 2026-12-16 | **v0.4.2 → v0.4.3 升级路径**：首启 `Signatures updated to v20`、界面 v20、重启 `restored from disk: v20`、再启动 `already up to date`。**真实 frida-server 漏报**：17.26.2 以 root 监听 27042 期间 3 次全扫零 `frida.dbus.*`；版本矩阵（16.5.7–17.26.2）对握手一律回 HTTP 400 | 设备 system_server 15:29:32 卡死（Play 商店自身的更新会话；与 root 运行 frida-server 的时间重叠，无法归因），需重启解锁：`tp_certify.sh` 与全量设备测试未跑。探针修复在分支 `fix/dbus-ws-transport` 的工作区（单测通过；模拟器验证因主机内存不足未做成，未提交） |
 | Latest Release `v0.4.2` | 2026-12-15 | **特征库热更新首次发布**：运营密钥生成，v20 空增量（无条目变更）+ `index.json` 上架；下载件与本地逐字节一致，`db/pubkey.b64` 验签通过；卫生检查 PASS | 带公钥 / 地址的 APK 待下一个 app 版本 |
 | **模拟器 `detectany_demo`（热更新端到端，一次性密钥）** | 2026-12-15 | **经 GitHub Release 资产在线补齐 v19 → v21（2 envelopes）、篡改信封被拒不落盘、重启恢复 v21、更新源 404 / 断网仍恢复**；金丝雀条目经 C3 / C1 各自命中 | 地址走正式形态 `releases/latest/download/index.json`；详见「2026-12-15 热更新通道：GitHub Release 资产端到端」 |
 | **模拟器 `detectany_demo`（干净，API 35 google_apis arm64，`sdk_gphone64_arm64`）** | 2026-12-15 | **同机 A/B：main（ec44c20）→ 审计返修（4ba8440）逐条一致**——正常启动 L2 78 分 / 9 条（8 条 `emulator.*` + `screenshare.adb_session`）、instrumented L2 92 分 / 10 条（1A·7B·2C）、L3 84 分 / 10 条；采集器 11 OK / 1 degraded（C4）。零 `frida.dbus.*`、零 `network.vpn*` | 四条门槛全过。首次设备实证：`SignatureVerifierDeviceTest` 2/2、CRL 四态（`LIVE` 1875 条吊销序列号 → `SNAPSHOT` → 时钟回拨 / 过龄 `UNAVAILABLE`）、D-Bus 假服务命中 4/4；`connectedDebugAndroidTest` 新包 3 跑 2 败于 `TimingProbeTest`（负载敏感，非回归——同日已修，见下）。详见「2026-12-15 审计返修：干净模拟器实证」 |
