@@ -40,14 +40,31 @@
   漏了外面这层传输。当前判据对实测到的全部版本（16.5.7–17.26.2）漏报；更早的版本没有样本，未验证
 - **修复**（分支 `fix/dbus-ws-transport`，未并入）：判据改两段——握手回 HTTP 400 后另起连接发 `/ws` 升级请求，
   `101` 且 `Sec-WebSocket-Accept` 等于对固定 Key 的规定值才算；只回 400 的普通 HTTP 服务不产出。ruleId 不变（`frida.dbus.port*` B）
-- **未完成**：`scripts/tp_certify.sh` 与全量设备测试没跑成——**设备的 system_server 在 15:29:32 卡死**（Google Play 商店
-  自己的安装会话 1741721273 卡住：`dumpsys package` 报 `DUMP TIMEOUT`，`pm` 60 秒无返回，传感器 HAL 持续报
-  `is system_server running?`；`kill -3` 也取不到转储）。此后 `adb install` 两次挂住，15:33 那次「断开」只是表象。
-  时间上与我以 root 运行旧版 frida-server 做版本矩阵重叠，但这台机器开机 3 分钟后（14:49）就有一条 ANR 记录，
-  且 HMA 在 system_server 里挂钩包管理——无法归因。设备需重启并解锁后才能补测
-- **修复的模拟器验证未做成**：带修复的包已构建（单测 27 例 × 2 通过），但模拟器刚开机时客体负载 30–46，
-  app 启动超时被杀（`ANR … failed to complete startup`）；主机同时有 8–11 GB 交换区在用（其它应用），
-  客体安静不下来。按规程未过干净模拟器验证不得提交，修复停留在分支的工作区
+- **第一次「卡死」的归因更正——是测试造成的**：15:29:32 那次 system_server 卡死，当时记为「Play 商店更新会话卡住、
+  无法归因」。真实机制在重启后的两次同类事件里拿到了直接证据：**frida-server 以 root 运行时把 frida-agent 注入进了
+  system_server**。17:25:5x、17:40:5x 两次启动 16.5.7，system_server 分别在 17:26:46、17:45:02 SIGSEGV
+  （`tombstone_14` / `tombstone_15`：故障线程在一块匿名页里执行、空指针解引用 0x11，寄存器指向
+  `/memfd:frida-agent-64.so`），每次触发软重启（zygote + system_server 重启，回到锁屏）。17.x 各版短时间运行
+  未见崩溃，但同理不该在需要保持可用的设备上跑。软重启后的 system_server、zygote 与全部进程均无 frida-agent 映射
+- **TP 核准**（重启后，v0.4.3 发布包，16:56）：✓ score 84、定性、10 条，五个 mustHit 锚点全中，与 2026-11-13 的记录
+  逐条一致。第一版修复的包同样 PASS、10 条逐条相同（27042 关着时零行为变化）
+- **设备测试**：26/26（8 个类，含 `ReportUiSmokeTest` ×4；`TimingProbeTest` L1 13–31ms、L2 最快 1175ms、
+  starved=false）——第一版修复的包
+- **`tp_certify.sh` 修了两处**（此前只干跑过匹配引擎，端到端没走通过）：① profile 只按机型名找，而入库的 P8 profile
+  按序列号命名，永远落到「新机型」分支；② 该分支的 heredoc 里 `$MODEL」` 在 macOS 自带 bash 3.2 + UTF-8 下把紧跟的
+  多字节字符算进变量名，`set -u` 即报 unbound variable。查找加了序列号候选，变量一律 `${VAR}`
+- **修复被真机推翻**（第一版在 P8 上仍漏）：真实端点**只在请求结束时回 400**——读到空行（请求头结束）或对端 EOF；
+  连接保持打开时不应答（20 秒无应答，补空行后约 19ms 即回），半关闭只换来断开连接。第一版发完握手保持连接等 100ms，
+  正落在不应答区间；而假服务一读到握手就回 400，把这一点掩盖了。第二版：握手读等满预算无应答就补发一个空行再读，
+  然后做 `/ws` 确认
+- **第二版在真实 frida-server 上**（debug 钩子触发 L2）：17.26.2 3/3、17.18.0 1/1、17.15.2 1/1、17.9.1 1/1 命中；
+  16.5.7 在其启动后 3–20 秒内扫 4 次全漏，运行约 3 分钟后 2/2 命中（诊断日志：裸握手无应答 → 补空行得 400 → `/ws` 得
+  101 + 正确 Accept）。16.5.7 刚启动时为何漏没有查清——它正是注入 system_server 的那个版本，不再在这台设备上追。
+  基线（无 frida）与无修复时逐项相同
+- **未做**：阴性对照（只回 400 的假服务）与旧式 REJECTED 回归没在第二版上于真机重跑（第一版上旧式路径真机命中过）；
+  干净模拟器验证仍未做成（见下）；探针改动留在分支 `fix/dbus-ws-transport` 的工作区，未提交
+- **修复的模拟器验证未做成**：模拟器刚开机时客体负载 30–46，app 启动超时被杀（`ANR … failed to complete startup`）；
+  主机同时有 8–11 GB 交换区在用（其它应用），客体安静不下来。按规程未过干净模拟器验证不得提交
 
 ## 2026-12-15 审计返修：设备验证清单（真机项仍待补；模拟器项已实证，见下节）
 
@@ -360,7 +377,7 @@ Android 8-12 中端 ≥2 台（含骁龙 7 系时延基准机）、Android 13-16
 |---|---|---|---|
 | Latest Release `v0.4.3` | 2026-12-16 | **首个带更新通道的 APK 发布**：tag `29d129e`，APK SHA-256 `f18ed324…dcf72`（GitHub 记录一致），签名证书与 v0.4.2 相同；发布包全新安装在干净模拟器上首启拉到 v20、界面 L2 78 分 / 9 条；`sigdb publish --tag v0.4.3` 完成，卫生检查五项 PASS | 真机 / 真实网络确认：✅ `23124RN87C`（2026-12-16）；探针改动的 FP 核准：`2607DRA18C` PASS，`23124RN87C` 用发布包 PASS ×2（2026-12-16），Pixel 4 仍缺 |
 | **Redmi 13C 5G `23124RN87C`（HyperOS / Android 15，v0.4.3 发布包）** | 2026-12-16 | **更新通道在真实网络下生效**：全新安装首启拉到 v20、重启恢复；D-Bus 假服务 → `frida.dbus.port27042`(B) 2/2；`TimingProbeTest` ×2 通过（L2 ≈ 1.43s，starved=false）；**`fp_certify.sh` 干净态 PASS ×2**（36 分 / 8 条 = 基线） | 共跑四轮：开 Clash 时基线外 ×2（`network.vpn_active` + `network.proxy_set`，真阳性）→ Clash 退出后一轮被测试残留的假 D-Bus 服务污染（`frida.dbus.port27042`，非探针误报）→ 清空端口后 PASS ×2 |
-| **Pixel 8 `39011FDJH00G5G`（P8 对抗组：APatch + SukiSU + HMA + 自动化工具，Android 16，v0.4.3 发布包）** | 2026-12-16 | **v0.4.2 → v0.4.3 升级路径**：首启 `Signatures updated to v20`、界面 v20、重启 `restored from disk: v20`、再启动 `already up to date`。**真实 frida-server 漏报**：17.26.2 以 root 监听 27042 期间 3 次全扫零 `frida.dbus.*`；版本矩阵（16.5.7–17.26.2）对握手一律回 HTTP 400 | 设备 system_server 15:29:32 卡死（Play 商店自身的更新会话；与 root 运行 frida-server 的时间重叠，无法归因），需重启解锁：`tp_certify.sh` 与全量设备测试未跑。探针修复在分支 `fix/dbus-ws-transport` 的工作区（单测通过；模拟器验证因主机内存不足未做成，未提交） |
+| **Pixel 8 `39011FDJH00G5G`（P8 对抗组：APatch + SukiSU + HMA + 自动化工具，Android 16，v0.4.3 发布包）** | 2026-12-16 | **v0.4.2 → v0.4.3 升级路径**：首启 `Signatures updated to v20`、界面 v20、重启 `restored from disk: v20`、再启动 `already up to date`。**真实 frida-server 漏报**：17.26.2 以 root 监听 27042 期间 3 次全扫零 `frida.dbus.*`；版本矩阵（16.5.7–17.26.2）对握手一律回 HTTP 400 | **设备被测试搞挂三次**（15:29 卡死；17:26、17:45 system_server SIGSEGV——frida-server 16.5.7 以 root 运行时把 frida-agent 注入 system_server）。重启后补齐：`tp_certify.sh` **PASS**（84 分 / 10 条 / 五锚点全中）、设备测试 **26/26**。探针修复第二版对真实 frida-server 17.26.2 / 17.18.0 / 17.15.2 / 17.9.1 命中，16.5.7 启动初期漏、稳定后命中；留在分支工作区，未提交（干净模拟器验证未做成） |
 | Latest Release `v0.4.2` | 2026-12-15 | **特征库热更新首次发布**：运营密钥生成，v20 空增量（无条目变更）+ `index.json` 上架；下载件与本地逐字节一致，`db/pubkey.b64` 验签通过；卫生检查 PASS | 带公钥 / 地址的 APK 待下一个 app 版本 |
 | **模拟器 `detectany_demo`（热更新端到端，一次性密钥）** | 2026-12-15 | **经 GitHub Release 资产在线补齐 v19 → v21（2 envelopes）、篡改信封被拒不落盘、重启恢复 v21、更新源 404 / 断网仍恢复**；金丝雀条目经 C3 / C1 各自命中 | 地址走正式形态 `releases/latest/download/index.json`；详见「2026-12-15 热更新通道：GitHub Release 资产端到端」 |
 | **模拟器 `detectany_demo`（干净，API 35 google_apis arm64，`sdk_gphone64_arm64`）** | 2026-12-15 | **同机 A/B：main（ec44c20）→ 审计返修（4ba8440）逐条一致**——正常启动 L2 78 分 / 9 条（8 条 `emulator.*` + `screenshare.adb_session`）、instrumented L2 92 分 / 10 条（1A·7B·2C）、L3 84 分 / 10 条；采集器 11 OK / 1 degraded（C4）。零 `frida.dbus.*`、零 `network.vpn*` | 四条门槛全过。首次设备实证：`SignatureVerifierDeviceTest` 2/2、CRL 四态（`LIVE` 1875 条吊销序列号 → `SNAPSHOT` → 时钟回拨 / 过龄 `UNAVAILABLE`）、D-Bus 假服务命中 4/4；`connectedDebugAndroidTest` 新包 3 跑 2 败于 `TimingProbeTest`（负载敏感，非回归——同日已修，见下）。详见「2026-12-15 审计返修：干净模拟器实证」 |

@@ -3,7 +3,7 @@
 #   FP 侧证明「不冤枉好人」；本脚本证明「抓得到坏人」——对抗设备上的检出面必须完整。
 #
 # 用法：
-#   ./scripts/tp_certify.sh <serial>                 # 按 scripts/tp-profiles/<model>.json 核准
+#   ./scripts/tp_certify.sh <serial>                 # 按 scripts/tp-profiles/<serial|model>.json 核准
 #   ./scripts/tp_certify.sh <serial> --new           # 新对抗机引导：打印实测 findings 供建档
 #
 # profile 格式（scripts/tp-profiles/39011FDJH00G5G.json 为 P8 实测范例）：
@@ -51,16 +51,20 @@ echo "  score=$SCORE conclusive=$CONCL findings=$(echo "$FINDINGS" | tr ';' '\n'
 echo "$FINDINGS" | tr ';' '\n' | sed 's/^ *//' | grep -v '^$' | sed 's/^/    /'
 
 PROFILE=""
-for cand in "$PROF_DIR/$MODEL.json" "$PROF_DIR/$(echo "$MODEL" | tr '[:upper:]' '[:lower:]').json"; do
+# 序列号命名的优先（入库的 P8 profile 就是按序列号命名的——只按机型名找会让它永远落到「新机型」分支）；
+# 其后是机型名原样与全小写。
+for cand in "$PROF_DIR/$SERIAL.json" "$PROF_DIR/$MODEL.json" "$PROF_DIR/$(echo "$MODEL" | tr '[:upper:]' '[:lower:]').json"; do
   [ -f "$cand" ] && PROFILE="$cand" && break
 done
 
 if [ -z "$PROFILE" ]; then
+  # 变量一律写 ${VAR}：macOS 自带的 bash 3.2 在 UTF-8 locale 下会把紧跟变量名的多字节字符算进变量名，
+  # set -u 下 `$MODEL」` 即报 unbound variable。
   cat <<EOF
 
-[NEW-ADVERSARIAL] 机型「$MODEL」无 profile（$PROF_DIR/）。
+[NEW-ADVERSARIAL] 机型「${MODEL}」无 profile（${PROF_DIR}/）。
 按实测 findings 建 mustHit（对抗配置的核心检出锚点，建议含至少一条 A 级）+ minScore + mustConclusive，
-写入 $PROF_DIR/$MODEL.json 后重跑。检出面退化（mustHit 缺失）= 特征库/探针回归的 TP 侧告警。
+写入 ${PROF_DIR}/${SERIAL}.json 后重跑。检出面退化（mustHit 缺失）= 特征库/探针回归的 TP 侧告警。
 EOF
   exit 2
 fi

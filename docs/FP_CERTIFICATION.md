@@ -119,6 +119,7 @@ FP 核准只证明「不冤枉好人」；「抓得到坏人」由 TP 侧保证�
 2. **官方 APK 正向验证**（DRVCAM 先例，2026-11-10）：官方样本装入干净设备 → 全链路命中（queries→C5→rule→ThreatMeta）→ 卸载 → **基线回落**（回落失败=有残留误报，双赢了 FP+TP 验证）
 3. **构造性 TP 测试**：`automationInstrumentedProbeFiresUnderTestHarness` 模式——测试环境本身即真阳性场景，断言必中
 4. 签名库条目 DEX 探针：每条目的探针字符串必须在**官方发布 APK** 中实测存在（防 Luckin-Coffee 式同名误报 + 防压缩构建漏检）
+5. **真实 frida-server 只在可丢弃环境里跑**（2026-12-16 教训）：它以 root 运行时会把 frida-agent 注入 system_server——P8 上 16.5.7 让 system_server 两次 SIGSEGV。端口 / 协议类探针的真阳性必须拿真实二进制验证（假服务只能固定判据的实现），所以这类验证放模拟器或专用机；要在用户设备上跑，先说明可能导致软重启并取得同意
 
 ---
 
