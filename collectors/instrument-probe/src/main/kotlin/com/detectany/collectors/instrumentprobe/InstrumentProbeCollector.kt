@@ -6,9 +6,12 @@ import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 
 /**
  * C9: Frida 检测采集器 — 三层防线（字符串 / D-Bus 协议 / RWX 页特征）。
@@ -18,7 +21,7 @@ import java.net.Socket
  * - maps 字符串 frida-agent/linjector/gadget → B
  * - 线程名 gum-js-loop + pool-frida → B（gmain 单独不产出）
  * - RWX 连续页 + 大小过滤 → B（需与字符串共振才 A）
- * - D-Bus 协议探测 → B
+ * - frida 控制端点探测（D-Bus 握手 → HTTP 400 → /ws 升级确认）→ B
  *
  * v16.1：maps/线程名读取下沉 native（ProcSelfReads——JVM 层 File hook 失效）；
  * 读取源经构造参数注入（主机单测可注入桩，AppFingerprintCollector 惯例）。
@@ -179,14 +182,15 @@ class InstrumentProbeCollector(
         } else emptyList()
     }
 
-    // ---- D-Bus 协议探测（calibration #7）----
+    // ---- frida 控制端点探测（calibration #7，ruleId 沿用 frida.dbus.port*）----
     // 候选端口见 C9Analyzer.dbusCandidatePorts：默认端口 27042 + /proc/net/tcp 里的系统级 LISTEN 端口。
     // 平台边界（2026-11-10 审计实证）：API 28+ 未特权进程读 /proc/net/tcp 为 EACCES → 收敛为仅 27042；
     // 改端口 Frida 由 maps/线程名/RWX 三防线兜底（spec 已注明门控）。
     // 2026-12-15：app 补上 INTERNET 之前这段从未能建连（Socket() 构造即 EACCES）——本探测是从
-    // 2026-12-14 起才真正生效的；应答判据已按 frida 源码收紧（C9Analyzer.isDBusAuthServerReply）。
-    // 设备侧实证（模拟器，假服务）：干净零产出、D-Bus 应答命中；真实 frida-server 仍待
-    // （docs/DETECTION_ACCURACY.md）。
+    // 2026-12-14 起才真正生效的。
+    // 2026-12-16：只用假服务验证过的判据（整行 REJECTED）对真实 frida-server 全漏——16.5.7 起控制
+    // 端点讲 HTTP，D-Bus 走 /ws 的 WebSocket。判据改为两段：握手回 HTTP 400 → 追加 /ws 升级确认。
+    // 设备侧实证见 docs/DETECTION_ACCURACY.md。
 
     private fun probeDbusPorts(): List<Finding> {
         val ports = runCatching { dbusPorts() }.getOrDefault(emptyList())
@@ -194,41 +198,110 @@ class InstrumentProbeCollector(
         val timeoutMs = C9Analyzer.dbusPortTimeoutMs(dbusBudgetMs, ports.size)
         val findings = mutableListOf<Finding>()
         for (port in ports) {
-            if (isFridaDbusEndpoint(port, timeoutMs)) {
-                findings += Finding(
-                    ruleId = "frida.dbus.port$port",
-                    collector = id,
-                    confidence = Confidence.B,
-                    category = Finding.Category.INSTRUMENTATION,
-                    framework = "frida",
-                    detail = "Port $port responded to Frida D-Bus protocol handshake",
-                    raw = mapOf("port" to port.toString()),
-                )
-                break // 找到一个即可
-            }
+            val transport = fridaControlTransport(port, timeoutMs) ?: continue
+            findings += Finding(
+                ruleId = "frida.dbus.port$port",
+                collector = id,
+                confidence = Confidence.B,
+                category = Finding.Category.INSTRUMENTATION,
+                framework = "frida",
+                detail = when (transport) {
+                    C9Analyzer.TRANSPORT_WEBSOCKET ->
+                        "Port $port answered the D-Bus handshake with HTTP 400 and upgraded /ws to WebSocket (Frida control endpoint)"
+                    else ->
+                        "Port $port responded to the Frida D-Bus protocol handshake with a REJECTED mechanism list (legacy transport)"
+                },
+                raw = mapOf("port" to port.toString(), "transport" to transport),
+            )
+            break // 找到一个即可
         }
         return findings
     }
 
     /**
-     * 发送 D-Bus 认证握手的起步行（NUL + 不带机制的 AUTH）并读应答，判据见
-     * [C9Analyzer.isDBusAuthServerReply]：一整行 `REJECTED <机制列表>`——frida-server 所用 GDBus
-     * 认证状态机对裸 AUTH 的固定应答（源码取证，frida ≤16 与 17.x 同）。命中定 B（需第二域共振）。
-     * 连接与读各给 [timeoutMs]（[C9Analyzer.dbusPortTimeoutMs]）。原值 5ms 是按时延上限拍的，没在
-     * 负载下量过：2026-12-15 模拟器开机后的繁忙时段（交换区打满、kswapd 活跃），同一个握手
-     * 5ms 只读到 43% 的应答——回环上 connect p99 就有 104ms、read p99 286ms。等待只花在开着却
-     * 不应答的端口上，所以给足预算对干净设备零成本。真阳性不命中时先查它。
+     * 端口上是不是 frida 控制端点：是则返回传输形态（[C9Analyzer.TRANSPORT_WEBSOCKET] /
+     * [C9Analyzer.TRANSPORT_DBUS_AUTH]），否则 null。
+     *
+     * 先发 D-Bus 握手起步行（[C9Analyzer.DBUS_AUTH_HANDSHAKE]）读应答（[dbusHandshakeReply]）：
+     * - 整行 `REJECTED <机制列表>` → 旧式裸 D-Bus 传输（[C9Analyzer.isDBusAuthServerReply]）；
+     * - HTTP 400（[C9Analyzer.isHttpErrorReply]）→ 另起一条连接发 `/ws` 升级请求，`101` 且
+     *   `Sec-WebSocket-Accept` 相符才算（[C9Analyzer.isWebSocketUpgradeReply]）。只回 400 的不产出——
+     *   回环上的普通 HTTP 服务不该被当成 Frida。
+     * 每一步的连接与读各给 [timeoutMs]（[C9Analyzer.dbusPortTimeoutMs]）。等待只花在端口开着却不应答
+     * 的时候，关着的端口在回环上即刻 ECONNREFUSED，所以干净设备零成本。
+     * 原值 5ms 是按时延上限拍的，没在负载下量过：2026-12-15 模拟器开机后的繁忙时段（交换区打满、
+     * kswapd 活跃），同一个握手 5ms 只读到 43% 的应答——回环上 connect p99 就有 104ms、read p99 286ms。
+     * 真阳性不命中时先查它。
      */
-    private fun isFridaDbusEndpoint(port: Int, timeoutMs: Int): Boolean = runCatching {
+    private fun fridaControlTransport(port: Int, timeoutMs: Int): String? {
+        val reply = dbusHandshakeReply(port, timeoutMs) ?: return null
+        return when {
+            C9Analyzer.isDBusAuthServerReply(reply) -> C9Analyzer.TRANSPORT_DBUS_AUTH
+            C9Analyzer.isHttpErrorReply(reply) -> {
+                val confirmed = webSocketUpgradeReply(port, timeoutMs)
+                    ?.let { C9Analyzer.isWebSocketUpgradeReply(it) } == true
+                if (confirmed) C9Analyzer.TRANSPORT_WEBSOCKET else null
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * 发 D-Bus 握手起步行并读应答（第一段）；等了 [timeoutMs] 还没有应答，就补发一个空行再读一次。
+     *
+     * 真实 frida-server（16.5.7–17.26.2）的控制端点讲 HTTP（libsoup），只在请求结束时才回 400：要么读到
+     * 空行（请求头结束），要么对端 EOF；连接保持打开时它不应答（P8 实测 2026-12-16：裸握手 20 秒无应答，
+     * 补一个空行约 19ms 即回 400）。半关闭不行——它只断开连接、不回 400。第一版修复正是漏了这一步，而假服务
+     * 一读到握手就回 400，把它掩盖了。第一段保持原样——旧式的 D-Bus 认证服务端按行应答，看到的仍是原来的
+     * 握手。EOF 与超时都算没有应答。
+     */
+    private fun dbusHandshakeReply(port: Int, timeoutMs: Int): String? = runCatching {
         Socket().use { socket ->
             socket.soTimeout = timeoutMs
             socket.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
-            // 发送 D-Bus AUTH 握手
-            socket.getOutputStream().write(byteArrayOf(0) + "AUTH\r\n".toByteArray())
-            socket.getOutputStream().flush()
-            val buf = ByteArray(128)
-            val n = socket.getInputStream().read(buf)
-            n > 0 && C9Analyzer.isDBusAuthServerReply(String(buf, 0, n, Charsets.ISO_8859_1))
+            val input = socket.getInputStream()
+            val output = socket.getOutputStream()
+            output.write(C9Analyzer.DBUS_AUTH_HANDSHAKE.toByteArray(Charsets.ISO_8859_1))
+            output.flush()
+            var reply = readSegment(input)
+            if (reply == null) {
+                output.write(C9Analyzer.HTTP_HEADER_END.toByteArray(Charsets.ISO_8859_1))
+                output.flush()
+                reply = readSegment(input)
+            }
+            reply
         }
-    }.getOrDefault(false)
+    }.getOrDefault(null)
+
+    /**
+     * 另起连接发 `/ws` 升级请求，读到 HTTP 头结束的空行为止（上限 1KB）。头没读全（超时 / EOF）返回 null。
+     */
+    private fun webSocketUpgradeReply(port: Int, timeoutMs: Int): String? = runCatching {
+        Socket().use { socket ->
+            socket.soTimeout = timeoutMs
+            socket.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
+            socket.getOutputStream().apply {
+                write(C9Analyzer.webSocketUpgradeRequest(port).toByteArray(Charsets.ISO_8859_1)); flush()
+            }
+            val input = socket.getInputStream()
+            val received = ByteArrayOutputStream()
+            val buf = ByteArray(256)
+            while (received.size() < 1024) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                received.write(buf, 0, n)
+                if (received.toString("ISO-8859-1").contains("\r\n\r\n")) break
+            }
+            received.toString("ISO-8859-1").takeIf { it.contains("\r\n\r\n") }
+        }
+    }.getOrDefault(null)
+
+    /** 读第一段字节（ISO-8859-1，不做字符集转换）；超时或 EOF 返回 null。 */
+    private fun readSegment(input: InputStream): String? = try {
+        val buf = ByteArray(256)
+        val n = input.read(buf)
+        if (n > 0) String(buf, 0, n, Charsets.ISO_8859_1) else null
+    } catch (timedOut: SocketTimeoutException) {
+        null
+    }
 }

@@ -152,10 +152,11 @@ app 声明的权限：`DETECT_SCREEN_RECORDING`（G5 录屏回调）、`INTERNET
 
 > 此前 app 未声明 `INTERNET` 与 `ACCESS_NETWORK_STATE`：吊销列表拉取从未成功过（每次 EACCES 被
 > 吞掉后按「列表为空」继续判定 `Trusted`），C11 的 VPN 探针恒不触发。两者已于 2026-12-14 补齐。
-> 回环 socket 同受 `INTERNET` 管辖：补权限也让 C9 的 D-Bus 握手探测第一次真正可建连（此前 `Socket()`
-> 构造即 EACCES）。该探测的设备侧验证 2026-12-15 已以假服务补上——干净零产出、应答命中、真静默监听不命中
-> （模拟器 + 真机 `2607DRA18C`）；真实 frida-server 2026-12-16 实测**漏报**（16.5.7–17.26.2 的控制端口回 HTTP 400，
-> D-Bus 走 `/ws` WebSocket），修复在分支 `fix/dbus-ws-transport`，见 `docs/DETECTION_ACCURACY.md`。
+> 回环 socket 同受 `INTERNET` 管辖：补权限也让 C9 的 frida 控制端点探测第一次真正可建连（此前 `Socket()`
+> 构造即 EACCES）。⚠️ 只认 `REJECTED <机制>` 的判据（2026-12-15，假服务验证）对真实 frida-server 全漏
+> （2026-12-16 P8 实测：16.5.7–17.26.2 的控制端口回 HTTP 400，D-Bus 走 `/ws` WebSocket）。2026-12-16 起改两段式：
+> 握手回 HTTP 400 → 追加 `/ws` 升级，`101` + 规定的 `Sec-WebSocket-Accept` 才算，只回 400 的不产出；
+> 设备侧验证见 `docs/DETECTION_ACCURACY.md`。
 
 | 行为 | 何时联网 | 目标 | 保护 |
 |---|---|---|---|

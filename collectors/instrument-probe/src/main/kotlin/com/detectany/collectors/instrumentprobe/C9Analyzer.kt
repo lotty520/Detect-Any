@@ -94,20 +94,88 @@ object C9Analyzer {
     private val DBUS_REJECTED_LINE = Regex("^REJECTED(?: [A-Z0-9_]+)+\r\n")
 
     /**
-     * D-Bus 认证服务端对裸 `AUTH` 的应答判据（2026-12-15 按源码取证收紧）。
+     * 旧式判据：裸 TCP 上的 D-Bus 认证服务端对不带机制的 `AUTH` 的应答——一整行
+     * `REJECTED <机制1> <机制2> …\r\n`，且至少列出一个标准机制名（GDBus 认证状态机的固定应答，
+     * frida-forks/glib 的 `gio/gdbusauth.c`，SERVER_STATE_WAITING_FOR_AUTH 分支）。机制名属于协议层，
+     * 改名壳改不动——改了自家客户端就连不上。2026-12-15 收紧前的判据是「前 64 字节里含
+     * EXTERNAL / ANONYMOUS 子串」，任何恰好带这些大写词的文本都会命中。
      *
-     * 应答必须是一整行 `REJECTED <机制1> <机制2> …\r\n`，且至少列出一个标准机制名：
-     * - frida-server（GLib 时代的 ≤16.x、Efni 时代的 17.x）都把入站连接交给 GDBus 的认证状态机，
-     *   对裸 AUTH 回「REJECTED + 受支持机制名列表 + CRLF」（frida-forks/glib 的 `gio/gdbusauth.c`，
-     *   SERVER_STATE_WAITING_FOR_AUTH 分支；Efni 固定该分支于 c0b58a6）；
-     * - 机制名属于协议层，改名壳改不动——改了自家客户端就连不上。
-     * 原判据是「前 64 字节里含 EXTERNAL / ANONYMOUS 子串」：任何恰好带这些大写词的文本都会命中。
-     *
-     * 命中只说明端口上有 D-Bus 认证服务端。Android 上没有系统级 D-Bus，回环 TCP 上出现它基本就是
-     * frida-server 一族——强指示而非独占指纹，故定 B。
+     * ⚠️ 真实的 frida-server 上从未见过这句应答。2026-12-16 在 P8 上实测 16.5.7 / 17.9.1 / 17.15.2 /
+     * 17.18.0 / 17.26.2：控制端口对这段握手回的是 HTTP 400（见 [isHttpErrorReply]）——D-Bus 认证跑在
+     * WebSocket 里面，不在裸 TCP 上（此前「frida ≤16 与 17.x 同」的源码推断漏了外面这层传输）。
+     * 本判据保留给更早的版本，那一档没有样本，未验证；现代形态走 [isWebSocketUpgradeReply]。
      */
     fun isDBusAuthServerReply(reply: String): Boolean {
         if (!DBUS_REJECTED_LINE.containsMatchIn(reply)) return false
         return reply.substringAfter("REJECTED ").substringBefore("\r\n").split(' ').any { it in KNOWN_DBUS_MECHANISMS }
+    }
+
+    /** D-Bus 握手的起步行：NUL + 不带机制的 AUTH。 */
+    const val DBUS_AUTH_HANDSHAKE = "\u0000AUTH\r\n"
+
+    /**
+     * HTTP 头块的结束（空行）。补发在握手之后让 libsoup 结束解析——真实 frida-server 对裸握手不应答，
+     * 读到空行才回 400（见 InstrumentProbeCollector.dbusHandshakeReply）。
+     */
+    const val HTTP_HEADER_END = "\r\n"
+
+    /** 命中形态（Finding.raw["transport"]）：现代传输，HTTP + `/ws` WebSocket。 */
+    const val TRANSPORT_WEBSOCKET = "websocket"
+
+    /** 命中形态（Finding.raw["transport"]）：旧式传输，裸 TCP 上的 D-Bus 认证。 */
+    const val TRANSPORT_DBUS_AUTH = "dbus-auth"
+
+    private val HTTP_400_STATUS_LINE = Regex("^HTTP/1\\.[01] 400(?:[ \\t]|\\r\\n|$)")
+
+    /**
+     * 现代判据的第一道：对 D-Bus 握手起步行回 HTTP 400。
+     *
+     * frida ≥16.5.7 的控制端点是建在 libsoup 上的 WebService（frida-core `lib/base/socket.vala`）：
+     * 端口上先讲 HTTP，D-Bus 消息走 `/ws` 的 WebSocket。握手字节不是 HTTP，libsoup 在请求头结束
+     * （读到 [HTTP_HEADER_END]）后回 `HTTP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n`；在那之前它
+     * 一直等，半关闭也只换来断开连接（P8 实测 2026-12-16）。这句本身只说明「端口上有个 HTTP 服务」，
+     * 回环上任何 HTTP 服务都可能这么回——必须再过 [isWebSocketUpgradeReply] 才算命中。
+     */
+    fun isHttpErrorReply(reply: String): Boolean = HTTP_400_STATUS_LINE.containsMatchIn(reply)
+
+    /** RFC 6455 §1.3 的例钥。探针固定用它，对端的规定应答就是 [RFC6455_EXAMPLE_ACCEPT]。 */
+    private const val RFC6455_EXAMPLE_KEY = "dGhlIHNhbXBsZSBub25jZQ=="
+
+    /** RFC 6455 §1.3：对例钥规定的 `Sec-WebSocket-Accept`。 */
+    const val RFC6455_EXAMPLE_ACCEPT = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+
+    /** `/ws` 的 WebSocket 升级请求——frida 客户端连控制端点的形态。 */
+    fun webSocketUpgradeRequest(port: Int): String =
+        "GET /ws HTTP/1.1\r\n" +
+            "Host: 127.0.0.1:$port\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            "Sec-WebSocket-Key: $RFC6455_EXAMPLE_KEY\r\n" +
+            "Sec-WebSocket-Version: 13\r\n" +
+            "\r\n"
+
+    private val HTTP_101_STATUS_LINE = Regex("^HTTP/1\\.[01] 101(?:[ \\t]|\\r\\n|$)")
+
+    /**
+     * 现代判据的确认：`/ws` 升级成功——`101` + `Upgrade: websocket` + `Sec-WebSocket-Accept` 等于
+     * [expectedAccept]。Accept 是对请求里 Key 的 SHA-1 摘要再 Base64（RFC 6455 §1.3），对端只能算出来，
+     * 碰不出来。回环 27042 上有按 RFC 应答的 `/ws` 端点，目前只见于 frida 控制端点（frida-server
+     * 16.5.7–17.26.2，P8 实测）——强指示而非独占指纹，沿用 B。
+     * 头名不分大小写；比对止于结束头部的空行，之后的帧内容不参与。
+     */
+    fun isWebSocketUpgradeReply(reply: String, expectedAccept: String = RFC6455_EXAMPLE_ACCEPT): Boolean {
+        val lines = reply.substringBefore("\r\n\r\n").split("\r\n")
+        if (!HTTP_101_STATUS_LINE.containsMatchIn(lines.first())) return false
+        var upgraded = false
+        var accepted = false
+        for (line in lines.drop(1)) {
+            val name = line.substringBefore(':', "").trim()
+            val value = line.substringAfter(':', "").trim()
+            when (name.lowercase()) {
+                "upgrade" -> upgraded = value.equals("websocket", ignoreCase = true)
+                "sec-websocket-accept" -> accepted = value == expectedAccept
+            }
+        }
+        return upgraded && accepted
     }
 }

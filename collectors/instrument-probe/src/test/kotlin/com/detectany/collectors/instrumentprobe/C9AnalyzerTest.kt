@@ -203,4 +203,77 @@ class C9AnalyzerTest {
             assertFalse(C9Analyzer.isDBusAuthServerReply(reply), reply)
         }
     }
+
+    // ---- 现代判据：frida ≥16.5.7 的控制端点讲 HTTP，D-Bus 走 /ws 的 WebSocket（2026-12-16 P8 实测）----
+
+    /** 真实 frida-server 对 D-Bus 握手的应答，逐字节；16.5.7 / 17.9.1 / 17.15.2 / 17.18.0 / 17.26.2 五个版本相同。 */
+    private val realHttp400 = "HTTP/1.0 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+
+    /** 真实 frida-server 17.26.2 对 /ws 升级请求的应答，逐字节（Date 头取当次值）。 */
+    private val real101 = "HTTP/1.1 101 Switching Protocols\r\nDate: Wed, 16 Dec 2026 07:26:10 GMT\r\n" +
+        "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
+
+    @Test
+    fun dbusHandshake_realFridaServerAnswersHttp400NotRejected() {
+        // 此前全漏的原因：真实端点对 D-Bus 握手回的是 libsoup 的 400，旧判据不认
+        assertTrue(C9Analyzer.isHttpErrorReply(realHttp400))
+        assertFalse(C9Analyzer.isDBusAuthServerReply(realHttp400))
+        assertTrue(C9Analyzer.isHttpErrorReply("HTTP/1.1 400 Bad Request\r\n\r\n"))
+        // 其它应答不触发确认：GET / 的 404、升级成功的 101、200、旧式的 REJECTED
+        for (reply in listOf(
+            "HTTP/1.0 404 Not Found\r\nDate: Wed, 16 Dec 2026 07:26:10 GMT\r\nContent-Length: 0\r\n\r\n",
+            real101,
+            "HTTP/1.0 200 OK\r\n\r\n",
+            "REJECTED EXTERNAL\r\n",
+            "",
+        )) {
+            assertFalse(C9Analyzer.isHttpErrorReply(reply), reply)
+        }
+    }
+
+    @Test
+    fun websocketUpgradeReply_needs101UpgradeAndTheRfcAcceptForOurKey() {
+        assertTrue(C9Analyzer.isWebSocketUpgradeReply(real101))
+        // 头名大小写、头的顺序都不要紧
+        assertTrue(
+            C9Analyzer.isWebSocketUpgradeReply(
+                "HTTP/1.1 101\r\nsec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\nUPGRADE: WebSocket\r\n\r\n",
+            ),
+        )
+        // 头之后紧跟帧数据：比对止于结束头部的空行
+        assertTrue(C9Analyzer.isWebSocketUpgradeReply(real101 + "\u0081\u0005hello"))
+        for (reply in listOf(
+            real101.replace("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "AAAAAAAAAAAAAAAAAAAAAA=="), // Accept 不是对我们 Key 的应答
+            real101.replace("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n", ""), // 没有 Accept
+            real101.replace("Upgrade: websocket\r\n", ""), // 没有升级
+            real101.replace("101 Switching Protocols", "200 OK"), // 没切协议
+            "HTTP/1.1 101 Switching Protocols\r\n", // 只有状态行，头还没到齐
+            "",
+        )) {
+            assertFalse(C9Analyzer.isWebSocketUpgradeReply(reply), reply)
+        }
+    }
+
+    @Test
+    fun websocketUpgradeRequest_asksForWsWithTheRfcExampleKey() {
+        val request = C9Analyzer.webSocketUpgradeRequest(27042)
+        assertTrue(request.startsWith("GET /ws HTTP/1.1\r\n"))
+        assertTrue(request.contains("\r\nHost: 127.0.0.1:27042\r\n"))
+        assertTrue(request.contains("\r\nUpgrade: websocket\r\n"))
+        assertTrue(request.contains("\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"))
+        assertTrue(request.contains("\r\nSec-WebSocket-Version: 13\r\n"))
+        assertTrue(request.endsWith("\r\n\r\n"))
+    }
+
+    @Test
+    fun dbusHandshake_isANulByteFollowedByBareAuth() {
+        val bytes = C9Analyzer.DBUS_AUTH_HANDSHAKE.toByteArray(Charsets.ISO_8859_1)
+        assertEquals(byteArrayOf(0, 65, 85, 84, 72, 13, 10).toList(), bytes.toList())
+    }
+
+    @Test
+    fun httpHeaderEnd_isABlankLine() {
+        // 真实 frida-server 对裸握手不应答，读到空行才回 400（P8 实测：不补空行 20 秒无应答，补了约 19ms）
+        assertEquals("\r\n", C9Analyzer.HTTP_HEADER_END)
+    }
 }
