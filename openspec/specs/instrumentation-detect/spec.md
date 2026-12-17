@@ -13,7 +13,8 @@ The system SHALL probe the default port (27042) plus every TCP port it can enume
 - **WHEN** frida-server 17.26.2 listens on 127.0.0.1:27042
 - **THEN** the probe completes the handshake with an empty line, answers the HTTP 400 with the `/ws` upgrade and reports frida.dbus.port27042
 - **验证状态（2026-12-17）**：✅ 干净模拟器上真实 17.26.2（root）instrumented 5/5、界面 94 分定性；16.5.7 热进程 2/2；
-  旧式 `REJECTED` 假服务 3/3。P8 上 2026-12-16：17.26.2 3/3，17.18.0 / 17.15.2 / 17.9.1 各 1/1。
+  旧式 `REJECTED` 假服务 3/3。P8 上 2026-12-16：17.26.2 3/3，17.18.0 / 17.15.2 / 17.9.1 各 1/1。干净真机 `23124RN87C`
+  （最终包，2026-12-17）：旧式假服务 2/2、`/ws` 假端点 2/2（36 → 52 分定性）。
   ⚠️ 新进程的冷启动首轮在设备忙时撞引擎 10s 截止、C9 整体 Blocked，这一轮不产出（引擎行为，与读预算无关）
 
 #### Scenario: Ordinary loopback HTTP service is not reported
@@ -46,8 +47,8 @@ The system SHALL probe the default port (27042) plus every TCP port it can enume
 - **THEN** the D-Bus probe returns no match on any port
 - **验证状态（2026-12-15；2026-12-17 两段式 + 300ms 复验）**：✅ 干净模拟器（API 35）instrumented 92 分 / 10 条 = 基线
   （当日 20 轮）、UI 78 分 / 9 条；真静默监听、只回 400、`/ws` 回 404、Accept 不对的假端点均不产出（各 3 轮），
-  静默监听的代价至多两份预算；主机侧以回环假服务端固定了握手脚本与两段确认。干净真机 2607DRA18C
-  （`fp_certify.sh` PASS，2026-12-15）零产出；两段式改动在两台干净真机上的 `fp_certify.sh` 待补（并入 main 的前提）。
+  静默监听的代价至多两份预算；主机侧以回环假服务端固定了握手脚本与两段确认。干净真机：2607DRA18C（`fp_certify.sh`
+  PASS，2026-12-15）、23124RN87C（最终包 PASS ×3，2026-12-17）零产出；2607DRA18C 用最终包的复跑待补（并入 main 的前提）。
   ⚠️ API ≤27 上多端口枚举可达的环境仍待
 
 ### Requirement: Frida artifacts in memory maps
