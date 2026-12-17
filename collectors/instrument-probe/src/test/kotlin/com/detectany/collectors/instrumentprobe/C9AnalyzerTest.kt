@@ -148,7 +148,7 @@ class C9AnalyzerTest {
         assertEquals(listOf(27042), C9Analyzer.dbusCandidatePorts(listOf("header", "garbage", "", "a:b:c")))
     }
 
-    // ---- 单端口等待预算（2026-12-15：原 5ms 在设备忙时漏掉多数应答）----
+    // ---- 单端口等待预算（2026-12-15：原 5ms 在设备忙时漏掉多数应答；2026-12-17：100 → 300，见常量注释）----
 
     @Test
     fun dbusTimeout_budgetIsSplitAcrossCandidatesWithAFloor() {
@@ -156,8 +156,8 @@ class C9AnalyzerTest {
         assertEquals(budget, C9Analyzer.dbusPortTimeoutMs(budget, 1)) // 现代设备：只有默认端口，整份预算
         assertEquals(budget / 2, C9Analyzer.dbusPortTimeoutMs(budget, 2))
         assertEquals(budget, C9Analyzer.dbusPortTimeoutMs(budget, 0))
-        // 候选满额 / 预算比候选还少：不被摊到 0，停在原值
-        assertEquals(C9Analyzer.DBUS_MIN_PORT_TIMEOUT_MS, C9Analyzer.dbusPortTimeoutMs(budget, C9Analyzer.MAX_DBUS_PROBE_PORTS))
+        // 候选满额：预算够分，按平摊（300 / 20）；预算比候选还少：不被摊到 0，停在原值
+        assertEquals(budget / C9Analyzer.MAX_DBUS_PROBE_PORTS, C9Analyzer.dbusPortTimeoutMs(budget, C9Analyzer.MAX_DBUS_PROBE_PORTS))
         assertEquals(C9Analyzer.DBUS_MIN_PORT_TIMEOUT_MS, C9Analyzer.dbusPortTimeoutMs(12, 40))
     }
 

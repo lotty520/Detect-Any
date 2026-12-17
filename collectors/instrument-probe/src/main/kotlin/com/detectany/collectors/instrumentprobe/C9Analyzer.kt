@@ -51,8 +51,14 @@ object C9Analyzer {
     /** D-Bus 握手候选端口上限（单端口等待的上限由 [dbusPortTimeoutMs] 的预算平摊决定）。 */
     const val MAX_DBUS_PROBE_PORTS = 20
 
-    /** D-Bus 握手阶段的总等待预算（毫秒），见 [dbusPortTimeoutMs]。 */
-    const val DBUS_PROBE_BUDGET_MS = 100
+    /**
+     * D-Bus 握手阶段的总等待预算（毫秒），见 [dbusPortTimeoutMs]。2026-12-17 由 100 提到 300，留头寸：两段式判据
+     * （握手补空行 → 400 → `/ws` 升级）要两步都等到应答，而设备忙时应答有长尾——干净模拟器上经 adb forward 实测，
+     * 负载回落中有 262ms 的离群值。不是修某次已证实的漏报：当天观察到的漏报都是扫描撞引擎 10s 截止、C9 整体被置
+     * Blocked，与读预算无关。端口关着时预算一分不花（回环即刻 ECONNREFUSED），调大的代价只落在 27042 上有监听的
+     * 设备：有 frida 时 C9 多等一个预算，静默监听时最多两份（见 InstrumentProbeCollector）。
+     */
+    const val DBUS_PROBE_BUDGET_MS = 300
 
     /** 单个候选端口的等待下限（毫秒）——平摊前的原值（每端口 5ms 连接 + 5ms 读）。 */
     const val DBUS_MIN_PORT_TIMEOUT_MS = 5
@@ -79,11 +85,12 @@ object C9Analyzer {
      * 单个候选端口的连接 / 读超时（毫秒）：[budgetMs] 平摊到 [candidates] 个端口，
      * 下限 [DBUS_MIN_PORT_TIMEOUT_MS]。
      *
-     * 等待只花在「端口开着但没应答」的连接上——关着的端口在回环上即刻 ECONNREFUSED，
-     * D-Bus 服务端读到握手行就应答。所以预算要防的只是静默监听：现代设备（API 28+）候选
-     * 只有默认端口，整份预算都归它；候选多时（root / 旧版本的端口枚举）平摊到每个端口。
-     * 平摊后一轮扫描的总等待上限是 max(预算, 下限 × 候选数)：候选满额时逐端口仍是最初的 5ms，
-     * 任何候选数下总等待都不超过预算与「最初的 20 端口 × 5ms」中的较大者。
+     * 等待只花在「端口开着但没应答」的连接上——关着的端口在回环上即刻 ECONNREFUSED，旧式 D-Bus 服务端
+     * 读到握手行就应答。所以预算要防的是静默监听，以及现代端点：真实 frida-server 对裸握手不应答，
+     * 第一段的读恒等满预算，补发空行后才回 400。现代设备（API 28+）候选只有默认端口，整份预算都归它；
+     * 候选多时（root / 旧版本的端口枚举）平摊到每个端口。平摊后单段握手的总等待上限是
+     * max(预算, 下限 × 候选数)：候选满额（20 个）时逐端口 15ms，预算不够分时才落到下限；任何候选数下
+     * 总等待都不超过预算与「最初的 20 端口 × 5ms」中的较大者。
      */
     fun dbusPortTimeoutMs(budgetMs: Int, candidates: Int): Int =
         if (candidates <= 0) budgetMs else (budgetMs / candidates).coerceAtLeast(DBUS_MIN_PORT_TIMEOUT_MS)

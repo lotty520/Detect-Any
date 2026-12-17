@@ -264,7 +264,7 @@
 | frida.maps_strings | /proc/self/maps 扫 frida-agent/linjector/gadget 模式 | B |
 | frida.thread_names | /proc/self/task/*/comm 扫 gum-js-loop/gmain/pool-frida | B |
 | frida.rwx_pages | 连续 RWX 匿名页 + Frida 典型布局 | B |
-| frida.dbus_port* | frida 控制端点探测，两段判据（2026-12-16 按真实 frida-server 重定）。发 D-Bus 握手起步行（NUL + 不带机制的 AUTH）后：① 回整行 `REJECTED <机制列表>`（GDBus 认证状态机对裸 AUTH 的固定应答）→ 旧式裸 D-Bus 传输，留给更早的 frida（无样本，未验证）；② 等不到应答则补发一个空行——真实端点对裸握手不应答，控制端点的 libsoup 要读到请求头结束才判定无效并回 HTTP 400（半关闭不行，它只断开连接不回 400）；拿到 400 后另起连接发 `GET /ws` 升级请求，`101` 且 `Sec-WebSocket-Accept` 等于对固定 Key 的规定值才命中。frida-server 16.5.7–17.26.2 都是这个形态（HTTP 服务，D-Bus 走 `/ws` WebSocket）；只回 400 的普通 HTTP 服务不产出。含 EXTERNAL / ANONYMOUS 字样的其它文本不算。⚠️ 端口枚举 API28+ 受 EACCES 门控（默认 27042 恒探测且恒排候选首位；多端口仅 root/旧版可达，改端口兜底=其余三防线）。2026-12-14 起才在设备上真正生效（此前无 INTERNET）；设备实证见 DETECTION_ACCURACY。等待预算 = 总量 100ms ÷ 候选数（下限 5ms），握手读、补空行后的读、确认步骤的连接与读各用一份——等待只发生在端口开着却不应答时（静默监听至多耗两份），干净设备零成本 | B |
+| frida.dbus_port* | frida 控制端点探测，两段判据（2026-12-16 按真实 frida-server 重定）。发 D-Bus 握手起步行（NUL + 不带机制的 AUTH）后：① 回整行 `REJECTED <机制列表>`（GDBus 认证状态机对裸 AUTH 的固定应答）→ 旧式裸 D-Bus 传输，留给更早的 frida（无样本，未验证）；② 等不到应答则补发一个空行——真实端点对裸握手不应答，控制端点的 libsoup 要读到请求头结束才判定无效并回 HTTP 400（半关闭不行，它只断开连接不回 400）；拿到 400 后另起连接发 `GET /ws` 升级请求，`101` 且 `Sec-WebSocket-Accept` 等于对固定 Key 的规定值才命中。frida-server 16.5.7–17.26.2 都是这个形态（HTTP 服务，D-Bus 走 `/ws` WebSocket）；只回 400 的普通 HTTP 服务不产出。含 EXTERNAL / ANONYMOUS 字样的其它文本不算。⚠️ 端口枚举 API28+ 受 EACCES 门控（默认 27042 恒探测且恒排候选首位；多端口仅 root/旧版可达，改端口兜底=其余三防线）。2026-12-14 起才在设备上真正生效（此前无 INTERNET）；设备实证见 DETECTION_ACCURACY。等待预算 = 总量 300ms ÷ 候选数（下限 5ms；2026-12-17 由 100ms 提高以留余量——两段式要两步都等到，设备忙时应答有长尾），握手读、补空行后的读、确认步骤的连接与读各用一份——等待只发生在端口开着时（真实端点在场时握手后的第一步恒等满，静默监听至多耗两份），干净设备零成本 | B |
 
 ---
 
