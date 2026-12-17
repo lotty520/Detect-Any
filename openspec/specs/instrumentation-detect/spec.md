@@ -48,7 +48,7 @@ The system SHALL probe the default port (27042) plus every TCP port it can enume
 - **验证状态（2026-12-15；2026-12-17 两段式 + 300ms 复验）**：✅ 干净模拟器（API 35）instrumented 92 分 / 10 条 = 基线
   （当日 20 轮）、UI 78 分 / 9 条；真静默监听、只回 400、`/ws` 回 404、Accept 不对的假端点均不产出（各 3 轮），
   静默监听的代价至多两份预算；主机侧以回环假服务端固定了握手脚本与两段确认。干净真机：2607DRA18C（`fp_certify.sh`
-  PASS，2026-12-15）、23124RN87C（最终包 PASS ×3，2026-12-17）零产出；2607DRA18C 用最终包的复跑待补（并入 main 的前提）。
+  PASS，2026-12-15）、23124RN87C（最终包 PASS ×3，2026-12-17）零产出；2607DRA18C 用最终包的复跑待补（2026-12-17 已先并入 main）。
   ⚠️ API ≤27 上多端口枚举可达的环境仍待
 
 ### Requirement: Frida artifacts in memory maps
