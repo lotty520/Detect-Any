@@ -13,16 +13,7 @@ import com.detectany.core.model.ScanInput
 import java.io.File
 
 /**
- * C12: 屏幕共享/远程控制检测 — scrcpy / ADB / 远程桌面 / overlay。
- * 面向 Collector 接口，由 DetectionEngine 并行调度。
- *
- * 校准定级（calibration.md）：
- * - scrcpy unix socket → A（专属特征）
- * - InputDevice 名含 scrcpy → A（专属）
- * - ADB + USB + 应用前台 → B（三条件组合）
- * - ADB 单独 → C（开发者常用）
- * - 远程桌面 + 无障碍启用 → B；仅安装 → C
- * - overlay + canDrawOverlays → C（过滤器合法）；+ 触摸遮蔽共振 → B
+ * C12 combines screen capture, remote assistance, input and display observations.
  */
 class ScreenShareCollector(
     private val context: Context,
@@ -30,7 +21,7 @@ class ScreenShareCollector(
 
     override val id: CollectorId = CollectorId.C12_SCREEN_SHARE
 
-    /** 已知远程桌面包名 */
+    /** Known remote desktop packages. */
     private val remoteDesktopPackages = mapOf(
         "com.anydesk.anydeskandroid" to "anydesk",
         "com.teamviewer.quicksupport.market" to "teamviewer",
@@ -42,7 +33,7 @@ class ScreenShareCollector(
         "com.google.chromeremotedesktop" to "chromeremote",
     )
 
-    /** 已知过滤器/辅助工具 overlay 白名单（calibration #15） */
+    /** Allow known display filters and assistive overlays. */
     private val overlayWhitelist = setOf(
         "com.urbandroid.lux", // Twilight
         "com.justgetflux.flux", // f.lux
@@ -77,18 +68,18 @@ class ScreenShareCollector(
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
     }
 
-    // ---- G6 输入行为（P2-4）：注入/合成比例（滚动窗口快照，初版全 C——节律 FP 面待样本） ----
+    // Input observations require enough samples to interpret.
 
     private fun checkInputBehavior(): List<Finding> {
         val snap = InputEventMonitor.snapshot()
-        if (snap.total < 30) return emptyList() // 样本不足（冷启动即扫）——meta 见下
+        if (snap.total < 30) return emptyList() // A cold start may have only metadata.
         val findings = mutableListOf<Finding>()
         if (snap.accessibilityRatio > 0.3f) {
             findings.add(
                 Finding(
                     ruleId = "input.accessibility_ratio",
                     collector = id,
-                    confidence = Confidence.C, // 残障辅助服务合法注入——白名单联动前不升
+                    confidence = Confidence.C, // Allow legitimate accessibility input.
                     category = Finding.Category.AUTOMATION,
                     framework = null,
                     detail = "Input events: ${(snap.accessibilityRatio * 100).toInt()}% accessibility-injected over last ${snap.total} events (auto-clicker / remote-control signature; also legitimate for accessibility users)",
@@ -112,17 +103,17 @@ class ScreenShareCollector(
         return findings
     }
 
-    // ---- 系统级录制状态（G5，API 35+；状态由 ScreenRecordingMonitor 持有） ----
+    // Use the system recording callback on supported versions.
 
     private fun checkScreenRecordingState(): List<Finding> {
-        // null=未知（未注册/能力缺失）→ 不产出；true=系统确认本应用画面正被录制
+        // Only a positive callback confirms capture. Null means unknown.
         val visible = ScreenRecordingMonitor.stateVisible ?: return emptyList()
         return if (visible) {
             listOf(
                 Finding(
                     ruleId = "screenshare.recording_active",
                     collector = id,
-                    confidence = Confidence.B, // 系统上报的物理状态，非启发式
+                    confidence = Confidence.B, // This is an explicit platform observation.
                     category = Finding.Category.SCREEN_SHARE,
                     framework = null,
                     detail = "Screen-recording callback confirms this app is being recorded (status-bar recording indicator semantics, API 34+)",
@@ -135,7 +126,7 @@ class ScreenShareCollector(
         } else emptyList()
     }
 
-    // ---- scrcpy unix socket 检测（A 级） ----
+    // Local socket visibility.
 
     private fun checkScrcpySockets(): List<Finding> {
         val unix = runCatching { File("/proc/net/unix").readLines() }.getOrDefault(emptyList())
@@ -154,7 +145,7 @@ class ScreenShareCollector(
         } else emptyList()
     }
 
-    // ---- InputDevice 枚举（scrcpy HID / 虚拟设备） ----
+    // Inspect physical and virtual input devices.
 
     private fun checkInputDevices(): List<Finding> = buildList {
         runCatching {
@@ -194,7 +185,7 @@ class ScreenShareCollector(
         }
     }
 
-    // ---- ADB 会话检测（三条件分级） ----
+    // Debugging state.
 
     private fun isAdbEnabled(): Boolean = runCatching {
         Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
@@ -219,20 +210,13 @@ class ScreenShareCollector(
         val usb = isUsbPlugged()
         val fg = isAppInForeground()
 
-        // 2026-11-12 语义修正：ADB 是设备状态因子，不构成远控判定基础。
-        // - adb_session 原判 B 级挂 REMOTE_CONTROL：B 可与跨域 B 共振定性——
-        //   「开着 USB 调试用真机」被推到定性边缘，语义过强。真 scrcpy 会话由
-        //   socket/HID（A 级）直接判定，无需 B 级替身。
-        // - 终态：两条均 C 级，adb_session 降类别为 NETWORK_MITM 之外的独立姿态
-        //   描述（复用 REMOTE_CONTROL 展示会误导）——改挂 SCREEN_SHARE 也不对；
-        //   引入 AUTOMATION 亦牵强。正确落点：这是「调试面开放」状态，挂
-        //   REMOTE_CONTROL 仅作归组展示、但 C 级永不参与定性（模型保证）。
+        // ADB availability alone cannot establish an active remote session.
         if (adb && usb && fg) {
             add(
                 Finding(
                     ruleId = "screenshare.adb_session",
                     collector = id,
-                    confidence = Confidence.C, // B→C：状态因子，非会话判定
+                    confidence = Confidence.C, // Treat device state as weak evidence.
                     category = Finding.Category.REMOTE_CONTROL,
                     framework = null,
                     detail = "Debug surface open: ADB + USB + foreground (possible scrcpy session; direct verdict comes from socket/HID A-grade probes)",
@@ -254,7 +238,7 @@ class ScreenShareCollector(
         }
     }
 
-    // ---- 远程桌面包指纹 ----
+    // Remote assistance packages.
 
     private fun findRemoteDesktopApps(): List<Pair<String, String>> {
         return remoteDesktopPackages.mapNotNull { (pkg, name) ->
@@ -269,7 +253,7 @@ class ScreenShareCollector(
         val installed = findRemoteDesktopApps()
         if (installed.isEmpty()) return@buildList
 
-        // 检查是否有对应的无障碍服务启用
+        // Check whether the corresponding service is enabled.
         val enabledServices = runCatching {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
         }.getOrDefault("")
@@ -284,9 +268,9 @@ class ScreenShareCollector(
                     category = Finding.Category.REMOTE_CONTROL,
                     framework = name,
                     detail = if (accessibilityActive) {
-                        "$name 已安装且无障碍服务已启用（远程控制活跃）"
+                        "$name is installed with accessibility enabled (remote control indicator)"
                     } else {
-                        "$name 已安装（合法远程协助可能；无障碍未启用 = C 级）"
+                        "$name is installed with accessibility disabled (grade C, possibly legitimate remote support)"
                     },
                     raw = mapOf("pkg" to pkg, "accessibility" to accessibilityActive.toString()),
                 ),
@@ -294,12 +278,10 @@ class ScreenShareCollector(
         }
     }
 
-    // ---- 虚拟显示器检测 ----
+    // Virtual displays.
 
     /**
-     * C12 第四防线：枚举非默认 Display 并按建屏者分类。
-     * 单信号全 C；唯一 B 是复合——自身位于 shell-owned 屏 + ADB 姿态共现（就地合成一条，
-     * 作为一条 B 级证据参与权重和跨域双 B 规则；单独加 ADB 姿态 C 不足以定性。
+     * Classify secondary displays separately. Debugging alone is insufficient to establish control.
      */
     private fun checkVirtualDisplays(): List<Finding> = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
@@ -337,7 +319,7 @@ class ScreenShareCollector(
                     Finding(
                         ruleId = "screenshare.virtual_display_shell_control",
                         collector = id,
-                        confidence = Confidence.B, // 复合信号：shell 建屏 + ADB 姿态两族共现（spec R3 例外路径）
+                        confidence = Confidence.B, // Shell ownership and ADB together support a composite finding.
                         category = Finding.Category.SCREEN_SHARE,
                         framework = "scrcpy",
                         detail = "App is running on a shell-created virtual display with ADB posture present (scrcpy --new-display class remote control; physical screen shows nothing)",
@@ -348,7 +330,7 @@ class ScreenShareCollector(
                     Finding(
                         ruleId = "screenshare.virtual_display_posture",
                         collector = id,
-                        confidence = Confidence.C, // 单信号：矩阵核验前一律 C（weight-only）
+                        confidence = Confidence.C, // Keep individual observations weak until verified across vendors.
                         category = Finding.Category.SCREEN_SHARE,
                         framework = if (c.cls == VirtualDisplayClassifier.DisplayClass.SHELL_OWNED) "scrcpy" else null,
                         detail = "App is running on a non-default display (class=${c.cls.name}; ${chainSummary(c)})",
@@ -359,7 +341,7 @@ class ScreenShareCollector(
                     Finding(
                         ruleId = "screenshare.virtual_display_observed",
                         collector = id,
-                        confidence = Confidence.C, // 非 self 屏观察（本 app 不在其上）
+                        confidence = Confidence.C, // Exclude the display hosting this app where appropriate.
                         category = Finding.Category.SCREEN_SHARE,
                         framework = if (c.cls == VirtualDisplayClassifier.DisplayClass.SHELL_OWNED) "scrcpy" else null,
                         detail = "Non-default display present (class=${c.cls.name}; ${chainSummary(c)})",
@@ -374,7 +356,7 @@ class ScreenShareCollector(
     private fun chainSummary(c: VirtualDisplayClassifier.Classification): String =
         c.chain.joinToString(" → ")
 
-    /** 投屏归因：活跃路由名（仅用于与屏名互证的合法类；异常静默缺席=分类保守降级） */
+    /** Use active route names for attribution and remain conservative if unavailable. */
     @Suppress("DEPRECATION")
     private fun castRouteNames(): Set<String> = runCatching {
         val mr = context.getSystemService(Context.MEDIA_ROUTER_SERVICE) as? android.media.MediaRouter
@@ -386,15 +368,13 @@ class ScreenShareCollector(
         }
     }.getOrDefault(emptySet())
 
-    // ---- Overlay 权限检测（白名单制） ----
+    // Overlay permissions.
 
     private fun checkOverlay(): List<Finding> = buildList {
         val canDraw = Settings.canDrawOverlays(context)
         if (!canDraw) return@buildList
 
-        // 检查是否有白名单外的应用持有 overlay 权限
-        // canDrawOverlays 只检查调用者自身——检测其他应用需枚举
-        // 简化实现：如果本应用有 overlay 权限，检查是否在白名单
+        // Exclude trusted overlay providers.
         val selfPkg = context.packageName
         val isWhitelisted = overlayWhitelist.any { selfPkg.startsWith(it) }
 
@@ -403,7 +383,7 @@ class ScreenShareCollector(
                 Finding(
                     ruleId = "screenshare.overlay_permission",
                     collector = id,
-                    confidence = Confidence.C, // C 级：过滤器/悬浮球合法（calibration #15）
+                    confidence = Confidence.C, // Display filters and floating controls can be legitimate.
                     category = Finding.Category.OVERLAY_INJECTION,
                     framework = null,
                     detail = "An app holds overlay permission (possibly GameGuardian/Mod Menu, possibly a legitimate filter)",

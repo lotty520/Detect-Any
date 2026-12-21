@@ -9,10 +9,7 @@
 #include <string>
 #include <vector>
 
-// 任务 2.3：ELF 自解析 —— 从磁盘读取共享库的 .dynsym/.dynstr，解析符号 → st_value。
-// 不经过 dlsym（dlsym 结果可被 hook 篡改），供 C7 的 GOT/PLT 完整性比对：
-//   期望地址 = 磁盘 st_value + 进程内该库的加载基址（由 /proc/self/maps 求得）。
-// 支持 ELF32/ELF64，仅处理本机字节序。
+// Parse native-endian 32-bit and 64-bit ELF files independently of the dynamic loader.
 
 namespace {
 
@@ -37,9 +34,7 @@ bool parse_dynsym(int fd, const std::string &want, SymbolHit *out) {
 
     for (const Shdr &sh : shdrs) {
         if (sh.sh_type != SHT_DYNSYM) continue;
-        // 2026-11-10 审计修复：sh_link 为磁盘字段，恶意/损坏 ELF 可任意置值——
-        // maps 被 hook 时 C7 解析的是攻击者可控文件，越界下标 = UB/崩溃
-        // （用崩溃规避检测的攻击面）。负值/超界一律跳过。
+        // Validate sh_link before indexing the section table. Treat on-disk indices as untrusted.
         if (sh.sh_link >= shdrs.size()) continue;
         const Shdr &strsec = shdrs[sh.sh_link];
 
@@ -66,12 +61,12 @@ bool parse_dynsym(int fd, const std::string &want, SymbolHit *out) {
             }
         }
     }
-    return true;  // 解析成功但没有命中
+    return true;  // Valid table without a matching symbol.
 }
 
 }  // namespace
 
-// 返回：0 = 未命中/失败；>0 = 磁盘上的 st_value（vaddr）。
+// Return the symbol virtual address or zero for missing and invalid entries.
 unsigned long da_elf_export_value(const char *path, const char *symbol) {
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
@@ -91,7 +86,7 @@ unsigned long da_elf_export_value(const char *path, const char *symbol) {
     return (ok && hit.found) ? hit.st_value : 0;
 }
 
-// ---- C7 支持：按 vaddr 读磁盘字节（PT_LOAD 换算）+ 重定位表枚举 ----
+// Read mapped bytes and enumerate relocations for C7.
 
 struct PhdrRange {
     unsigned long p_vaddr = 0;
@@ -120,8 +115,7 @@ bool collect_loads(int fd, std::vector<PhdrRange> *out) {
     return !out->empty();
 }
 
-// 读磁盘 ELF 中 [vaddr, vaddr+len) 的原始字节（.text prologue 比对用）。
-// 返回实际读取字节数；0 = vaddr 不在任何 PT_LOAD。
+// Translate the virtual address through a file-backed PT_LOAD segment.
 long da_elf_read_at_vaddr(const char *path, unsigned long vaddr, unsigned char *buf, size_t len) {
     const int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return 0;
@@ -154,7 +148,7 @@ long da_elf_read_at_vaddr(const char *path, unsigned long vaddr, unsigned char *
     return 0;
 }
 
-// 枚举动态重定位：输出 "symbolName\tgot_vaddr"（JUMP_SLOT/GLOB_DAT，C7 GOT 完整性用）。
+// Return dynamic relocation symbols and offsets for GOT checks.
 template <typename Ehdr, typename Shdr, typename Sym, typename Rel>
 int relocs_common(int fd, std::vector<std::string> *out) {
     Ehdr ehdr;
@@ -166,7 +160,7 @@ int relocs_common(int fd, std::vector<std::string> *out) {
             static_cast<ssize_t>(sizeof(Shdr) * ehdr.e_shnum)) {
         return -1;
     }
-    // 找 .dynsym/.dynstr
+    // Locate the dynamic symbol and string tables.
     size_t dynsym_idx = 0, dynstr_idx = 0;
     for (size_t i = 0; i < shdrs.size(); i++) {
         if (shdrs[i].sh_type == SHT_DYNSYM) {
@@ -176,7 +170,7 @@ int relocs_common(int fd, std::vector<std::string> *out) {
         }
     }
     if (dynsym_idx == 0) return 0;
-    // 同 parse_dynsym：sh_link 磁盘字段不可信（2026-11-10 审计修复）
+    // Validate all section references before use.
     if (dynstr_idx >= shdrs.size()) return -1;
     const Shdr &symsec = shdrs[dynsym_idx];
     const Shdr &strsec = shdrs[dynstr_idx];
@@ -203,7 +197,7 @@ int relocs_common(int fd, std::vector<std::string> *out) {
             const unsigned long type = isRela
                 ? (static_cast<unsigned long>(reinterpret_cast<const Elf64_Rela *>(rel)->r_info) & 0xFFFFFFFFL)
                 : (static_cast<unsigned long>(reinterpret_cast<const Elf32_Rel *>(rel)->r_info) & 0xFFL);
-            // arm64: JUMP_SLOT=1026, GLOB_DAT=1025；arm32: JUMP_SLOT=22, GLOB_DAT=21
+            // Use the relocation constants for the current architecture.
 #if defined(__aarch64__)
             const bool wanted = (type == 1026 || type == 1025);
 #else
@@ -239,8 +233,7 @@ int da_elf_relocations(const char *path, std::vector<std::string> *out) {
     return rc;
 }
 
-// 从 /proc/self/maps 求指定库文件在本进程的加载基址（首个可执行映射的起始地址）。
-// 供「期望地址 = st_value + 基址」与 dlsym 实测交叉（任务 2.3 验证）。
+// Resolve the mapped library path from the process map.
 unsigned long da_maps_base(const char *path) {
     FILE *f = fopen("/proc/self/maps", "re");
     if (f == nullptr) return 0;
@@ -252,7 +245,7 @@ unsigned long da_maps_base(const char *path) {
         if (len < path_len + 1) continue;
         const char *candidate = line + (len - path_len - 1);
         if (candidate[0] != '/' || memcmp(candidate, path, path_len) != 0 || candidate[path_len] != '\n') {
-            // 允许行尾就是路径（换行已被 fgets 保留）——上面已按 '\n' 对齐校验
+            // Accept a final path without a trailing newline.
             continue;
         }
         unsigned long start = strtoul(line, nullptr, 16);

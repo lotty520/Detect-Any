@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.detectany.app.BuildConfig
 import com.detectany.app.R
 
-/** 设置页：导出/导入、能力边界、版本。 */
+/** Report export, signature import, limitations and versions. */
 @Composable
 fun SettingsScreen(controller: ScanController) {
     val context = LocalContext.current
@@ -78,7 +78,7 @@ fun SettingsScreen(controller: ScanController) {
         }
 
         SettingsCard(stringResource(R.string.settings_about)) {
-            // 版本号读 BuildConfig（v0.2.0 bump 后不再手改此处——2026-11-12 审计发现曾滞留 0.1.0）
+            // Read the version from the build to avoid stale labels.
             Text(
                 "Detect-Any ${BuildConfig.VERSION_NAME}",
                 fontFamily = FontFamily.Monospace,
@@ -90,7 +90,7 @@ fun SettingsScreen(controller: ScanController) {
                     controller.signatureDbVersion,
                     com.detectany.data.signature.BundledSignatureDb.db.version,
                     com.detectany.core.rules.BundledRuleSet.ruleSet.version,
-                    // 通道是否装配是构建期事实（DA_SIGNATURE_UPDATE_URL），不是运行期状态
+                    // Channel availability reflects build configuration.
                     stringResource(if (BuildConfig.DA_SIGNATURE_UPDATE_URL.isNotBlank()) R.string.channel_on else R.string.channel_off),
                 ),
                 style = MaterialTheme.typography.bodySmall,

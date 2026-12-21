@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 离线运行两个核准入口，不接触设备或改写基线。
+# Test both certification paths against disposable fixtures without accessing devices.
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)

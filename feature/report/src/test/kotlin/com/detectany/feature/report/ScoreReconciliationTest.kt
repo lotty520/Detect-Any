@@ -21,7 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** SC-FR-003。每次展示、导出只使用同一份引擎快照。 */
+/** SC-FR-003: Compare display and export from a single report. */
 class ScoreReconciliationTest {
     private val guard = Finding("selfguard.repackaged_signature", C7_CODE_INTEGRITY, A, REPACKAGED, null, "test")
 
@@ -85,7 +85,7 @@ class ScoreReconciliationTest {
         assertEquals(all.map { it.ruleId }.distinct(), v.evidenceVector)
         assertEquals(v.evidenceVector, out.evidenceVector)
         val labels = mapOf(A to "STRONG", B to "MED", C to "WEAK")
-        // 样本仅有无敏感内容的固定文本和空 raw，因此可以逐字段核对。
+        // Fixtures use nonsensitive fixed text and empty raw observations.
         assertEquals(all.map {
             ReportModel.FindingView(it.ruleId, it.collector.name, labels.getValue(it.confidence),
                 it.category.name, it.framework, it.detail, it.raw)
@@ -120,7 +120,7 @@ class ScoreReconciliationTest {
         val ui = reconcile(scan(listOf(manager, manager, weak), listOf(guard)))
         assertEquals(4, ui.findings.size)
         assertTrue(ui.antiDetectPresent)
-        assertEquals(27, ui.frameworkScores["magisk"]) // 同一五元组只计 15 + 一次规则加分 12
+        assertEquals(27, ui.frameworkScores["magisk"]) // Count the repeated evidence key and matching rule only once.
     }
 
     @Test fun emptyScansKeepTheirOwnCoverage() {

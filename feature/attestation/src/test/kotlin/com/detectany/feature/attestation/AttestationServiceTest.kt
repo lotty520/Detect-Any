@@ -6,7 +6,7 @@ import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** 任务 5.3 验证：first_api_level 降级路径（specs/attestation-verify「设备等级降级」）。 */
+/** Verify launch API and hardware trust degradation. */
 class AttestationServiceTest {
 
     private class FakeSource(val result: AttestationSource.Result?) : AttestationSource {
@@ -55,7 +55,7 @@ class AttestationServiceTest {
 
     @Test
     fun noAnchorsOnModernDeviceIsDegradedNotSpoof() {
-        // 无锚配置（真实 Google 根未装配时）：降级为 Rejected-Degraded，绝不误报 Spoof
+        // Without anchors, return a degraded result rather than a spoof finding.
         val service = AttestationService(
             client = FakeSource(AttestationSource.Result("n".toByteArray(), listOf(cert()))),
             verifier = AttestationVerifier(emptyList()),
@@ -63,6 +63,6 @@ class AttestationServiceTest {
             firstApiLevel = { 33 },
         )
         val out = service.run()
-        assertTrue(out is AttestationService.Outcome.Degraded, "应降级而非误报: $out")
+        assertTrue(out is AttestationService.Outcome.Degraded, "Expected graceful degradation without a false positive: $out")
     }
 }

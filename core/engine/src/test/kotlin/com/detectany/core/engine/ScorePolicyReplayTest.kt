@@ -10,7 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import java.util.concurrent.Executors
 
-/** SC-FR-002。固定 L2 样本：旧版、冻结的仅去重对照、新版真实生产评分。 */
+/** SC-FR-002: Replay fixed L2 cases against the production scorer. */
 class ScorePolicyReplayTest {
     private val model = ScoreModel()
     private val magisk = Finding("app.magisk", C5_APP_FINGERPRINT, B, ROOT_USERSPACE, "magisk", "")
@@ -35,26 +35,26 @@ class ScorePolicyReplayTest {
     )
 
     private val combinations = listOf(
-        Case("重复 B", listOf(magisk, magisk), mapOf("magisk" to 30), 50, 6, 6,
-            "重复 B 计为两条", mapOf("magisk" to 15)),
-        Case("重复 SIM", List(3) { sim }, mapOf("SIM_ANOMALY" to 15), 50, 4, 4,
-            "重复 C 达到清单条数", mapOf("SIM_ANOMALY" to 5), subsystemCount = 1),
-        Case("同域双 B", listOf(ksu, call), mapOf("ksu" to 30), 50, 50, 10,
-            "不同来源仍指向同一框架"),
-        Case("同域 B+C", listOf(magisk, path), mapOf("magisk" to 20), 50, 50, 8,
-            "同域弱证据不能提供第二个 B"),
-        Case("跨域双 B", listOf(ksu, magisk), mapOf("ksu" to 15, "magisk" to 15), 50, 50, 50,
-            "同一采集器的两个不同框架"),
-        Case("跨域 B+C", listOf(ksu, path), mapOf("ksu" to 15, "magisk" to 5), 12, 12, 12,
-            "只有一个 B"),
-        Case("C12 复合 B", listOf(screen, adb), mapOf("scrcpy" to 15, "REMOTE_CONTROL" to 5), 12, 12, 12,
-            "ADB 姿态与复合 B 不同域"),
-        Case("同 ID 异源", listOf(ksu, ksu.copy(collector = C8_BEHAVIOR, framework = "other")),
-            mapOf("ksu" to 15, "other" to 15), 50, 50, 14, "来源冲突不能作为两个独立 ID", conflict = true),
-        Case("同 ID 异级", listOf(ksu, ksu.copy(confidence = C)), mapOf("ksu" to 20), 50, 50, 8,
-            "等级冲突保留两条观测", conflict = true),
-        Case("单 A", listOf(call.copy(ruleId = "fixture.strong", confidence = A)), mapOf("ksu" to 40),
-            50, 50, 50, "单 A 独立定性"),
+        Case("Repeated B", listOf(magisk, magisk), mapOf("magisk" to 30), 50, 6, 6,
+            "Duplicate B counted twice", mapOf("magisk" to 15)),
+        Case("Repeated SIM", List(3) { sim }, mapOf("SIM_ANOMALY" to 15), 50, 4, 4,
+            "Duplicate C reached the count threshold", mapOf("SIM_ANOMALY" to 5), subsystemCount = 1),
+        Case("Two B findings in one domain", listOf(ksu, call), mapOf("ksu" to 30), 50, 50, 10,
+            "Different sources identify the same framework"),
+        Case("B and C in one domain", listOf(magisk, path), mapOf("magisk" to 20), 50, 50, 8,
+            "Weak evidence in the same domain cannot supply a second B"),
+        Case("Cross-domain B pair", listOf(ksu, magisk), mapOf("ksu" to 15, "magisk" to 15), 50, 50, 50,
+            "One collector identifies two different frameworks"),
+        Case("Cross-domain B and C", listOf(ksu, path), mapOf("ksu" to 15, "magisk" to 5), 12, 12, 12,
+            "Only one B"),
+        Case("C12 composite B", listOf(screen, adb), mapOf("scrcpy" to 15, "REMOTE_CONTROL" to 5), 12, 12, 12,
+            "ADB and the composite B belong to different domains"),
+        Case("Same ID across sources", listOf(ksu, ksu.copy(collector = C8_BEHAVIOR, framework = "other")),
+            mapOf("ksu" to 15, "other" to 15), 50, 50, 14, "Different sources do not supply distinct IDs", conflict = true),
+        Case("Same ID across grades", listOf(ksu, ksu.copy(confidence = C)), mapOf("ksu" to 20), 50, 50, 8,
+            "Retain both observations when grades differ", conflict = true),
+        Case("Single A", listOf(call.copy(ruleId = "fixture.strong", confidence = A)), mapOf("ksu" to 40),
+            50, 50, 50, "One A is conclusive"),
     )
 
     private val battery = Finding("battery.framework_only", C11_BEHAVIORAL, C, VIRTUAL_ENV, null, "")
@@ -64,18 +64,18 @@ class ScorePolicyReplayTest {
     private val rhythm = sensors.copy(ruleId = "emulator.sensor_constant", confidence = B)
     private val noPhone = sensors.copy(ruleId = "emulator.no_telephony")
     private val cloud = listOf(
-        Case("三项电池", listOf(battery, cold, noVoltage), mapOf("VIRTUAL_ENV" to 15),
-            50, 50, 6, "同一子系统的三项异常", subsystemCount = 1),
-        Case("SIM 和两项电池", listOf(sim, battery, cold), mapOf("SIM_ANOMALY" to 5, "VIRTUAL_ENV" to 10),
-            50, 50, 10, "缺少传感器证据", subsystemCount = 2),
-        Case("三类独立 C", listOf(sim, battery, sensors),
+        Case("Three battery findings", listOf(battery, cold, noVoltage), mapOf("VIRTUAL_ENV" to 15),
+            50, 50, 6, "Three anomalies in one subsystem", subsystemCount = 1),
+        Case("SIM and two battery findings", listOf(sim, battery, cold), mapOf("SIM_ANOMALY" to 5, "VIRTUAL_ENV" to 10),
+            50, 50, 10, "Missing sensor evidence", subsystemCount = 2),
+        Case("Three independent C findings", listOf(sim, battery, sensors),
             mapOf("SIM_ANOMALY" to 5, "VIRTUAL_ENV" to 5, "EMULATOR" to 5),
-            50, 50, 50, "三类齐全", subsystemCount = 3),
-        Case("传感器节律 B", listOf(sim, battery, rhythm),
+            50, 50, 50, "All three subsystems are represented", subsystemCount = 3),
+        Case("Sensor timing B", listOf(sim, battery, rhythm),
             mapOf("SIM_ANOMALY" to 5, "VIRTUAL_ENV" to 5, "EMULATOR" to 15),
-            16, 16, 16, "节律异常不代表传感器缺失", subsystemCount = 2),
-        Case("无电话硬件", listOf(noPhone, sensors, noVoltage), mapOf("EMULATOR" to 10, "VIRTUAL_ENV" to 5),
-            10, 10, 10, "无电话硬件不等同于 SIM 缺席", subsystemCount = 2),
+            16, 16, 16, "Irregular timing does not imply absent sensors", subsystemCount = 2),
+        Case("No telephony hardware", listOf(noPhone, sensors, noVoltage), mapOf("EMULATOR" to 10, "VIRTUAL_ENV" to 5),
+            10, 10, 10, "Missing hardware does not imply an absent SIM", subsystemCount = 2),
     )
 
     private fun cloudSubsystems(input: List<Finding>) = input.filter { it.confidence == C }.mapNotNull {
@@ -87,7 +87,7 @@ class ScorePolicyReplayTest {
         }
     }.toSortedSet()
 
-    // 仅输出固定样本中声明的 ID 和域；来自输入的动态名称不写入测试报告。
+    // Limit test output to declared IDs and grades. Omit dynamic identifiers.
     private val cases = combinations + cloud
     private val knownIds = cases.flatMap { it.input }.map { it.ruleId }.toSet()
     private val knownDomains = cases.flatMap { it.weights.keys }.toSet()
@@ -128,7 +128,7 @@ class ScorePolicyReplayTest {
     }
 
     @Test fun repeatAndPermuteAllFixtures() {
-        // 样本至多三条。循环移位和逆序覆盖其全部排列。
+        // Rotations and reversal cover permutations for up to three observations.
         for (case in cases) {
             val expected = replay(case)
             assertEquals(expected, replay(case))
@@ -150,8 +150,8 @@ class ScorePolicyReplayTest {
                 raw = mapOf("serial" to "$marker-$i"),
             )
         }
-        val case = Case("脱敏", input, mapOf("framework.$marker" to 30), 50, 6, 6,
-            "仅详情和原始数据不同", mapOf("framework.$marker" to 15))
+        val case = Case("Redaction", input, mapOf("framework.$marker" to 30), 50, 6, 6,
+            "Only details and raw data differ", mapOf("framework.$marker" to 15))
         val text = replay(case)
         assertFalse(marker in text)
         assertFalse("/private/" in text)

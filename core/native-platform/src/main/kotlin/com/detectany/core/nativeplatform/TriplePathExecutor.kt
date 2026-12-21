@@ -3,27 +3,26 @@ package com.detectany.core.nativeplatform
 import java.io.File
 
 /**
- * 三路调用执行器（任务 2.1 / specs/signal-collection「三路执行观测」）：
- * 同一路径的同一事实分别经 Java API、libc 包装、裸 svc 执行，
- * svc vs libc 逐字段不一致 = 强 hook 证据；Java vs native 语义不一致 = 中证据。
+ * Compare Java, libc and direct observations of the same path. Native disagreements carry more
+ * weight than differences in Java semantics.
  */
 class TriplePathExecutor(
     private val backend: SyscallBackend,
     private val javaView: JavaStatView = FileJavaStatView(),
 ) {
 
-    /** Java 路视图（host 单测可桩替换）。 */
+    /** Inject the Java view in host tests. */
     fun interface JavaStatView {
         fun stat(path: String): StatOutcome
     }
 
-    /** 生产实现：java.io.File（Framework API 路径，可被 Java 层 hook）。 */
+    /** Use java.io.File for the application view. */
     class FileJavaStatView : JavaStatView {
         override fun stat(path: String): StatOutcome {
             val f = File(path)
             return if (f.exists()) {
                 StatOutcome.Ok(
-                    dev = -1, // Java API 不暴露 st_dev
+                    dev = -1, // Java exposes no device number.
                     ino = -1,
                     mode = if (f.isDirectory) 0x4000 else 0x8000,
                     uid = -1,

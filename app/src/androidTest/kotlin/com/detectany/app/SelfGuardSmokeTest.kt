@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** 任务组 6 设备侧验证：native 完整性桥 / 反调试探针 / 重打包检出 / 静默响应存活。 */
+/** Verify the native integrity bridge and debugger checks on device. */
 @RunWith(AndroidJUnit4::class)
 class SelfGuardSmokeTest {
 
@@ -38,7 +38,7 @@ class SelfGuardSmokeTest {
     @Test
     fun repackagingDetectionMechanism() {
         val actual = SelfGuardService.computeSignatureDigest(ctx)
-        // 等效重打包：期望与实际不符 → repackaged Finding（A 级）
+        // A mismatched reference simulates a repackaged app.
         val guard = SelfGuardService(
             signatureSha256 = { actual },
             dexCrc = { null },
@@ -59,7 +59,7 @@ class SelfGuardSmokeTest {
 
     @Test
     fun noDebuggerOnTestEnvironment() {
-        // 模拟器测试进程无调试器：探针 0/无 TracerPid 命中（检出能力由 6.2 单测覆盖）
+        // The emulator test process should have no tracer.
         assertEquals(0L, SelfGuardService.readTracerPid())
     }
 
@@ -69,6 +69,6 @@ class SelfGuardSmokeTest {
         val policy = SilentResponsePolicy(delayMs = 10) { handled = true }
         policy.handle(listOf(Finding("x", com.detectany.core.model.CollectorId.C7_CODE_INTEGRITY, com.detectany.core.model.Confidence.A, Finding.Category.REPACKAGED, null, "t", emptyMap())))
         assertTrue(handled)
-        // 进程存活到断言本身即「不崩溃」验证
+        // Reaching the assertion confirms process survival.
     }
 }

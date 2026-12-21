@@ -21,8 +21,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 签名工具与应用侧的互认：工具签的信封必须被设备上同一段 apply 装载，篡改/非法输入必须在这里就被挡住。
- * 信封一律经 CLI（run）产出，顺带覆盖参数解析与退出码。
+ * Verify interoperability between the desktop signing tool and application loader, including CLI
+ * exit codes.
  */
 @OptIn(ExperimentalEncodingApi::class)
 class SigdbToolTest {
@@ -47,7 +47,7 @@ class SigdbToolTest {
         val text: String get() = bytes.toString("UTF-8")
     }
 
-    /** 使用者手编的增量 payload：只带新条目。 */
+    /** A hand-written delta contains only new entries. */
     private fun deltaJson(version: Long, id: String = "prop.test") =
         """{"version": $version, "properties": [{"id": "$id", "keyPrefix": "ro.test", "confidence": "C", "category": "ROOT_USERSPACE", "valueContains": "x"}]}"""
 
@@ -75,11 +75,11 @@ class SigdbToolTest {
         val f = fixture()
         val key = SigdbTool.readKey(f.key)
         assertEquals(32, key.seed.size)
-        val verifier = SignatureVerifier(f.publicKey) // 构造即校验：必须是 Ed25519 的 SubjectPublicKeyInfo
+        val verifier = SignatureVerifier(f.publicKey) // Validate the Ed25519 public key encoding at construction.
         assertTrue(verifier.verify(ByteArray(0), Base64.Default.encode(key.sign(ByteArray(0)))))
-        // 已有密钥文件不得被覆盖
+        // Never overwrite an existing key.
         assertEquals(SigdbTool.EXIT_FAILURE, SigdbTool.run(listOf("gen-key", "--out", f.key.path), Output().stream))
-        // pubkey 子命令从私钥文件取回同一把公钥
+        // Derive the same public key from the stored private key.
         val out = Output()
         assertEquals(SigdbTool.EXIT_OK, SigdbTool.run(listOf("pubkey", "--key", f.key.path), out.stream))
         assertEquals(f.publicKey, out.text.trim())
@@ -92,7 +92,7 @@ class SigdbToolTest {
         assertEquals(SigdbTool.EXIT_OK, code, text)
         val file = File(f.dbDir, "sigdb-v${base + 1}.json")
         val envelope = envelope(file)
-        assertEquals(base, envelope.baseVersion, "增量的基线 = 内置库版本")
+        assertEquals(base, envelope.baseVersion, "Use the bundled version as the delta baseline")
         assertEquals(base + 1, envelope.version)
         assertTrue(text.contains("delta on v$base"))
 
@@ -100,8 +100,8 @@ class SigdbToolTest {
         val result = store.apply(envelope)
         assertTrue(result is ApplyResult.Applied, "$result")
         assertEquals(base + 1, store.current().version)
-        assertTrue(store.current().properties.any { it.id == "prop.test" }, "新条目应合并进当前库")
-        assertTrue(store.current().paths.containsAll(BundledSignatureDb.db.paths), "其余条目保持不变")
+        assertTrue(store.current().properties.any { it.id == "prop.test" }, "Merge new entries into the current database")
+        assertTrue(store.current().paths.containsAll(BundledSignatureDb.db.paths), "Preserve other entries")
     }
 
     @Test
@@ -113,7 +113,7 @@ class SigdbToolTest {
         val store = SignatureStore(verifier = SignatureVerifier(f.publicKey))
         val result = store.apply(tampered)
         assertTrue(result is ApplyResult.Rejected && result.reason.contains("signature"), "$result")
-        assertEquals(base, store.current().version, "被拒后必须保留旧版本")
+        assertEquals(base, store.current().version, "Keep the previous version on rejection")
     }
 
     @Test
@@ -126,20 +126,20 @@ class SigdbToolTest {
         assertNull(envelope.baseVersion)
         val store = SignatureStore(verifier = SignatureVerifier(f.publicKey))
         assertTrue(store.apply(envelope) is ApplyResult.Applied)
-        assertEquals(listOf("only.one"), store.current().paths.map { it.id }, "全量信封整体替换，不与旧条目合并")
+        assertEquals(listOf("only.one"), store.current().paths.map { it.id }, "A full envelope replaces all previous entries")
     }
 
     @Test
     fun chainSignsInOrderAndIndexStaysSameOrigin() {
         val f = fixture()
         assertEquals(SigdbTool.EXIT_OK, sign(f, deltaJson(base + 1, "prop.first")).first)
-        // 第二份增量的基线自动取链末版本
+        // Use the last version as the next delta baseline.
         assertEquals(SigdbTool.EXIT_OK, sign(f, deltaJson(base + 2, "prop.second")).first)
         assertEquals(base + 1, envelope(File(f.dbDir, "sigdb-v${base + 2}.json")).baseVersion)
 
         val store = SignatureStore(verifier = SignatureVerifier(f.publicKey))
         SigdbTool.loadChain(f.dbDir).forEach { assertTrue(store.apply(it) is ApplyResult.Applied, "v${it.version}") }
-        // 增量合并：内置条目保留，新条目按序追加
+        // Keep bundled entries and append new ones in order.
         assertEquals(BundledSignatureDb.db.properties.size + 2, store.current().properties.size)
         assertEquals(listOf("prop.first", "prop.second"), store.current().properties.map { it.id }.takeLast(2))
 
@@ -160,11 +160,11 @@ class SigdbToolTest {
             ),
             entries,
         )
-        // 设备侧规划：落后两版的设备按序补齐两份
+        // Plan both missing updates in sequence.
         val planned = OnlineChannel.planFrom(document, base, URI("https://github.com/owner/repo/releases/latest/download/index.json"))
         assertEquals(2, planned.size)
 
-        // verify：整链回放
+        // Replay the entire chain.
         val verifyOut = Output()
         assertEquals(SigdbTool.EXIT_OK, SigdbTool.run(listOf("verify", "--key", f.key.path, "--db-dir", f.dbDir.path), verifyOut.stream), verifyOut.text)
         assertTrue(verifyOut.text.contains("chain ok: v${base + 1}..v${base + 2}, 2 envelopes"), verifyOut.text)
@@ -180,36 +180,36 @@ class SigdbToolTest {
             assertEquals(SigdbTool.EXIT_FAILURE, sign(f, bad).first)
         }
 
-        // 未知 category：设备侧映射会抛，工具在签名前就拒绝
+        // Reject unknown categories before writing.
         val badCategory = """{"version": ${base + 1}, "paths": [{"id": "x", "path": "/x", "confidence": "C", "category": "NOPE"}]}"""
         assertEquals(SigdbTool.EXIT_FAILURE, sign(f, badCategory).first)
 
-        // 版本必须高于当前库
+        // Require a newer database version.
         assertEquals(SigdbTool.EXIT_FAILURE, sign(f, deltaJson(base)).first)
         assertEquals(SigdbTool.EXIT_FAILURE, sign(f, deltaJson(base - 1)).first)
 
-        // 不是 SignatureDb 的 JSON
+        // JSON outside the expected schema.
         assertEquals(SigdbTool.EXIT_FAILURE, sign(f, "{\"hello\": 1}").first)
 
-        // 超过 200KB 上限
+        // Reject payloads above the 200 KB limit.
         val huge = """{"version": ${base + 1}, "properties": [{"id": "big", "keyPrefix": "${"k".repeat(210_000)}", "confidence": "C", "category": "ROOT_USERSPACE"}]}"""
         assertEquals(SigdbTool.EXIT_FAILURE, sign(f, huge).first)
 
-        assertTrue(f.dbDir.listFiles().orEmpty().isEmpty(), "非法 payload 不得留下任何信封")
+        assertTrue(f.dbDir.listFiles().orEmpty().isEmpty(), "Invalid payloads must leave no envelope")
     }
 
     @Test
     fun resigningAnExistingVersionIsRefused() {
         val f = fixture()
         assertEquals(SigdbTool.EXIT_OK, sign(f, deltaJson(base + 1)).first)
-        assertEquals(SigdbTool.EXIT_FAILURE, sign(f, deltaJson(base + 1, "other")).first, "同版本重签会把已发布的信封换掉")
+        assertEquals(SigdbTool.EXIT_FAILURE, sign(f, deltaJson(base + 1, "other")).first, "Signing the same version again would replace a published envelope")
     }
 
     @Test
     fun usageErrorsExitWithCodeTwo() {
         assertEquals(SigdbTool.EXIT_USAGE, SigdbTool.run(emptyList(), Output().stream))
         assertEquals(SigdbTool.EXIT_USAGE, SigdbTool.run(listOf("nope"), Output().stream))
-        assertEquals(SigdbTool.EXIT_USAGE, SigdbTool.run(listOf("sign", "--key", "k.pem"), Output().stream), "缺 --payload")
+        assertEquals(SigdbTool.EXIT_USAGE, SigdbTool.run(listOf("sign", "--key", "k.pem"), Output().stream), "Missing --payload")
         assertEquals(SigdbTool.EXIT_USAGE, SigdbTool.run(listOf("sign", "--payload", "p.json", "--key", "k.pem", "--bogus"), Output().stream))
     }
 }

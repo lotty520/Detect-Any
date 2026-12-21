@@ -22,10 +22,8 @@ android {
         versionCode = 8
         versionName = "0.5.0"
 
-        // 特征热更新装配（2026-12-14 审计修复）：发布方经 Gradle 属性注入，缺省空 = 仅内置基线、不联网。
-        //   DA_SIGNATURE_PUBKEY_B64  ed25519 公钥（X.509 SubjectPublicKeyInfo 的 base64）；非空后签名导入/在线更新才可用
-        //   DA_SIGNATURE_UPDATE_URL  更新地址（HTTPS）：单份信封（SignedUpdate JSON）或索引（按版本列出各信封
-        //                            地址的 JSON 数组，设备只补拉缺失的版本——2026-12-15）；非空才在启动时后台刷新
+        // Supply the Base64 X.509 Ed25519 public key to verify imports. Background refresh
+        // also requires an HTTPS URL for an envelope or an ordered update index.
         val daPubkey = (project.findProperty("DA_SIGNATURE_PUBKEY_B64") as String?) ?: ""
         val daUpdateUrl = (project.findProperty("DA_SIGNATURE_UPDATE_URL") as String?) ?: ""
         fun quoted(v: String) = "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -41,15 +39,11 @@ android {
 
     buildTypes {
         release {
-            // P3（2026-11-11）：签名经环境变量注入（缺失时 unsigned 可构建：
-            // DA_KEYSTORE/DA_KEYSTORE_PASSWORD/DA_KEY_ALIAS/DA_KEY_PASSWORD）。
-            // minify 骨架已备（proguard-rules.pro + 开关）但默认关闭——R8 对
-            // C10 分级/SelfGuard 常量的行为差异需发布期专项校准（实测 minify 版
-            // 90 分 vs debug 70 分），在 RUNBOOK 债务表跟踪。
+            // Read release signing credentials from DA_KEYSTORE, DA_KEYSTORE_PASSWORD, DA_KEY_ALIAS
+            // and DA_KEY_PASSWORD via Gradle properties. Allow unsigned builds without credentials.
+            // Recheck grading and self-protection whenever the R8 rules change.
             isMinifyEnabled = true
-            // 2026-11-16 R8 校准修复：原块只有 minify 开关、未接 proguardFiles——
-            // proguard-rules.pro（serialization/JNI keeps）从未生效，minified release
-            // 以 R8 默认规则裸奔（androidTest 起动即 NoClassDefFoundError Intrinsics 实证）
+            // Load the project R8 rules when shrinking the app.
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (project.hasProperty("DA_KEYSTORE")) {
                 signingConfigs.create("release") {
@@ -59,7 +53,7 @@ android {
                     keyPassword = project.property("DA_KEY_PASSWORD") as String
                 }
             } else {
-                null // unsigned（CI/本地无密钥时可构建）
+                null // Allow unsigned builds without local credentials.
             }
         }
     }
@@ -79,10 +73,7 @@ android {
     }
 
     lint {
-        // 2026-12-14 审计修复：AGP 默认只分析 app 模块自身的源码，库模块（采集器/attestation…）
-        // 的 lint 结果不进入 :app:lintDebug——库里的 NewApi / MissingPermission error 从未被门禁
-        // 拦过（C5 signingInfo 在 API 24–27 崩、C11 缺权限、readNBytes 均属此类）。
-        // checkDependencies = true：依赖库随本任务一并分析，其 error 同样令门禁失败。
+        // Include library errors in the app lint gate.
         checkDependencies = true
     }
 }
@@ -161,7 +152,7 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
-    // 全模块接线（design.md D1）
+    // Assemble all application modules.
     implementation(project(":core:model"))
     implementation(project(":core:engine"))
     implementation(project(":core:rules"))
@@ -197,13 +188,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
 }
 
-// ---------------------------------------------------------------------------
-// 16KB 页对齐门禁（Android 15+ 16KB 设备强制；双重校验，产物越界即失败）
-//  1) APK zip 层：zipalign -c -P 16
-//  2) ELF 层：每个打包 so 的全部 PT_LOAD 段 p_align >= 16384
-// 挂接 packageDebug / packageRelease / packageDebugAndroidTest；独立执行：
-//   ./gradlew :app:verify16kAlignment
-// ---------------------------------------------------------------------------
+// Check ZIP and ELF alignment after packaging for devices with 16 KB pages.
 fun leShort(b: ByteArray, off: Int): Int = (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
 
 fun leInt(b: ByteArray, off: Int): Long {
@@ -218,7 +203,7 @@ fun leLong(b: ByteArray, off: Int): Long {
     return v
 }
 
-/** 返回 (PT_LOAD 索引, p_align) 列表；解析失败返回空表。 */
+/** Return PT_LOAD indices and their alignment, or no entries on parse failure. */
 fun ptLoadAligns(bytes: ByteArray): List<Pair<Int, Long>> {
     if (bytes.size < 64) return emptyList()
     val is64 = bytes[4] == 2.toByte()
@@ -255,32 +240,32 @@ val verify16kAlignment by tasks.registering {
             dir.get().asFile.walkTopDown().filter { it.isFile && it.extension == "apk" }.toList()
         }.sortedBy { it.absolutePath }
         if (apks.isEmpty()) {
-            logger.lifecycle("[16KB-GATE] 无 APK 产物，跳过（先 assemble）")
+            logger.lifecycle("[16KB-GATE] No APK found. Run assemble first.")
             return@doLast
         }
 
         var failed = false
         for (apk in apks) {
-            // 1) zip 层
+            // Check APK entries.
             val proc = ProcessBuilder(zipalign.absolutePath, "-c", "-P", "16", "-v", "4", apk.absolutePath)
                 .redirectErrorStream(true).start()
             val out = proc.inputStream.bufferedReader().readText()
             if (proc.waitFor() != 0) {
                 failed = true
-                logger.error("[16KB-GATE] zipalign 未通过: ${apk.name}")
+                logger.error("[16KB-GATE] zipalign failed: ${apk.name}")
                 out.lineSequence().filter { !it.contains("OK") && it.isNotBlank() }.take(12).forEach { logger.error("    $it") }
             } else {
                 logger.lifecycle("[16KB-GATE] zipalign OK: ${apk.name}")
             }
 
-            // 2) ELF 层
+            // Check loadable segments.
             ZipFile(apk).use { zip ->
                 for (e in zip.entries()) {
                     if (!e.name.endsWith(".so")) continue
                     val bytes = zip.getInputStream(e).readBytes()
                     val aligns = ptLoadAligns(bytes)
                     if (aligns.isEmpty()) {
-                        logger.warn("[16KB-GATE] ${apk.name}!${e.name}: 未解析到 PT_LOAD（非 ELF 或损坏）")
+                        logger.warn("[16KB-GATE] ${apk.name}!${e.name}: No PT_LOAD segment found (invalid or damaged ELF)")
                         continue
                     }
                     for ((idx, align) in aligns) {
@@ -292,8 +277,8 @@ val verify16kAlignment by tasks.registering {
                 }
             }
         }
-        if (failed) throw GradleException("16KB 对齐门禁失败（见上方 [16KB-GATE] 输出）")
-        logger.lifecycle("[16KB-GATE] 全部 ${apks.size} 个 APK 通过 16KB 对齐校验")
+        if (failed) throw GradleException("16 KB alignment check failed. See [16KB-GATE] above.")
+        logger.lifecycle("[16KB-GATE] All ${apks.size} APKs passed the 16 KB alignment check")
     }
 }
 

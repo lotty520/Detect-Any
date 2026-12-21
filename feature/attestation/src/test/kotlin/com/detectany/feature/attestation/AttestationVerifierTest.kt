@@ -18,13 +18,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * 任务 5.1/5.2/5.3 验证：合成链测试向量（合法/吊销/软件链/追加伪叶子/中继/challenge）。
+ * Exercise verification against synthetic chains and challenges.
  */
 class AttestationVerifierTest {
 
     private val verifier = AttestationVerifier(listOf(genCa().first))
 
-    // ---- 测试链工厂 ----
+    // Certificate chain fixtures.
 
     private class Ca(cert: X509Certificate, key: java.security.PrivateKey) {
         val cert = cert
@@ -74,7 +74,7 @@ class AttestationVerifierTest {
         osPatchLevel = 202610,
     )
 
-    // ---- 5.1 解析 ----
+    // Parse the extension.
 
     @Test
     fun parsesKeyDescriptionFields() {
@@ -92,7 +92,7 @@ class AttestationVerifierTest {
         assertEquals(listOf("com.detectany.app"), d.attestationApplicationId!!.packageNames)
     }
 
-    // ---- 5.2 三类测试向量 ----
+    // Verify valid and invalid chains.
 
     @Test
     fun revokedSerialVector() {
@@ -120,7 +120,7 @@ class AttestationVerifierTest {
 
     @Test
     fun appendedLeafVector() {
-        // 攻击者在合法链尾部追加自签伪叶子（带伪造扩展）：PKIX 锚定必须拒绝
+        // Reject an untrusted appended leaf containing another extension.
         val (root, rootKey) = genCa()
         val attackerCa = genCa()
         val v = AttestationVerifier(listOf(root))
@@ -131,19 +131,19 @@ class AttestationVerifierTest {
         )
         val appended = genLeaf(attackerCa.first, attackerCa.second, extension = fakeExt)
         val r = v.verify(listOf(appended, legit, root))
-        assertTrue(r is AttestationVerifier.Verdict.Rejected, "追加伪叶子必须被拒: $r")
+        assertTrue(r is AttestationVerifier.Verdict.Rejected, "Reject a forged leaf appended to the chain: $r")
     }
 
     @Test
     fun firstExtensionOnlyIsUsed() {
-        // 链上多处扩展：leaf（第一个）与中间 CA（第二个）都带扩展 → 只取 leaf 的
+        // When extensions disagree, use the first one in leaf-first order.
         val (root, rootKey) = genCa()
         val v = AttestationVerifier(listOf(root))
         val otherExt = KeyDescriptionParser.buildTestExtension(
             challenge = "other".toByteArray(), securityLevel = KeyDescriptionParser.SecurityLevel.SOFTWARE,
             deviceLocked = false, bootState = KeyDescriptionParser.VerifiedBootState.FAILED,
         )
-        // 中间 CA：自带密钥对、由根签发、携带第二个（伪造形态）扩展
+        // The root signs an intermediate containing a second extension.
         val interKp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.genKeyPair()
         val now = Date()
         val interBuilder = JcaX509v3CertificateBuilder(
@@ -160,10 +160,10 @@ class AttestationVerifierTest {
         val inter = JcaX509CertificateConverter().getCertificate(
             interBuilder.build(JcaContentSignerBuilder("SHA256withRSA").build(rootKey)),
         )
-        // leaf 由中间 CA 签发、带真实扩展（第一个）
+        // The intermediate signs the leaf containing the expected extension.
         val leaf = genLeaf(inter, interKp.private, extension = hwExt)
         val r = v.verify(listOf(leaf, inter, root), expectedChallenge = "nonce-123".toByteArray())
-        assertTrue(r is AttestationVerifier.Verdict.Trusted, "应以第一个（leaf）扩展为准: $r")
+        assertTrue(r is AttestationVerifier.Verdict.Trusted, "Use the first extension from the leaf: $r")
     }
 
     @Test
@@ -184,7 +184,7 @@ class AttestationVerifierTest {
         assertTrue(r is AttestationVerifier.Verdict.Rejected && r.reason.contains("relay"), r.toString())
     }
 
-    // ---- 5.3 字段交叉 + 降级 ----
+    // Cross-check fields and exercise degraded outcomes.
 
     @Test
     fun crossCheckDetectsBootloaderLie() {
@@ -244,7 +244,7 @@ class AttestationVerifierTest {
         assertTrue(v.verify(listOf(genCa().first)) is AttestationVerifier.Verdict.Rejected)
     }
 
-    // ---- A1: RKP-only 策略（Android 16 首发） ----
+    // Apply the remote provisioning policy.
 
     @Test
     fun rkpOnlyDeviceRejectsRsaChain() {
@@ -256,7 +256,7 @@ class AttestationVerifierTest {
             expectedChallenge = "nonce-123".toByteArray(),
             rkpPolicy = AttestationVerifier.RkpPolicy(firstApiLevel = 36),
         )
-        assertTrue(r is AttestationVerifier.Verdict.Rejected, "RKP-only 设备上 RSA 链必须被拒: $r")
+        assertTrue(r is AttestationVerifier.Verdict.Rejected, "Reject RSA chains on RKP-only devices: $r")
         assertTrue((r as AttestationVerifier.Verdict.Rejected).reason.contains("RKP"))
     }
 
@@ -270,7 +270,7 @@ class AttestationVerifierTest {
             expectedChallenge = "nonce-123".toByteArray(),
             rkpPolicy = AttestationVerifier.RkpPolicy(firstApiLevel = 35),
         )
-        assertTrue(r is AttestationVerifier.Verdict.Trusted, "非 RKP-only 设备 RSA 链正常通过: $r")
+        assertTrue(r is AttestationVerifier.Verdict.Trusted, "Accept RSA chains on devices that also support other provisioning methods: $r")
     }
 
     @Test
@@ -283,6 +283,6 @@ class AttestationVerifierTest {
             expectedChallenge = "nonce-123".toByteArray(),
             rkpPolicy = AttestationVerifier.RkpPolicy(firstApiLevel = null),
         )
-        assertTrue(r is AttestationVerifier.Verdict.Trusted, "first_api_level 未知时跳过 RKP 检查: $r")
+        assertTrue(r is AttestationVerifier.Verdict.Trusted, "Skip the RKP check when first_api_level is unknown: $r")
     }
 }

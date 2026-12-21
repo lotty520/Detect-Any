@@ -6,7 +6,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
-/** 2026-12-14 审计修复：readNBytes(API 33) 的 minSdk 24 替代实现——有界、分块、流式。 */
+/** Exercise bounded reads without newer JDK stream methods. */
 class BoundedReadTest {
 
     @Test
@@ -24,7 +24,7 @@ class BoundedReadTest {
 
     @Test
     fun handlesTricklingStreams() {
-        // 网络流每次 read 只交付一小段——必须循环读到上限或 EOF
+        // Simulate fragmented network reads.
         val data = ByteArray(300) { it.toByte() }
         val trickle = object : InputStream() {
             var pos = 0

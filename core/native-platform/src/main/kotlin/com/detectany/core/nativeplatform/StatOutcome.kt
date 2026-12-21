@@ -1,7 +1,7 @@
 package com.detectany.core.nativeplatform
 
 /**
- * 归一化的 stat 观测：三路（Java/libc/svc）可比。
+ * Normalize stat results for cross-interface comparisons.
  */
 sealed interface StatOutcome {
     data class Ok(
@@ -19,7 +19,7 @@ sealed interface StatOutcome {
     val exists: Boolean get() = this is Ok
 }
 
-/** JNI long[9] → StatOutcome。 */
+/** Decode the nine fields from JNI. */
 fun parseStatArray(arr: LongArray): StatOutcome {
     require(arr.size == 9) { "stat array must have 9 elements" }
     return if (arr[0] == 0L) {

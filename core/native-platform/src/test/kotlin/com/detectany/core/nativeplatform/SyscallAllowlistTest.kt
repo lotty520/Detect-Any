@@ -7,8 +7,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 任务 2.2 单测：守卫白名单 —— 与 native kAllowedNrs 的镜像集合一致性、
- * statx 永远不在白名单、不存在试探回退路径（policy 由 ProbeCap.STATX 恒 BLOCKED 保证，见 1.3 测试）。
+ * Verify the per-ABI guard independently of platform capability tests.
  */
 class SyscallAllowlistTest {
 
@@ -19,18 +18,16 @@ class SyscallAllowlistTest {
 
     @Test
     fun arm32AllowlistMatchesDocumentedNrs() {
-        // ARM EABI（asm/unistd-eabi.h）：openat/close/fstatat64/faccessat + statfs64/reboot/prctl/ptrace
+        // ARM EABI constants.
         assertEquals(setOf(322L, 6L, 327L, 334L, 266L, 88L, 172L, 26L), SyscallAllowlist.ARM32)
     }
 
     @Test
     fun arm32NumbersAreEabiNotCopiedFromArm64() {
-        // 2026-12-14 审计修复钉子（名值取自 NDK arm-linux-androideabi/asm/unistd-eabi.h）：
-        // 两架构同义调用不同号，照抄 arm64 数值会落到 ARM EABI 的另一个系统调用上——
-        // 例如 45 在 arm64 是 supercall(truncate)、在 ARM EABI 是 brk；46 是 setgid。
-        assertTrue(327L in SyscallAllowlist.ARM32, "fstatat64 在 ARM EABI 是 327")
-        assertEquals(emptySet<Long>(), SyscallAllowlist.ARM64 intersect SyscallAllowlist.ARM32, "两架构零同号（连 close 都是 57 vs 6）")
-        // arm64 探针号在 ARM EABI 的真实语义（全部不得出现在 arm32 白名单）
+        // Verify against NDK headers. ARM numbers 300 and 46 name unrelated operations.
+        assertTrue(327L in SyscallAllowlist.ARM32, "ARM EABI uses 327 for fstatat64")
+        assertEquals(emptySet<Long>(), SyscallAllowlist.ARM64 intersect SyscallAllowlist.ARM32, "The two number sets must be disjoint (close uses 57 and 6)")
+        // Reject arm64 numbers in the ARM compatibility table.
         val eabiMeaningOfArm64Nrs = mapOf(
             45L to "brk",
             43L to "times",
@@ -43,13 +40,13 @@ class SyscallAllowlistTest {
             79L to "settimeofday",
         )
         eabiMeaningOfArm64Nrs.forEach { (nr, name) ->
-            assertFalse(nr in SyscallAllowlist.ARM32, "arm64 号 $nr 在 ARM EABI 是 $name，不得进入 arm32 白名单")
+            assertFalse(nr in SyscallAllowlist.ARM32, "arm64 number $nr maps to $name on ARM EABI and must stay off the arm32 allowlist")
         }
     }
 
     @Test
     fun historicalWrongArm32NumbersNeverReturn() {
-        // 300 = __NR_semctl（曾冒充 fstatat64）；46 = __NR_setgid（曾冒充 APatch supercall）
+        // ARM 300 is semctl.
         assertTrue(SyscallAllowlist.ARM32_FORBIDDEN.none { it in SyscallAllowlist.ARM32 })
         assertEquals(setOf(300L, 46L), SyscallAllowlist.ARM32_FORBIDDEN)
     }
@@ -64,8 +61,7 @@ class SyscallAllowlistTest {
 
     @Test
     fun allowlistsContainOnlyTheDocumentedSet() {
-        // arm64：三路 diff 最小集(4) + 显式探针号(5: statfs/reboot/prctl/ptrace/supercall)
-        // arm32：同族 8 个（无 supercall——KernelPatch 仅支持 arm64，32 位进程到不了该 hook）
+        // Only arm64 supports the extra operation.
         assertTrue(SyscallAllowlist.ARM64.size == 9 && SyscallAllowlist.ARM32.size == 8)
     }
 
@@ -79,7 +75,7 @@ class SyscallAllowlistTest {
 
     @Test
     fun truncationHeuristicForPropValues() {
-        // PROP_VALUE_MAX=92 → 91 即疑似截断
+        // The legacy value buffer includes its terminator.
         assertEquals(92, SystemPropertiesBridge.PROP_VALUE_MAX)
         assertTrue("x".repeat(91).length >= SystemPropertiesBridge.PROP_VALUE_MAX - 1)
         assertFalse("short".length >= SystemPropertiesBridge.PROP_VALUE_MAX - 1)

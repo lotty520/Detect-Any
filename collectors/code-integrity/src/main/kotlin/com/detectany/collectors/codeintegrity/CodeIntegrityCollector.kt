@@ -14,16 +14,14 @@ import com.detectany.collectors.memmap.MapsParser
 import java.util.zip.ZipFile
 
 /**
- * C7 指令完整性（任务 3.7）：
- * 1) 自身 native 库全部导出入口 prologue 的磁盘 vs 内存字节比对（校验清单=采集器入口）；
- * 2) 自身 GOT 槽位解析地址 vs 目标库磁盘 st_value+基址（无 dlsym 依赖）。
+ * C7 checks function entries and import slots against an independent ELF reference.
  */
 class CodeIntegrityCollector(
     private val ownLib: () -> OwnLibPath? = { locateOwnLib() },
     private val mapsReader: () -> List<String> = { java.io.File("/proc/self/maps").readLines() },
 ) : Collector {
 
-    /** 自身库定位：磁盘路径（ELF 解析用）+ 进程内加载基址。 */
+    /** Library location and reference file. */
     data class OwnLibPath(val diskPath: String, val base: Long)
 
     override val id: CollectorId = CollectorId.C7_CODE_INTEGRITY
@@ -50,23 +48,19 @@ class CodeIntegrityCollector(
         internal const val LIB_NAME = "libdetectany_native.so"
 
         /**
-         * 定位自身库（两种打包形态）：
-         * 1) extractNativeLibs=true：maps 中有 .../lib/arm64/libdetectany_native.so —— 磁盘=映射路径；
-         * 2) extractNativeLibs=false：按当前库的 ABI 从 APK 选参照，用 solist 基址和已知符号字节交叉验证。
+         * Handle extracted libraries and direct APK mappings. Verify the base against known symbol
+         * bytes.
          */
         fun locateOwnLib(context: Context? = null): OwnLibPath? {
             NativePlatform.ensureLoaded()
             val maps = MapsParser.parse(java.io.File("/proc/self/maps").readLines())
 
-            // 路径 1（最可靠）：maps 中直接有 libdetectany_native.so
+            // Prefer a direct library mapping.
             maps.firstOrNull { it.path?.endsWith(LIB_NAME) == true }?.let {
                 return OwnLibPath(it.path!!, it.start)
             }
 
-            // 路径 2：solist（linker 权威 load bias）+ 符号字节验证
-            // 注：phdr 投票在模拟器和真机上均产生假阳性（2026-11-09），
-            //     因为多个 APK 内嵌 so 可能通过魔数+phdr 双检查 → 已移除。
-            //     solist 是 linker 维护的权威地址，用已知符号字节做最终验证。
+            // Use linker metadata for APK-backed libraries and verify the result.
             val disk = context?.let { extractFromApk(it) } ?: guessDiskPath(maps) ?: return null
             val diskBytes = runCatching { java.io.File(disk).readBytes() }.getOrNull() ?: return null
 
@@ -74,8 +68,7 @@ class CodeIntegrityCollector(
             val solistBase = solistEntry?.substringAfter('\t')?.toLongOrNull()
             if (solistBase == null || solistBase <= 0) return null
 
-            // 验证：读一个已知符号的 prologue 字节（disk vs memory）
-            // 用 textRead（mprotect 方式，处理 execute-only 页）
+            // Read an exported prologue with textRead to handle execute-only pages.
             val verifySym = "Java_com_detectany_core_nativeplatform_SyscallJni_statSvc"
             val verifyVaddr = runCatching { ElfJni.exportValue(disk, verifySym) }.getOrDefault(0L)
             if (verifyVaddr == 0L) return null
@@ -83,10 +76,10 @@ class CodeIntegrityCollector(
             val verifyMem = runCatching { ProbeJni.textRead(solistBase + verifyVaddr, 16) }.getOrNull()
 
             return if (verifyMem != null && verifyMem.contentEquals(verifyDisk)) {
-                OwnLibPath(disk, solistBase) // 字节匹配 = base 正确
+                OwnLibPath(disk, solistBase) // Matching bytes confirm the base.
             } else {
-                android.util.Log.w("C7", "locateOwnLib 符号验证失败 disk=$disk solistBase=$solistBase memNull=${verifyMem == null}")
-                null // 不匹配 = solist 有误或被 hook → 宁可不检出也不假阳性
+                android.util.Log.w("C7", "locateOwnLib symbol verification failed disk=$disk solistBase=$solistBase memNull=${verifyMem == null}")
+                null // Reject an unverified base.
             }
         }
 
@@ -109,30 +102,26 @@ class CodeIntegrityCollector(
         internal fun referenceEntry(zip: ZipFile, abi: String) = zip.getEntry("lib/$abi/$LIB_NAME")
 
         /**
-         * 从 APK 抽出自身库的磁盘参照（2026-12-14 审计修复：参照固定）。
-         *
-         * 这份磁盘字节是 prologue/GOT 比对的「真值」——参照一旦与进程内实际加载的字节不同源
-         * （陈旧缓存、被改写），比对结果就是「内存被 hook」的 A 级误报。原实现只比尺寸：
-         * 同尺寸的旧字节/被改字节可被当成真值。现在候选副本必须与 APK zip 条目的
-         * (size, CRC32) 印章一致才可采用；不一致则重新抽取（原子替换）并复验。
+         * Validate the cached reference against the APK entry. Refresh atomically and verify again
+         * on mismatch.
          */
         private fun extractFromApk(context: Context): String? = runCatching {
             val ai = context.applicationInfo
             ZipFile(ai.sourceDir).use { zip ->
                 val entry = referenceEntry(zip, ProbeJni.compiledAbi()) ?: return null
                 val stamp = ReferenceStamp(entry.size, entry.crc)
-                // 候选 1：系统解压副本（extractNativeLibs=true）；候选 2：cache 副本
+                // Try the extracted copy before the cache.
                 listOf(java.io.File(ai.nativeLibraryDir, LIB_NAME), java.io.File(context.cacheDir, LIB_NAME))
                     .firstOrNull { it.isFile && ReferenceStamp.of(it) == stamp }
                     ?.let { return it.absolutePath }
-                // 重新抽取到 cache（tmp + rename 原子替换），抽出后再验一次印章
+                // Write a temporary file and replace the cache before rechecking.
                 val out = java.io.File(context.cacheDir, LIB_NAME)
                 val tmp = java.io.File(context.cacheDir, "$LIB_NAME.tmp")
                 zip.getInputStream(entry).use { input ->
                     java.io.FileOutputStream(tmp).use { input.copyTo(it) }
                 }
                 if (ReferenceStamp.of(tmp) != stamp) {
-                    // 抽出即不符（磁盘满/截断/并发写）：宁可不检出也不拿坏参照比内存
+                    // Do not trust incomplete or concurrently replaced data.
                     tmp.delete()
                     return null
                 }
@@ -146,10 +135,10 @@ class CodeIntegrityCollector(
     }
 }
 
-/** 完整性分析（比对逻辑纯 Kotlin，主机单测）。 */
+/** Keep comparisons independent of native reads for host testing. */
 object IntegrityAnalyzer {
 
-    /** 自身导出符号（= JNI 入口 = 采集器入口，任务要求校验清单覆盖采集器自身入口）。 */
+    /** Check exported JNI entry points. */
     private val OWN_ENTRY_SYMBOLS = listOf(
         "Java_com_detectany_core_nativeplatform_SyscallJni_statSvc",
         "Java_com_detectany_core_nativeplatform_SyscallJni_statLibc",
@@ -159,14 +148,12 @@ object IntegrityAnalyzer {
     )
 
     /**
-     * GOT 槽位检查的导入符号样本（libc 关键路径）。
-     * MUST 排除 IFUNC 族（memcpy/memset/memmove/strlen...）：运行时解析到 SIMD/MTE 变体实现，
-     * 本来就不等于磁盘 st_value（API 35 实测 memcpy 偏移差 ~0x71098）。
+     * Sample imports using the resolved library range.
      */
     private val GOT_SAMPLE_SYMBOLS = setOf("openat", "close", "read", "write", "mmap", "mprotect")
 
     /**
-     * prologue 磁盘 vs 内存：任一符号字节不一致 = inline hook（A 级）。
+     * Compare the in-memory function entry with the reference bytes.
      */
     fun checkPrologues(libPath: String, base: Long): List<Finding> {
         val findings = mutableListOf<Finding>()
@@ -174,7 +161,7 @@ object IntegrityAnalyzer {
             val vaddr = runCatching { ElfJni.exportValue(libPath, sym) }.getOrDefault(0L)
             if (vaddr == 0L) continue
             val disk = runCatching { ElfJni.readAtVaddr(libPath, vaddr, 32) }.getOrNull() ?: continue
-            // execute-only 文本段：PVM 读零（Pixel 8/A16 实测），必须走 mprotect 临时放行的 textRead
+            // Use textRead for execute-only pages.
             val mem = runCatching { ProbeJni.textRead(base + vaddr, 32) }.getOrNull() ?: continue
             if (!disk.contentEquals(mem)) {
                 findings.add(
@@ -199,7 +186,7 @@ object IntegrityAnalyzer {
     }
 
     /**
-     * GOT 槽位：解析地址必须落在某映射库内，且 == 该库磁盘 st_value + 基址（自洽校验，不用 dlsym）。
+     * An import target should fall within a known library mapping.
      */
     fun checkGot(libPath: String, base: Long, maps: List<com.detectany.collectors.memmap.MapEntry>): List<Finding> {
         val findings = mutableListOf<Finding>()
@@ -215,7 +202,7 @@ object IntegrityAnalyzer {
             if (resolved == 0L) continue
             val target = maps.firstOrNull { resolved >= it.start && resolved < it.end }
             if (target?.path == null) {
-                // 解析地址不在任何已知映射（指向匿名区 = inline hook 蹦床特征）
+                // The target lies outside known libraries.
                 findings.add(
                     Finding(
                         ruleId = "integrity.got_anon.$sym",
@@ -263,9 +250,7 @@ object IntegrityAnalyzer {
 }
 
 /**
- * 磁盘参照印章：APK zip 条目的 (未压缩尺寸, CRC32)。C7 的磁盘真值必须与该印章一致才可采用
- * （2026-12-14 审计修复：原实现只比尺寸，同尺寸的旧字节/被改字节会被当成真值）。
- * 纯 Kotlin，主机单测覆盖；IO 失败返回 null（调用方视为不可信）。
+ * Match the APK entry size and CRC. An unavailable stamp means the reference is untrusted.
  */
 internal data class ReferenceStamp(val size: Long, val crc32: Long) {
     companion object {

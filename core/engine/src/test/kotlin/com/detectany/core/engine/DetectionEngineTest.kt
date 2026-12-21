@@ -13,7 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 4.3/4.4/4.5 验证：规则前缀匹配 + 引擎编排/L1 子集/降级透明 + 各框架样例观测回放。 */
+/** Verify rule evaluation, scheduling and representative framework observations. */
 class DetectionEngineTest {
 
     private class FixedCollector(
@@ -71,7 +71,7 @@ class DetectionEngineTest {
             .collectors.all { it.status == ScanCoverage.Status.INVALID })
     }
 
-    // ---- 4.3 规则引擎 ----
+    // Rule evaluation.
 
     @Test
     fun rulePrefixMatching() {
@@ -86,7 +86,7 @@ class DetectionEngineTest {
         assertTrue(hits.none { it.matchedFindingRuleIds.contains("unrelated_rule_id") })
     }
 
-    // ---- 4.4 引擎编排 ----
+    // Engine scheduling.
 
     @Test
     fun l1RunsOnlyFastCollectors() {
@@ -108,7 +108,7 @@ class DetectionEngineTest {
         assertEquals(CollectorResult.Status.BLOCKED, report.collectorResults.first { it.collector == CollectorId.C2_MOUNT }.status)
     }
 
-    // ---- 4.5 框架样例观测回放（design.md D9 主信号） ----
+    // Replay representative observations.
 
     @Test
     fun replayKsuSupercallPlusManagerIsConclusive() {

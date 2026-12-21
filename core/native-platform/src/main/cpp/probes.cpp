@@ -20,8 +20,7 @@
 
 #include "maps_visibility.h"
 
-// 任务 3.6/3.8 的行为与结构探针。全部只读或无副作用；SELinux label 探针写入的
-// 是必然不存在的 label（EINVAL/EPERM 语义判定），绝不会成功改变自身上下文。
+// Keep process observations bounded and avoid changing the caller's security context.
 
 long da_ksu_reboot_supercall(long magic1, long magic2, long magic3, long arg4);
 long da_apatch_supercall(const char *key, long ver_and_cmd, long arg3, long arg4);
@@ -57,18 +56,13 @@ long now_ns() {
 
 }  // namespace
 
-// ---- fd 表扫描（KSU anon_inode 检出 + C6 fd readlink 复用） ----
+// Share descriptor enumeration and link resolution.
 int da_fd_names(std::vector<std::string> *out) {
     *out = scan_fds();
     return 0;
 }
 
-// ---- KSU supercall 探针：reboot 双魔数 → fd 表 diff（fork 隔离） ----
-// 实测（API 35 模拟器，2026-11）：reboot(142) 不在 untrusted_app 的 seccomp 白名单，
-// app 进程直接裸调会 SIGSYS 杀进程 —— 必须 fork：子进程探测并经 pipe 回传，父进程收割。
-// 子进程被 SIGSYS 杀死 = seccomp 阻断 → 探针不可判定（返回 -2），不是证据。
-// Android 7 无 seccomp，probe 直达内核（原厂 -EPERM，KSU 安装 anon_inode fd）。
-// 返回：0 = 子进程完成探测；-1 = fork/pipe 失败；-2 = 子进程被 seccomp SIGSYS。
+// Isolate operations that may be denied by the Android syscall filter.
 int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
                  long *ret, int *err, std::vector<std::string> *new_fds) {
     int pipefd[2];
@@ -81,9 +75,7 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
     }
     if (child == 0) {
         close(pipefd[0]);
-        // Android seccomp 对白名单外 syscall 投递 SIGSYS（code=SYS_SECCOMP，TRAP 可捕获）：
-        // 预装 handler 让子进程以退出码 86 干净离场——不触发 debuggerd 墓碑、
-        // 不在 logcat 刷 Fatal signal、不污染崩溃统计（2026-11-06 真机实测教训）
+        // Account for signal termination as well as ordinary errors.
         struct sigaction sa {};
         sa.sa_handler = [](int) { _exit(86); };
         sigemptyset(&sa.sa_mask);
@@ -108,7 +100,7 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
         _exit(0);
     }
     close(pipefd[1]);
-    // 父进程：读 pipe + 收割
+    // Read the pipe and reap the child.
     std::string report;
     char buf[512];
     ssize_t n;
@@ -124,9 +116,9 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
         *ret = 0;
         *err = 0;
         new_fds->clear();
-        return -2;  // seccomp 阻断（handler 干净退出 86 / 兜底：带信号死亡）：不可判定
+        return -2;  // A blocked operation is inconclusive.
     }
-    // 解析子进程报告
+    // Decode the child result.
     size_t pos = 0;
     bool first = true;
     while (pos < report.size()) {
@@ -147,7 +139,7 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
     return 0;
 }
 
-// 裸 svc 不设置 libc errno，取本次内核返回的错误号。
+// Direct calls return the kernel error independently of libc errno.
 static constexpr int apatch_errno(long ret) {
     return ret < 0 && ret >= -4095L ? static_cast<int>(-ret) : 0;
 }
@@ -163,11 +155,7 @@ int da_apatch_probe(const char *key, long ver_and_cmd, long *ret, int *err, long
     return 0;
 }
 
-// ---- SELinux errno 语义探针（PayPal 2026 向量）----
-// 向 /proc/thread-self/attr/current 写入探测 label：
-//   EINVAL = label 不存在（类型未定义）；EPERM = label 存在但禁止写入。
-// errno 差即证明对应 SELinux 域（如 u:r:magisk:s0）是否存在于策略中。
-// 返回：>=0 写入 syscall 返回值；-1 = open 失败（errno 透传给调用方）。
+// Propagate the error for policy-aware interpretation.
 long da_selinux_label_probe(const char *label, int *out_errno) {
     const char *kPaths[] = {"/proc/thread-self/attr/current", nullptr};
     char fallback[128];
@@ -192,9 +180,7 @@ long da_selinux_label_probe(const char *label, int *out_errno) {
     return r;
 }
 
-// ---- NativeBridgeError() 粘滞标志（ZN/ReZygisk 向量）----
-// dlopen libnativebridge → dlsym NativeBridgeError → 调用。
-// 返回：-1 = 库/符号不可用（不可判定）；0 = 无错误标志；1 = had_error 为真（曾尝试加载 NativeBridge）。
+// Check native bridge availability.
 int da_nativebridge_error() {
     const char *kCandidates[] = {
         "/apex/com.android.art/lib64/libnativebridge.so",
@@ -218,10 +204,7 @@ int da_nativebridge_error() {
     return hadError ? 1 : 0;
 }
 
-// ---- 父进程 ptrace 注入残留（DetectZygisk 向量）----
-// fork 子进程 → PTRACE_ATTACH 父进程 → PTRACE_GETEVENTMSG 读取遗留事件消息。
-// 若本进程曾被 zygote 注入（ZN/ReZygisk/NeoZygisk），msg == zygote pid。
-// 返回：>=0 = 读到的 eventmsg；-1 = 探针不可执行。
+// A negative value means tracing state could not be determined.
 long da_ptrace_parent_eventmsg() {
     int pipefd[2];
     if (pipe(pipefd) != 0) return -1;
@@ -233,7 +216,7 @@ long da_ptrace_parent_eventmsg() {
         return -1;
     }
     if (child == 0) {
-        // 子进程
+        // Child process.
         close(pipefd[0]);
         long msg = -1;
         errno = 0;
@@ -253,7 +236,7 @@ long da_ptrace_parent_eventmsg() {
         }
         _exit(0);
     }
-    // 父进程
+    // Parent process.
     close(pipefd[1]);
     uint64_t msg = 0xFFFFFFFFFFFFFFFFULL;
     const ssize_t n = read(pipefd[0], &msg, sizeof(msg));
@@ -263,16 +246,14 @@ long da_ptrace_parent_eventmsg() {
     return (n == static_cast<ssize_t>(sizeof(msg))) ? static_cast<long>(msg) : -1;
 }
 
-// ---- 自身内存安全读取（C7 GOT/prologue 用；process_vm_readv 读自身不崩溃） ----
+// Read the current process safely for code verification.
 long da_mem_read(unsigned long addr, void *buf, size_t len) {
     struct iovec local {buf, len};
     struct iovec remote {reinterpret_cast<void *>(addr), len};
     return process_vm_readv(getpid(), &local, 1, &remote, 1, 0);
 }
 
-// execute-only 文本段读取（Pixel 8/Android 16 实测：r-x/--xp 文本上 process_vm_readv 返回全零，
-// 头部 r--p 单独映射故魔数可读）。做法：查 /proc/self/maps 取该区间原始权限 ->
-// 临时 mprotect 加 PROT_READ -> memcpy -> 恢复原始权限。页大小运行时获取（16KB 设备安全）。
+// Handle execute-only text using the runtime page size and restore original protections.
 static int parse_perm_char(char c) {
     switch (c) {
         case 'r': return PROT_READ;
@@ -288,7 +269,7 @@ long da_text_read(unsigned long addr, void *buf, size_t len) {
     const unsigned long astart = addr & ~static_cast<unsigned long>(page - 1);
     const unsigned long aend = (addr + len + page - 1) & ~static_cast<unsigned long>(page - 1);
 
-    // 找覆盖该区间的 maps 行，恢复每行原始权限
+    // Find the mapping covering the full range and record its original permissions.
     FILE *f = fopen("/proc/self/maps", "re");
     if (f == nullptr) return -1;
     unsigned long bestStart = 0, bestEnd = 0;
@@ -306,7 +287,7 @@ long da_text_read(unsigned long addr, void *buf, size_t len) {
         }
     }
     fclose(f);
-    if (bestProt < 0) return -1;  // 未找到覆盖区间（越界/未映射）
+    if (bestProt < 0) return -1;  // Reject unallocated or partially mapped ranges.
 
     if ((bestProt & PROT_READ) == 0) {
         if (mprotect(reinterpret_cast<void *>(bestStart), bestEnd - bestStart, bestProt | PROT_READ) != 0) {
@@ -320,11 +301,7 @@ long da_text_read(unsigned long addr, void *buf, size_t len) {
     return static_cast<long>(len);
 }
 
-// ---- linker 权威加载列表（dl_iterate_phdr，对抗 maps 抹除）----
-// 返回 "name\tfirst_mapped" 列表；与 maps 交叉：链表有而 maps 无 = 隐藏映射（B 级证据）。
-// 2026-11-12 修复：原输出 load bias（dlpi_addr）。高通 Adreno 栈（/vendor/lib64/egl/*，
-// 小米 Android 16 实证 12 条 FP）存在首 PT_LOAD 非映射/非零 vaddr 时，bias 落在全部
-// 映射区间之外——误报「隐藏映射」。改为首个 allocatable 段的真实映射地址（bias+min vaddr）。
+// Report loaded objects using the first mapped segment address.
 struct SoListSink {
     std::vector<std::string> *out;
 };
@@ -333,7 +310,7 @@ int da_solist_cb(struct dl_phdr_info *info, size_t /*size*/, void *data) {
     auto *out = static_cast<std::vector<std::string> *>(data);
     char line[640];
     const char *name = (info->dlpi_name != nullptr && info->dlpi_name[0] != '\0') ? info->dlpi_name : "[anon-linker]";
-    // 最小 allocatable 段 vaddr（相对 bias）；无段信息的库退化为 bias 本身
+    // Use the minimum loadable address or the load bias for an empty object.
     unsigned long minVaddr = 0;
     bool hasSeg = false;
     for (int i = 0; i < info->dlpi_phnum; i++) {
@@ -358,11 +335,7 @@ int da_solist(std::vector<std::string> *out) {
     return 0;
 }
 
-// ---- RWX 自探针（对抗 maps 读取被 hook 抹除）----
-// mmap 匿名页 → mprotect 加可执行 → 检查 maps 是否能看到该地址区间。
-// 返回：1 = 可见（maps 读取可信）；0 = 不可见（maps 被篡改，强证据）；-1 = 不可判定。
-// 2026-11-10 审计修复：原硬编码 4096——真 16KB 页设备上 mprotect 长度非页倍数
-// 返回 EINVAL → 探针静默失效（C6 的 A 级信号在 16KB 设备上变盲）。改为运行时页大小。
+// Use the runtime page size for the controlled mapping, including on 16 KB devices.
 int da_rwx_self_probe() {
     const long pg = sysconf(_SC_PAGESIZE);
     if (pg <= 0) return -1;
@@ -380,14 +353,9 @@ int da_rwx_self_probe() {
     return visible;
 }
 
-// ---- 自身 /proc 读取原语（C9/C11 消费，2026-11-12 v16.1 native 下沉）----
-// 动机：JVM 层（java.io.File/BufferedReader）可被 Frida Java hook / Xposed 一行拦截，
-// 隐藏 Instrumentation 线程名或抹除 maps 关键行。native 侧 fopen/opendir 读取不经 JVM——
-// Java 层 hook 失效；libc PLT/GOT 层 hook 由 C7 完整性探针（A 级）兜底，与本文件
-// textRead/rwxSelfProbe 读 /proc/self/maps 的既有惯例一致（svc 白名单保持不变）。
+// Keep process file reads separate from the raw syscall allowlist.
 
-// 读取 /proc/self 下小文件（cmdline/maps/comm 等，截断于 max_len）。
-// 返回：0 成功；-1 打开失败；-2 读错误。
+// Read a small process file. Distinguish open failure from read failure.
 int da_read_self_file(const char *path, size_t max_len, std::vector<char> *out) {
     FILE *f = fopen(path, "re");
     if (f == nullptr) return -1;
@@ -406,8 +374,7 @@ int da_read_self_file(const char *path, size_t max_len, std::vector<char> *out) 
     return e ? -2 : 0;
 }
 
-// 全量线程 comm（/proc/self/task/<tid>/comm，一次性枚举）。
-// 返回：0 成功（含 0 线程的空列表）；-1 task 目录不可开。
+// Enumerate thread names and surface an unavailable task directory.
 int da_thread_comms(std::vector<std::string> *out) {
     out->clear();
     DIR *d = opendir("/proc/self/task");
@@ -415,7 +382,7 @@ int da_thread_comms(std::vector<std::string> *out) {
     struct dirent *de;
     char path[300];
     while ((de = readdir(d)) != nullptr) {
-        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;  // 跳过 . ..
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;  // Skip dot entries.
         snprintf(path, sizeof(path), "/proc/self/task/%s/comm", de->d_name);
         FILE *f = fopen(path, "re");
         if (f == nullptr) continue;

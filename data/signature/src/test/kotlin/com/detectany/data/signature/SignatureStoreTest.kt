@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 4.1/4.2 验证：schema 装载 + ed25519 验签 + 增量合并 + 拒绝路径。 */
+/** Verify schema conversion, signed updates, delta merges and rejection behavior. */
 class SignatureStoreTest {
     @Test
     fun legacyOptionTracksEachSnapshotAndRejectsInvalidCommands() {
@@ -50,7 +50,7 @@ class SignatureStoreTest {
     }
 
 
-    /** 动态基线（2026-11-11 根治：测试版本常量相对内置库计算，DB 升版零同步成本） */
+    /** Derive fixture versions from the current bundled baseline. */
     private val base: Long get() = BundledSignatureDb.db.version
 
     private fun keyPair(): Pair<String, java.security.PrivateKey> {
@@ -73,7 +73,7 @@ class SignatureStoreTest {
         assertTrue(db.paths.size >= 10)
         assertTrue(db.apps.any { it.id == "app.sukisu" && it.dexStrings.isNotEmpty() })
         assertTrue(db.supercalls.any { it.family == "ksu_reboot" && it.magic1Hex == "deadbeef" })
-        // v7：模块目录/数据目录残留 + 内核文件系统类型
+        // Module and data directory artifacts.
         assertTrue(db.paths.any { it.id == "path.trickystore.dir" && it.path == "/data/adb/tricky_store" })
         assertTrue(db.paths.any { it.id == "path.shamiko.module_dir" })
         assertTrue(db.paths.any { it.id == "path.zygisk.module_dir" && it.framework == "zygisknext" })
@@ -85,7 +85,7 @@ class SignatureStoreTest {
         assertTrue(db.paths.any { it.id == "path.magisk.device_socket" && it.since == "v27" })
         assertTrue(db.paths.any { it.path == "/data/adb/magisk" })
         assertTrue(db.supercalls.none { it.family == "legacy_ksu_prctl" })
-        // 采集器视图转换
+        // Convert entries to collector views.
         val entries = BundledSignatureDb.toEntries()
         assertTrue(entries.apps.size == db.apps.size)
         assertTrue(entries.filesystems.size == db.filesystems.size)
@@ -103,18 +103,17 @@ class SignatureStoreTest {
     fun goodUpdateAppliesImmediately() {
         val (pub, priv) = keyPair()
         val store = SignatureStore(verifier = SignatureVerifier(pub))
-        // 信封约定（2026-12-14）：version == payload.version——版本号在签名覆盖范围内
+        // Bind the outer version to the signed payload version.
         val newDb = store.current().copy(version = base + 1)
         val update = SignedUpdate(version = base + 1, payload = newDb, signatureBase64 = sign(priv, newDb))
         val r = store.apply(update)
         assertTrue(r is ApplyResult.Applied)
-        assertEquals(base + 1, store.current().version) // 装载即生效
+        assertEquals(base + 1, store.current().version) // Apply updates immediately.
     }
 
     @Test
     fun inflatedOuterVersionIsRejectedBeforeItCanPinTheStore() {
-        // 2026-12-14 审计修复：外层 version 不在签名内——若不绑定，攻击者只需改大它，
-        // 之后所有合法更新都被判「版本回退」，更新通道被永久锁死
+        // A modified outer version must never prevent legitimate subsequent updates.
         val (pub, priv) = keyPair()
         val store = SignatureStore(verifier = SignatureVerifier(pub))
         val newDb = store.current().copy(version = base + 1)
@@ -122,8 +121,8 @@ class SignatureStoreTest {
         val inflated = SignedUpdate(version = 1L shl 40, payload = newDb, signatureBase64 = signature)
         val r = store.apply(inflated)
         assertTrue(r is ApplyResult.Rejected && r.reason.contains("not covered by signature"), r.toString())
-        assertEquals(base, store.current().version, "store 不得被钉在伪造的高版本上")
-        // 真信封随后照常可用
+        assertEquals(base, store.current().version, "A forged high version must not pin the store")
+        // The original envelope remains valid.
         assertTrue(store.apply(SignedUpdate(version = base + 1, payload = newDb, signatureBase64 = signature)) is ApplyResult.Applied)
     }
 
@@ -136,7 +135,7 @@ class SignatureStoreTest {
         val forged = SignedUpdate(version = base + 1, payload = newDb, signatureBase64 = sign(otherPriv, newDb))
         val r = store.apply(forged)
         assertTrue(r is ApplyResult.Rejected && r.reason.contains("signature"))
-        assertEquals(base, store.current().version) // 旧版保留
+        assertEquals(base, store.current().version) // Keep the previous version.
     }
 
     @Test
@@ -150,7 +149,7 @@ class SignatureStoreTest {
 
     @Test
     fun deltaMergePreservesFilesystemsSection() {
-        // 2026-11-10 审计回归：增量合并不得丢弃 filesystems 段（v7 引入时遗漏曾致静默丢失）
+        // Preserve registered filesystems when applying a delta.
         val (pub, priv) = keyPair()
         val store = SignatureStore(verifier = SignatureVerifier(pub))
         val delta = SignatureDb(
@@ -161,7 +160,7 @@ class SignatureStoreTest {
         val r = store.apply(update)
         assertTrue(r is ApplyResult.Applied, r.toString())
         val db = store.current()
-        assertTrue(db.filesystems.any { it.fsName == "susfs" }, "filesystems 段在增量合并后必须保留")
+        assertTrue(db.filesystems.any { it.fsName == "susfs" }, "Keep the filesystems section when merging a delta")
     }
 
     @Test
@@ -178,7 +177,7 @@ class SignatureStoreTest {
         assertTrue(r is ApplyResult.Applied, r.toString())
         val db = store.current()
         assertTrue(db.paths.any { it.id == "path.new_marker" })
-        assertTrue(db.paths.any { it.id == "path.su.system" }) // 旧条目保留
+        assertTrue(db.paths.any { it.id == "path.su.system" }) // Keep existing entries.
         assertTrue(db.keyboxBlacklist.any { it.serialHex == "aabbcc" })
     }
 
@@ -194,7 +193,7 @@ class SignatureStoreTest {
 
     @Test
     fun rejectionKindsSeparateContentFromAlreadyIncludedAndChannel() {
-        // 持久化回放按 kind 区分处置：CONTENT 截断其后、ALREADY_INCLUDED 跳过、CHANNEL_UNAVAILABLE 不动文件
+        // Distinguish invalid data from a verifier that is temporarily unavailable.
         val (pub, priv) = keyPair()
         val store = SignatureStore(verifier = SignatureVerifier(pub))
         val newDb = store.current().copy(version = base + 1)

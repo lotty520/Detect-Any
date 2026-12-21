@@ -24,12 +24,13 @@ import com.detectany.selfguard.SelfGuardService
 import java.io.File
 
 /**
- * APP 装配层：特征数据驱动装配全部采集器（specs/signal-collection：新框架只改数据）。
+ * Wire collectors from a single signature snapshot.
  */
 class ScanOrchestrator(context: Context) {
 
     internal companion object {
-        // 与注册列表独立，漏装采集器时仍保留预期分母。
+        // Define the expected set independently of registration so missing collectors affect
+        // coverage.
         private val quick = setOf(CollectorId.C1_PATH, CollectorId.C3_PROPERTY)
         private val full = setOf(
             CollectorId.C1_PATH, CollectorId.C2_MOUNT, CollectorId.C3_PROPERTY,
@@ -49,15 +50,12 @@ class ScanOrchestrator(context: Context) {
     private val appContext = context.applicationContext
 
     /**
-     * 特征库：内置基线 + 更新通道（2026-12-14 审计修复接线）。
-     * 公钥经 Gradle 属性 DA_SIGNATURE_PUBKEY_B64 → BuildConfig 注入；未配置 = 仅内置基线
-     * （导入与在线更新一律被 SignatureStore 拒绝，与接线前行为一致）。
+     * Start from bundled data and enable signed updates only with a configured trust key.
      */
     private val configuredSignatureKey: String = BuildConfig.DA_SIGNATURE_PUBKEY_B64
 
     /**
-     * null = 公钥未配置，或配置了但不可用（坏 base64 / 非 Ed25519 SPKI）。
-     * 后者记日志并作为独立原因透出——不混同于「未配置」，否则排查方向全错。
+     * Distinguish a missing key from invalid configuration in diagnostics.
      */
     private val signatureVerifier: com.detectany.data.signature.SignatureVerifier? =
         configuredSignatureKey.takeIf { it.isNotBlank() }?.let { key ->
@@ -73,23 +71,22 @@ class ScanOrchestrator(context: Context) {
         },
     )
 
-    /** 已应用信封的落盘副本（app 私有目录）：启动时重验恢复；磁盘内容不可信。 */
+    /** Reverify the local envelope chain on startup. */
     private val signatureUpdateStore = SignedUpdateStore(
         File(File(appContext.noBackupFilesDir, "signature"), "update.json"),
     )
 
     /**
-     * 当前生效的特征库版本（内置 + 已应用的热更新）。Compose 快照状态：在线刷新由后台线程发起、
-     * 不经 UI，版本变化后界面据此自动重绘。此前界面读的是 BundledSignatureDb.db.version——
-     * 热更新生效后仍显示内置版本，真机上无从确认更新是否落地。
+     * Expose the effective version after applying updates.
      */
     val signatureDbVersion = androidx.compose.runtime.mutableIntStateOf(BundledSignatureDb.db.version.toInt())
     private val selfGuard = SelfGuardService.fromContext(appContext)
 
     private val entries get() = BundledSignatureDb.toEntries(signatureStore.current())
 
-    /** Google 双根信任锚（P2 收尾，2026-11-11）：assets 内置 RSA 2016 + ECDSA P-384
-     *  双根（源：android.googleapis.com/attestation/root），L3 从形式降级转为实质判定。 */
+    /**
+     * Load both bundled Google trust anchors.
+     */
     private val attestationRoots: List<java.security.cert.X509Certificate> = runCatching {
         val cf = java.security.cert.CertificateFactory.getInstance("X.509")
         listOf("attestation_root_rsa.pem", "attestation_root_ecdsa.pem").flatMap { name ->
@@ -101,13 +98,13 @@ class ScanOrchestrator(context: Context) {
         android.util.Log.e("AROOT", "roots loaded: " + it.size + " rsa=" + it.count { r -> r.publicKey.algorithm == "RSA" })
     }
 
-    /** P2-1（2026-11-11）：C13 硬件证明采集器（L3 专用）。
-     *  锚点：assets 双根（加载失败时空锚 → Rejected 降级路径，不误报）。 */
+    /**
+     * Include hardware key attestation only in L3. Missing anchors degrade verification.
+     */
     private val attestationCollector = com.detectany.feature.attestation.AttestationCollector(
         service = com.detectany.feature.attestation.AttestationService(
             verifier = com.detectany.feature.attestation.AttestationVerifier(attestationRoots),
-            // P2-3 在线通道（2026-11-16）：真实 HTTP 拉取（失败由 CrlStore 降级，不阻断扫描）。
-            // 2026-12-14：快照落盘到私有目录（此前为 Noop——离线即空集）
+            // Use the revocation store to handle network failures and offline snapshots.
             crl = com.detectany.feature.attestation.CrlStore(
                 fetcher = { url -> com.detectany.feature.attestation.HttpCrlFetcher.fetch(url) },
                 snapshotStore = com.detectany.feature.attestation.FileSnapshotStore(
@@ -129,7 +126,7 @@ class ScanOrchestrator(context: Context) {
     )
 
     init {
-        // 必须先于引擎装配：采集器在构造时读取当前特征库快照
+        // Restore signatures before constructing collectors.
         when (val loaded = signatureUpdateStore.load(signatureStore)) {
             is SignedUpdateStore.Loaded.Applied -> {
                 signatureDbVersion.intValue = loaded.version.toInt()
@@ -155,24 +152,22 @@ class ScanOrchestrator(context: Context) {
     )
 
     /**
-     * 特征文件导入（specs：装载即生效——导入后原位重建引擎与采集器）。
-     * UI 导入与在线刷新线程都走同一入口，加锁使「装载 → 追加落盘 → 重建引擎」对两者原子：
-     * 装载与落盘之间若插入另一次装载，链序就与实际应用序不一致，重启回放即断链。
+     * Serialize imports with persistence and engine replacement to keep the replay chain consistent.
      */
     @Synchronized
     fun importSignatureUpdate(jsonText: String): String =
         applyImport(listOf(jsonText), com.detectany.feature.report.SignatureImport(signatureStore).importAll(listOf(jsonText)))
 
-    /** 按序装载一批信封（在线通道补齐错过的增量）；与单份导入同一管线、同一把锁。 */
+    /** Use the same import path for ordered batches and individual envelopes. */
     @Synchronized
     fun importSignatureUpdates(jsonTexts: List<String>): String =
         if (jsonTexts.isEmpty()) "Import rejected: nothing to import"
         else applyImport(jsonTexts, com.detectany.feature.report.SignatureImport(signatureStore).importAll(jsonTexts))
 
-    /** MUST 在锁内调用：已装载的信封按序追加落盘，然后只重建一次引擎。 */
+    /** Caller holds the lock. Persist accepted envelopes before rebuilding once. */
     private fun applyImport(jsonTexts: List<String>, outcome: com.detectany.feature.report.SignatureImport.Outcome): String {
         val applied = outcome.appliedVersions
-        // 落盘刚经验签装载的信封（追加到信封链）；下次启动逐份重验回放
+        // Append verified envelopes for replay on next launch.
         applied.indices.forEach { signatureUpdateStore.save(jsonTexts[it]) }
         if (applied.isEmpty()) return "Import rejected: ${outcome.stopReason}"
         signatureDbVersion.intValue = signatureStore.current().version.toInt()
@@ -186,14 +181,11 @@ class ScanOrchestrator(context: Context) {
     private fun rebuildEngine() {
         val old = engine
         engine = buildEngine()
-        old.shutdown() // 在途扫描已提交的任务照常跑完；池不再接收新任务
+        old.shutdown() // Finish previously submitted work while rejecting new submissions.
     }
 
     /**
-     * 在线特征更新：仅当发布方配置了 DA_SIGNATURE_UPDATE_URL（非空）时启用；缺省空 = 不联网。
-     * 地址可以指向单份信封，也可以指向索引（按版本列出各信封的地址）——索引形态下只拉取高于
-     * 当前版本的信封并按序装载，错过中间几版的设备由此补齐（2026-12-15）。
-     * 后台线程执行 → 与手动导入同一验签/装载/落盘管线。每进程一次（本类是 Application 级单例）。
+     * Check for updates once per process when an update URL is configured.
      */
     private fun refreshSignaturesOnline() {
         val url = BuildConfig.DA_SIGNATURE_UPDATE_URL
@@ -215,10 +207,10 @@ class ScanOrchestrator(context: Context) {
                 .onSuccess { outcome ->
                     when {
                         outcome == "Already up to date" -> android.util.Log.i("SIG", "online signature refresh: already up to date")
-                        // 单份信封形态下每次启动都会重拉：已是最新是常态，不是问题
+                        // Rechecking a single envelope often returns the installed version.
                         outcome.startsWith("Import rejected") && outcome.contains("version regression") ->
                             android.util.Log.i("SIG", "online signature refresh: already up to date")
-                        // 其余拒绝在线上是静默的：必须留日志（否则「发了更新却没生效」无从排查）
+                        // Log rejected updates so silent refresh failures can be diagnosed.
                         outcome.startsWith("Import rejected") -> android.util.Log.w("SIG", "online signature refresh: $outcome")
                         else -> android.util.Log.i("SIG", "online signature refresh: $outcome")
                     }
@@ -257,7 +249,7 @@ class ScanOrchestrator(context: Context) {
             kernelRelease = System.getProperty("os.version"),
             abi = android.os.Build.SUPPORTED_ABIS.firstOrNull(),
         )
-        // 自保护 Finding 并入整体评分（任务 6.3）
+        // Include self-protection findings in the verdict.
         val report = engine.scan(input, tier, extraFindings = selfGuard.inspect())
         if (report.verdict.evidenceVector.isNotEmpty()) {
             android.util.Log.i("DA-FIND", report.verdict.evidenceVector.joinToString(","))

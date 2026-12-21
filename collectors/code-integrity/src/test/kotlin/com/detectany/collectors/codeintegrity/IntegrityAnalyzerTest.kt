@@ -10,7 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** 任务 3.7 主机侧验证：字节序换算（GOT 槽位解析的前置）；prologue/GOT 比对在模拟器冒烟覆盖。 */
+/** Verify byte conversion and comparison logic with host fixtures. */
 class IntegrityAnalyzerTest {
 
     @Test
@@ -42,7 +42,7 @@ class IntegrityAnalyzerTest {
     }
 }
 
-/** 2026-12-14 审计修复：C7 磁盘参照用 APK 条目 (size, CRC32) 固定——旧实现只比尺寸。 */
+/** Verify both size and CRC for cached references. */
 class ReferenceStampTest {
 
     private lateinit var dir: File
@@ -84,24 +84,24 @@ class ReferenceStampTest {
         val stamp = ReferenceStamp.of(original) ?: error("stamp")
         assertEquals(4096L, stamp.size)
 
-        // 同尺寸、内容不同（旧实现的盲区：陈旧缓存/被改字节与 APK 条目同尺寸即被采信）
+        // A stale copy can have the correct size.
         assertFalse(ReferenceStamp.of(write("cache.so", ByteArray(4096) { (it + 1).toByte() })) == stamp)
-        // 单字节差异也算不同
+        // Detect a single changed byte.
         val oneByte = original.readBytes().also { it[2048] = (it[2048] + 1).toByte() }
         assertFalse(ReferenceStamp.of(write("one.so", oneByte)) == stamp)
-        // 截断 / 加长
+        // Check both truncation and extension.
         assertFalse(ReferenceStamp.of(write("trunc.so", ByteArray(4095))) == stamp)
         assertFalse(ReferenceStamp.of(write("long.so", ByteArray(4097))) == stamp)
     }
 
     @Test
     fun identicalBytesAndMissingFiles() {
-        val original = write("lib.so", ByteArray(70_000) { (it * 31).toByte() }) // 跨多个 64KB 读块
+        val original = write("lib.so", ByteArray(70_000) { (it * 31).toByte() }) // Span multiple 64 KB blocks.
         val stamp = ReferenceStamp.of(original) ?: error("stamp")
         assertEquals(stamp, ReferenceStamp.of(write("copy.so", original.readBytes())))
         assertNull(ReferenceStamp.of(File(dir, "missing.so")))
-        assertNull(ReferenceStamp.of(dir), "目录不是参照")
-        // 空文件：印章可算，但与任何非空条目不等
+        assertNull(ReferenceStamp.of(dir), "Directories cannot serve as references")
+        // An empty file has a stamp distinct from nonempty entries.
         val empty = ReferenceStamp.of(write("empty.so", ByteArray(0))) ?: error("stamp")
         assertEquals(0L, empty.size)
         assertTrue(empty != stamp)

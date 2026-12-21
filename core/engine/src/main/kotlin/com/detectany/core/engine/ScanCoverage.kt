@@ -4,7 +4,7 @@ import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import java.util.Collections
 
-/** FR-001: 一次扫描的执行范围，不能从命中项或已返回的数量推断。 */
+/** FR-001: Derive scope from the scheduled plan independently of the returned results. */
 class ScanCoverage private constructor(val planValid: Boolean, rows: List<Row>) {
     enum class State { COMPLETE, LIMITED, INCOMPLETE }
     enum class Status { OK, DEGRADED, BLOCKED, MISSING, INVALID }

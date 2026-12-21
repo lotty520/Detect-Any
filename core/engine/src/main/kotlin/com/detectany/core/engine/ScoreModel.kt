@@ -5,35 +5,28 @@ import com.detectany.core.model.Finding
 import com.detectany.core.rules.RuleHit
 
 /**
- * 扫描结论（specs/detection-engine「证据向量输出」）。
+ * Return the score, verdict and evidence together.
  */
 data class ScanVerdict(
     val riskScore: Int,
     val conclusive: Boolean,
     val categories: Set<Finding.Category>,
-    /** 框架命中分（framework -> 累计权重） */
+    /** Scores grouped by framework. */
     val frameworkScores: Map<String, Int>,
     val evidenceVector: List<String>,
     val antiDetectPresent: Boolean,
 )
 
 /**
- * 评分模型（任务 4.4，对齐 design.md D4 判定权限）：
- * - 强（A）：单条即可定性（conclusive）
- * - 中（B）：两个不同 ruleId 且证据域不同的 B 才能共振定性
- * - 弱（C）：仅加权，永不定性
- * - anti_detect_present 权重高于普通 root
+ * Score independent domains with diminishing returns. Weight anti-detection evidence more heavily.
  */
 class ScoreModel(
     private val conclusiveThreshold: Int = 50,
 ) {
 
     /**
-     * 云手机合围信号集（2026-11-10 第四批）：单条全为 C 级（各自存在合法场景），
-     * 但真实硬件同时满足 ≥3 项近乎不可能——容器/云手机在 SIM/电池/传感器三个
-     * 独立子系统上同时呈现虚拟形态才能凑齐。
-     * 注意：no_telephony 与 sim.all_absent 已在采集器侧用 FEATURE_TELEPHONY 门控，
-     * WiFi 平板场景（无电话+无传感器）最多凑 2 项，不触发。
+     * The exceptional C-only rule requires all three subsystems. A device without telephony cannot
+     * satisfy the SIM condition.
      */
     private val cloudPhoneSignals = mapOf(
         "sim.all_absent" to CloudPhoneSubsystem.SIM,
@@ -54,7 +47,8 @@ class ScoreModel(
     )
 
     fun score(findings: List<Finding>, hits: List<RuleHit>): ScanVerdict {
-        // SC-FR-004：计分视图同轮按稳定五元组去重，原始发现由调用方保留用于报告。
+        // SC-FR-004: Deduplicate scoring inputs within the scan and keep original observations for
+        // reporting.
         val uniqueFindings = findings.distinctBy {
             EvidenceKey(it.collector, it.ruleId, it.confidence, it.category, it.framework?.takeIf(String::isNotBlank))
         }
@@ -62,7 +56,7 @@ class ScoreModel(
         val categories = uniqueFindings.map { it.category }.toSet()
         val antiDetect = Finding.Category.ANTI_DETECT_PRESENT in categories
 
-        // 框架/域得分：A=40（含 anti_detect ×1.5）、B=15、C=5 + 规则权重加成
+        // Base weights are 40, 15 and 5. Add each rule weight once.
         val domainScores = mutableMapOf<String, Int>()
         uniqueFindings.forEach { f ->
             val domain = f.framework?.takeIf(String::isNotBlank) ?: f.category.name
@@ -79,7 +73,8 @@ class ScoreModel(
             domainScores.merge(domain, h.rule.weight, Int::plus)
         }
 
-        // SC-FR-005：只允许单 A、不同 ID 且不同类型域的双 B，或三类指定 C 子系统齐全。
+        // SC-FR-005: Require one A, distinct B IDs in separate domains, or all designated C
+        // subsystems.
         val conclusive = run {
             if (uniqueFindings.any { it.confidence == Confidence.A }) return@run true
             val independentB = uniqueFindings.asSequence()
@@ -100,7 +95,7 @@ class ScoreModel(
                 .toSet().size == CloudPhoneSubsystem.values().size
         }
 
-        // 总分：各域得分开方和（多域共振抬升但不线性爆炸）封顶 100
+        // Sum square roots across domains before scaling and clamping to the verdict range.
         val raw = domainScores.values.sumOf { kotlin.math.sqrt(it.toDouble()) }.toInt() * 2
         val score = raw.coerceAtLeast(0).coerceAtMost(100)
         val conclusiveScore = if (conclusive) score.coerceAtLeast(conclusiveThreshold) else score.coerceAtMost(conclusiveThreshold - 1)

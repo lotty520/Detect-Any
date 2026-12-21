@@ -14,17 +14,7 @@ import com.detectany.core.model.ScanInput
 import java.io.File
 
 /**
- * C10: 虚拟环境/模拟器检测 — 四维交叉（构建属性 / 硬件痕迹 / 容器特征 / GL 渲染器）。
- * 面向 Collector 接口，由 DetectionEngine 并行调度。
- *
- * 校准定级（calibration.md）：
- * - ro.kernel.qemu=1 → A（不可伪装）
- * - /dev/qemu_pipe, /dev/vboxguest → A（硬件设备节点）
- * - Build.CPU_ABI=ARM + cpuinfo=x86 → A（架构声明不一致）
- * - Build.FINGERPRINT 含 generic/goldfish → B
- * - 传感器/基带缺失 → C（需共振，低端设备合法缺失）
- * - SwiftShader GL → C（Android Go 低端设备合法）
- * - 容器路径 user≥10 → 不产出（Work Profile 合法）
+ * C10 combines build, hardware, sensor and profile observations. Work profiles are legitimate.
  */
 class VirtualEnvCollector(
     private val context: Context,
@@ -53,7 +43,7 @@ class VirtualEnvCollector(
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
     }
 
-    // ---- 构建属性检测 ----
+    // Build properties.
 
     private fun checkBuildProperties(): List<Finding> = buildList {
         EmulatorMatching.buildPatternHits(Build.FINGERPRINT, Build.MODEL, Build.PRODUCT, Build.HARDWARE).forEach { pattern ->
@@ -70,7 +60,7 @@ class VirtualEnvCollector(
             )
         }
 
-        // A 级：ro.kernel.qemu = 1（不可伪装）
+        // Explicit emulator property.
         if (sysprop("ro.kernel.qemu") == "1") {
             add(
                 Finding(
@@ -85,8 +75,7 @@ class VirtualEnvCollector(
             )
         }
 
-        // C 级：Cuttlefish（crosvm）形态——qemu 系向量对其全盲（2026-11-16 GitHub 审计补）；
-        // 无实机矩阵证据，按 OEM 矩阵原则 C 起步（avd_name B 面若 cvd 设置则另行命中）
+        // Keep ambiguous Cuttlefish build hints weak.
         if (EmulatorMatching.cuttlefishHit(Build.PRODUCT, Build.DEVICE)) {
             add(
                 Finding(
@@ -101,7 +90,7 @@ class VirtualEnvCollector(
             )
         }
 
-        // B 级：AVD 名属性（host 侧注入 ro 键；真机不存在。cuttlefish 同样设置——均为虚拟设备）
+        // Virtual device name supplied by the host.
         val avdName = sysprop("ro.boot.qemu.avd_name") ?: sysprop("ro.kernel.qemu.avd_name")
         if (avdName != null) {
             add(
@@ -119,9 +108,7 @@ class VirtualEnvCollector(
     }
 
     /**
-     * 防线 2：uid↔包名错位（C 级）。正常运行 getPackagesForUid(myUid) 必含自身包名
-     * （共享 uid / :process 子进程同样成立）；VirtualApp 系容器内 myUid 属宿主 → 不含。
-     * cgroup uid_ 段与 myUid 不一致为第二证据。成熟容器会 hook PMS 伪造——对抗面故 C 起步。
+     * Start with weak evidence for UID and package discrepancies.
      */
     private fun checkUidOwnership(): List<Finding> {
         val mine = context.packageName
@@ -148,7 +135,7 @@ class VirtualEnvCollector(
         )
     }
 
-    /** 系统属性读取：JVM 镜像层优先，反射 android.os.SystemProperties 兜底。 */
+    /** Read the JVM property view first, then use the platform reader. */
     private fun sysprop(key: String): String? = (System.getProperty(key) as? String)
         ?: runCatching {
             val pi = Class.forName("android.os.SystemProperties")
@@ -156,12 +143,12 @@ class VirtualEnvCollector(
             get.invoke(null, key) as? String
         }.getOrNull()?.takeIf { it.isNotBlank() }
 
-    // ---- 硬件痕迹检测 ----
+    // Hardware observations.
 
     private fun checkHardwareArtifacts(): List<Finding> = buildList {
         val paths = listOf(
             "/dev/qemu_pipe" to "qemu",
-            "/dev/goldfish_pipe" to "qemu", // 新内核 ranchu：pipe 驱动由 qemu_pipe 改名 goldfish_pipe
+            "/dev/goldfish_pipe" to "qemu", // Kernel generations expose different pipe names.
             "/dev/socket/qemud" to "qemu",
             "/dev/vboxguest" to "vbox",
             "/proc/irq/9/vboxguest" to "vbox",
@@ -174,7 +161,7 @@ class VirtualEnvCollector(
                     Finding(
                         ruleId = "emulator.hw.$name",
                         collector = id,
-                        confidence = Confidence.A, // 硬件设备节点不可软件伪造
+                        confidence = Confidence.A, // Check device nodes independently of build strings.
                         category = Finding.Category.EMULATOR,
                         framework = name,
                         detail = "Emulator hardware artifact: $path",
@@ -185,7 +172,7 @@ class VirtualEnvCollector(
         }
     }
 
-    // ---- CPU 架构交叉验证 ----
+    // Compare reported and observed CPU architectures.
 
     private fun checkCpuArchitecture(input: ScanInput): List<Finding> {
         val declaredAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: return emptyList()
@@ -195,7 +182,7 @@ class VirtualEnvCollector(
         val isArm = cpuInfo.contains("ARM", true) || cpuInfo.contains("Cortex", true)
 
         return if (isX86 && declaredAbi.startsWith("arm")) {
-            // A 级：声明 ARM 但实际 x86 = 架构不一致 = 模拟器
+            // Look for incompatible ARM and x86 observations.
             listOf(
                 Finding(
                     ruleId = "emulator.cpu_mismatch",
@@ -208,19 +195,19 @@ class VirtualEnvCollector(
                 ),
             )
         } else if (isX86 && declaredAbi.startsWith("x86")) {
-            // CPU_ABI 本来就声明 x86 → 合法 x86 设备（Chromebook 等），不产出
+            // Legitimate x86 devices report their architecture directly.
             emptyList()
         } else {
             emptyList()
         }
     }
 
-    // ---- 传感器检测（C 级，需共振）+ 传感器节律（恒定值 = 虚拟传感器物理特征） ----
+    // Sensor presence and timing.
 
     private fun checkSensors(): List<Finding> = buildList {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return@buildList
 
-        // B 级：goldfish 虚拟传感器命名（模拟器 sensor HAL 特征；真实 MEMS 无此命名）
+        // Recognize emulator-specific sensor names.
         val goldfishSensor = runCatching {
             sm.getSensorList(android.hardware.Sensor.TYPE_ALL).any {
                 it.name.contains("goldfish", true) || it.vendor.contains("goldfish", true)
@@ -244,7 +231,7 @@ class VirtualEnvCollector(
         val hasGyroscope = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null
 
         if (!hasAccelerometer && !hasGyroscope) {
-            // 传感器全缺失 → C 级（低端设备合法缺失，需与其他维度共振）
+            // Missing sensors alone are weak evidence.
             add(
                 Finding(
                     ruleId = "emulator.sensors_absent",
@@ -257,11 +244,11 @@ class VirtualEnvCollector(
                 ),
             )
         } else {
-            // 节律检测：真实 MEMS 有热噪声，长时间完全恒定 = 虚拟传感器（云手机/部分模拟器）
+            // Check for constant readings over time.
             addAll(checkSensorRhythm(sm))
         }
 
-        // 基带检测（C 级）
+        // Baseband presence is weak evidence.
         val hasTelephony = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
         if (!hasTelephony) {
             add(
@@ -279,10 +266,7 @@ class VirtualEnvCollector(
     }
 
     /**
-     * 传感器节律（恒定值检测）：真实加速度计静止时仍有 LSB 级热噪声抖动；
-     * 足量样本内逐字节完全恒定 = 物理不可能 → 虚拟传感器（B 级）。
-     * 判定门槛保守：≥16 样本 + 跨度 ≥100ms 全等才产出，规避低端量化噪声极端情形。
-     * 采样窗口 ~150ms，不主导扫描时延。
+     * Bound the sampling window so a sensor check cannot dominate a scan.
      */
     private fun checkSensorRhythm(sm: SensorManager): List<Finding> {
         val accel = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return emptyList()
@@ -290,7 +274,7 @@ class VirtualEnvCollector(
         val latch = java.util.concurrent.CountDownLatch(1)
         var startTime = 0L
 
-        // registerListener 需要带 Looper 的线程；用一次性 HandlerThread
+        // Deliver callbacks on a dedicated handler thread.
         val thread = android.os.HandlerThread("sensor-rhythm").apply { start() }
         var collected = false
         try {
@@ -298,7 +282,7 @@ class VirtualEnvCollector(
                 override fun onSensorChanged(e: android.hardware.SensorEvent) {
                     if (startTime == 0L) startTime = android.os.SystemClock.elapsedRealtime()
                     samples.add(floatArrayOf(e.values[0], e.values[1], e.values[2]))
-                    // 跨度 >120ms 且样本够即收工
+                    // Stop once enough readings span the minimum interval.
                     if (samples.size >= 24 ||
                         (samples.size >= 16 && android.os.SystemClock.elapsedRealtime() - startTime >= 120)
                     ) {
@@ -346,20 +330,16 @@ class VirtualEnvCollector(
         }
     }
 
-    // ---- 容器/多开检测（2026-11-17 多开识别三防线；判定逻辑在 ContainerMatching）----
+    // Container and profile checks.
 
     private fun checkContainer(): List<Finding> = buildList {
-        // userId 语义分流（替代一刀切豁免）：
-        // CLONE(999) = OEM 双开/分身 → C 级风控因子；PROFILE_OR_SECONDARY(10+) = 合法豁免；
-        // MAIN(0) → 走容器路径检查 + uid 错位检查
+        // Classify the user before applying path and UID checks.
         val userId = android.os.Process.myUserHandle().hashCode()
-        // 主判据 API 30+：user-type 语义（isProfile && !isManaged → clone 类 profile；
-        // P8 实证原生 CLONE 分到 userId=10，数值 999 仅 MIUI 老形态）。不可用则数值兜底。
+        // Prefer profile type and fall back to numeric classification.
         val um = runCatching { context.getSystemService(android.os.UserManager::class.java) }.getOrNull()
         val ctx: ContainerMatching.UserContext = if (android.os.Build.VERSION.SDK_INT >= 30 && um != null) {
             ContainerMatching.classifyProfile(
-                // isProfile 为 API 33+：30–32 上此前靠 runCatching 吞 NoSuchMethodError 得 null → 数值兜底。
-                // 行为不变；2026-12-14 lint 门禁覆盖库模块后改为显式分派
+                // Check the API level explicitly before calling isProfile.
                 isProfile = if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { um.isProfile }.getOrNull() else null,
                 isManagedProfile = runCatching { um.isManagedProfile }.getOrNull(),
             ) ?: ContainerMatching.classifyUser(userId)
@@ -372,21 +352,20 @@ class VirtualEnvCollector(
                     Finding(
                         ruleId = "virtual.clone_user",
                         collector = id,
-                        confidence = Confidence.C, // 多开是风控因子非作弊实锤（合法单开双开用户不该被定性）
+                        confidence = Confidence.C, // Cloning can be legitimate. Treat it as context.
                         category = Finding.Category.VIRTUAL_ENV,
                         framework = "clone_user",
                         detail = "Running in clone user (userId=999) — OEM dual-app/app-twin environment (legal feature; multi-account risk factor, weight-only)",
                         raw = mapOf("userId" to userId.toString()),
                     ),
                 )
-                return@buildList // clone user 的 data 路径体系本就不同，跳过主用户路径判据
+                return@buildList // Clone data paths differ from those of the primary user.
             }
-            ContainerMatching.UserContext.PROFILE_OR_SECONDARY -> return@buildList // work profile / 副用户：合法
+            ContainerMatching.UserContext.PROFILE_OR_SECONDARY -> return@buildList // Exclude work profiles and secondary users where appropriate.
             ContainerMatching.UserContext.MAIN -> Unit
         }
 
-        // 防线 2：容器内 uid↔包名物理错位（getPackagesForUid 属宿主 → 不含自身；
-        // /proc/self/cgroup 的 uid_ 段双证据）。现代容器 hook getFilesDir 令路径判据失效后的补强。
+        // Cross-check the process UID against independent package and cgroup observations.
         addAll(checkUidOwnership())
 
         val expectedPath = "/data/data/${context.packageName}"
@@ -407,10 +386,7 @@ class VirtualEnvCollector(
         }
     }
 
-    // ---- G2: GL 渲染器指纹（calibration #6） ----
-    // 模拟器特有的 GL_RENDERER/GL_VENDOR 字符串
-    // SwiftShader → C 级（Android Go 低端设备合法使用）
-    // Translator/VBox/Bluestacks/ttVM → B 级（仅模拟器出现）
+    // Classify renderer strings by specificity.
 
     private data class GlInfo(val renderer: String?, val vendor: String?)
 
@@ -448,7 +424,7 @@ class VirtualEnvCollector(
         val gl = queryGlInfo() ?: return@buildList
         val renderer = gl.renderer ?: return@buildList
 
-        // B 级：仅模拟器出现的字符串
+        // Emulator-specific renderer.
         val emulatorGlPatterns = mapOf(
             "Translator" to "emulator_translator",
             "Bluestacks" to "bluestacks",
@@ -472,7 +448,7 @@ class VirtualEnvCollector(
             }
         }
 
-        // C 级：SwiftShader（低端设备合法，calibration #6）
+        // Software rendering alone is weak evidence.
         if (renderer.contains("SwiftShader", true)) {
             add(
                 Finding(

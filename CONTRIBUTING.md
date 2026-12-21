@@ -22,5 +22,6 @@ Remove serial numbers, account details, unrelated package names and private path
 - [ ] Include a redacted before/after comparison for each affected device class. Investigate every unexpected finding.
 - [ ] Update the English guide in `site/` when behavior changes. Keep the README concise and link to the guide.
 - [ ] Keep device profiles, baselines, measurement files and engineering notes local. Use synthetic data in test fixtures.
-- [ ] Run `python3 -B scripts/check_public_docs.py` after staging changes. This checks the Git index, including files added with force.
+- [ ] Use English for tracked file names, source comments, messages, scripts and documentation. Use Unicode escapes when a test requires a specific non-English input.
+- [ ] Run `python3 -B scripts/check_public_docs.py` after staging changes. It checks the Git index for local-only paths, Han characters in names and text, and missing local documentation links.
 - [ ] Run `mkdocs build --strict` to verify the site.

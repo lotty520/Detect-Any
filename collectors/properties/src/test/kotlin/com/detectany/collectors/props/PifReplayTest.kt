@@ -5,7 +5,7 @@ import com.detectany.core.rules.RulesEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 任务 8.1：PIF 成对属性偏离 → 分析器命中 → 规则回放。 */
+/** Replay paired property differences through scoring. */
 class PifReplayTest {
 
     private val engine = RulesEngine(BundledRuleSet.ruleSet)

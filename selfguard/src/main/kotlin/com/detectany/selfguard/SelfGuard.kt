@@ -9,8 +9,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 /**
- * 自保护服务（任务 6.1-6.3）：签名摘要 + DEX CRC + 反调试 → Finding 列表（引擎聚合）。
- * 全程静默：不崩溃、不弹窗、可延迟响应（specs/self-protection）。
+ * Check application integrity and debugger state independently of UI rendering.
  */
 class SelfGuardService(
     private val signatureSha256: () -> ByteArray?,
@@ -19,9 +18,9 @@ class SelfGuardService(
     private val debuggerProbe: () -> Int = { GuardJni.debuggerProbe() },
     private val expectedSignature: ByteArray?,
     private val expectedDexCrc: Long?,
-    /** 生产走 native 常数时间比较；主机测试注入 contentEquals */
+    /** Use native comparison in production and an injected implementation in host tests. */
     private val bytesEqual: (ByteArray, ByteArray) -> Boolean = { a, b -> GuardJni.constantTimeEquals(a, b) },
-    /** 反调试探测周期（后台定时 fork；0 = 每次 inspect 同步 fork——主机测试/旧行为兼容） */
+    /** A zero interval selects synchronous checks for testing. */
     private val probeIntervalMs: Long = 30_000L,
 ) {
     val integrityConfigured: Boolean get() = expectedSignature != null && expectedDexCrc != null
@@ -36,9 +35,8 @@ class SelfGuardService(
 
     init {
         if (probeIntervalMs > 0) {
-            // 2026-11-10 L1 时延修复：fork 子进程在现代大进程上一次 80-118ms（P8 实测），
-            // 每次 inspect 同步 fork 拖垮快扫。改为后台定时探测 + inspect 读缓存快照；
-            // 缓存超过 3 周期未刷新（探测线程死亡等）则视为无信号（FN 方向，安全）。
+            // Keep process creation off the quick scan path. Treat an unavailable cached observation
+            // as inconclusive.
             probeScheduler.scheduleAtFixedRate({
                 runCatching {
                     lastDebuggerProbe = debuggerProbe()
@@ -49,9 +47,9 @@ class SelfGuardService(
     }
 
 
-    /** 巡检（幂等、无副作用、永不抛出）。 */
+    /** Inspection is idempotent and must not throw. */
     fun inspect(): List<Finding> = buildList {
-        // 6.1 签名摘要（repackaged 强证据：重打包必换签名）
+        // Compare the signing identity with the trusted baseline.
         if (expectedSignature != null) {
             val actualSig = signatureSha256()
             if (actualSig != null && !bytesEqual(actualSig, expectedSignature)) {
@@ -86,7 +84,7 @@ class SelfGuardService(
             }
         }
 
-        // 6.2 TracerPid 轮询
+        // Read TracerPid.
         val tp = tracerPid()
         if (tp > 0) {
             add(
@@ -102,8 +100,7 @@ class SelfGuardService(
             )
         }
 
-        // 6.2 子进程 ATTACH 反查（调试器独占 ptrace → EPERM）
-        // 后台定时模式读缓存快照（新鲜度 3 周期内）；同步模式（probeIntervalMs=0）保留旧行为
+        // Use the cached child process check unless the interval selects synchronous mode.
         val probe = if (probeIntervalMs > 0) {
             if (System.currentTimeMillis() - lastProbeAtMs <= probeIntervalMs * 3) lastDebuggerProbe else 0
         } else {
@@ -184,18 +181,14 @@ class SelfGuardService(
 }
 
 /**
- * 静默延迟响应（任务 6.3）：集成面 API——spec 要求「静默记分并可延迟响应」，
- * 静默记分由 findings 并入评分满足（生产无崩溃无弹窗）；延迟回调能力在此提供，
- * 响应动作（如何处置）由集成方接线（app 自身不消费属预期，2026-11-10 审计注记）。
- * MUST NOT 即时崩溃/弹窗；检出后延迟回调（默认 5s），
- * 攻击者无法从即时反馈定位检测点。可在任意作用域调用（coroutine）。
+ * Schedule any configured response outside the scan path.
  */
 class SilentResponsePolicy(
     private val delayMs: Long = 5_000,
     private val onDetected: suspend (List<Finding>) -> Unit,
 ) {
     suspend fun handle(findings: List<Finding>) {
-        // 静默：任何异常吞掉，绝不上抛（不崩溃承诺）
+        // A response failure must not crash the host app.
         runCatching {
             if (findings.isNotEmpty()) {
                 kotlinx.coroutines.delay(delayMs)

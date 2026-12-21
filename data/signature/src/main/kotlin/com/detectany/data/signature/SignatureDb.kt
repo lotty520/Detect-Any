@@ -3,8 +3,7 @@ package com.detectany.data.signature
 import kotlinx.serialization.Serializable
 
 /**
- * 特征数据库（任务 4.1）：唯一高频变化层（design.md D5）。
- * 全部字段可 JSON 化；条目带 since/until 框架版本区间与置信级别，失效走数据更新不发版。
+ * Versioned signature data allows updates independently of app releases.
  */
 @Serializable
 data class SignatureDb(
@@ -23,7 +22,7 @@ data class SignatureDb(
         val id: String,
         val path: String,
         val framework: String? = null,
-        /** A/B/C（对齐 core.model.Confidence） */
+        /** Match the evidence grades in the core model. */
         val confidence: String,
         val category: String,
         val since: String? = null,
@@ -66,7 +65,7 @@ data class SignatureDb(
         val until: String? = null,
     )
 
-    /** supercall 族（KSU 系 reboot 双魔数 / APatch syscall45 / 旧 prctl）——magic 全部数据化 */
+    /** Store runtime parameters in versioned data. */
     @Serializable
     data class SupercallEntry(
         val family: String,
@@ -80,11 +79,11 @@ data class SignatureDb(
         val until: String? = null,
     )
 
-    /** 内核注册文件系统类型（/proc/filesystems 挂载名比对；susfs 等非隐藏场景残留） */
+    /** Registered kernel filesystem types. */
     @Serializable
     data class FilesystemEntry(
         val id: String,
-        /** /proc/filesystems 行内文件系统名（nodev 前缀已剥离） */
+        /** Strip the optional nodev prefix before matching. */
         val fsName: String,
         val framework: String?,
         val confidence: String,
@@ -93,7 +92,7 @@ data class SignatureDb(
         val until: String? = null,
     )
 
-    /** keybox 证书序列号黑名单（hex 小写；来源官方 CRL + 实测流通清单） */
+    /** Revoked certificate serial numbers. */
     @Serializable
     data class KeyboxEntry(
         val serialHex: String,
@@ -101,7 +100,7 @@ data class SignatureDb(
         val since: String? = null,
     )
 
-    /** 机型基线（挂载数下限 / st_dev 预期 / 属性组合） */
+    /** Per-model mount and device number baselines. */
     @Serializable
     data class DeviceBaseline(
         val model: String,

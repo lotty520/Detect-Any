@@ -51,9 +51,7 @@ import com.detectany.feature.report.ScanComparison
 import com.detectany.core.engine.ScanCoverage
 
 /**
- * 首页：扫描主流程 + 重点结论概览。
- * 2026-11-12 v18 重排：三档统一分段选择器 + 单一主 CTA（修「三兄弟三布局/无主行动点」）；
- * 空态瘦身（3 亮点 stat + 跳转能力页，移除 12 域堆砌）。
+ * Show scan controls and the main conclusions. See Capabilities for individual collectors.
  */
 @Composable
 fun ScanScreen(
@@ -76,7 +74,7 @@ fun ScanScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        // 主操作区：分段选择器 + 唯一主 CTA
+        // One scan action for the selected tier.
         InfoCard(container = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), elevation = 0.dp) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(
@@ -143,7 +141,7 @@ fun ScanScreen(
     }
 }
 
-/** L2 的描述带特征库版本——显示的是生效版本（含热更新），不是内置基线。 */
+/** L2 shows the active signature version. */
 @Composable
 private fun tierDescription(tier: ScanTier, dbVersion: Int): String = when (tier) {
     ScanTier.L1 -> stringResource(R.string.tier_l1_desc)
@@ -159,7 +157,7 @@ private fun EmptyHero(onOpenCapabilities: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 盾形主视觉：软底色圆托底（外层只做居中，尺寸交给内层——避免 padding 压扁圆形）
+            // Keep padding outside the circular shield background.
             Box(contentAlignment = Alignment.Center) {
                 Box(
                     Modifier.size(72.dp).background(
@@ -175,7 +173,7 @@ private fun EmptyHero(onOpenCapabilities: () -> Unit) {
                 )
             }
             Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.titleLarge)
-            // 三个亮点 stat（原 12 域列表堆砌移除——能力清单归 Capabilities 页）
+            // Summarize coverage in three statistics.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatBlock(stringResource(R.string.stat_domains))
                 StatDivider()
@@ -240,7 +238,7 @@ private fun ResultHero(
                 )
             }
 
-            // B1: 对比上次
+            // Compare with the previous scan.
             controller.lastDelta?.let { d ->
                 when (d) {
                     is ScanComparison.Delta -> DeltaCard(d, partial)

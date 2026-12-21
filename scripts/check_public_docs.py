@@ -1,4 +1,4 @@
-"""Check the staged public documentation without reading local-only files."""
+"""Check public paths, staged text and documentation links in the Git index."""
 
 import pathlib
 import posixpath
@@ -12,7 +12,10 @@ PRIVATE = (
     "agents.md", "docs", "openspec", "scripts/baselines",
     "scripts/tp-profiles", "scripts/tp-samples",
 )
-HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+HAN = re.compile(
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    r"\U00020000-\U0002fa1f\U00030000-\U0003347f]"
+)
 LINK = re.compile(r"\]\(\s*<?([^\s)>]+)")
 REPO = "https://github.com/lotty520/Detect-Any/"
 
@@ -33,8 +36,6 @@ def _check_page(path: str, files: set[str]) -> list[str]:
     body = _git("show", ":" + path)
     for number, line in enumerate(body.splitlines(), 1):
         where = f"{path}:{number}"
-        if HAN.search(line):
-            errors.append(f"{where} use English in public documentation")
         if "blob/main/docs/" in line or "blob/main/openspec/" in line:
             errors.append(f"{where} remove the link to internal material")
         for link in LINK.findall(line):
@@ -52,7 +53,7 @@ def _check_page(path: str, files: set[str]) -> list[str]:
 
 
 def main() -> int:
-    """Reject private paths, missing public guides and broken local links."""
+    """Check tracked text, including source comments and test fixtures."""
     files = set(_git("ls-files", "-z").split("\0")) - {""}
     errors = []
     if any(_private(path) for path in files):
@@ -63,12 +64,21 @@ def main() -> int:
     for path in sorted(files):
         if _private(path):
             continue
+        if HAN.search(path):
+            errors.append(f"{path} use an English file name")
         if path.lower().endswith(".md") or path == "mkdocs.yml":
             errors.extend(_check_page(path, files))
+    # Scan staged text in one Git invocation. -I skips binary assets and
+    # -z separates the path and line number without quoting Unicode names.
+    lines = _git("grep", "--cached", "-Inz", "-e", ".") if files else ""
+    for match in re.finditer(r"([^\0]+)\0(\d+)\0([^\n]*)\n", lines):
+        path, number, line = match.groups()
+        if HAN.search(line) and not _private(path):
+            errors.append(f"{path}:{number} use English in tracked text")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Public documentation checks passed.")
+    print("Public source and documentation checks passed.")
     return 0
 
 

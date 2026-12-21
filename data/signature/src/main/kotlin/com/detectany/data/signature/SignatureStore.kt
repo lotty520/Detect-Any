@@ -6,45 +6,40 @@ import org.bouncycastle.math.ec.rfc8032.Ed25519
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
-/** 签名更新信封（任务 4.2）。签名覆盖 payload 的规范 JSON 字节。 */
+/** The signature covers the canonical JSON bytes of the payload. */
 @Serializable
 data class SignedUpdate(
     val version: Long,
-    /** 增量模式的基线版本；null = 全量 */
+    /** Base version for a delta. Null represents a complete replacement. */
     val baseVersion: Long? = null,
     val payload: SignatureDb,
-    /** ed25519 对 payloadBytes 的签名（base64） */
+    /** Base64-encoded Ed25519 signature over the payload. */
     val signatureBase64: String,
 )
 
 object UpdateCodec {
     val json: Json get() = BundledSignatureDb.json
 
-    /** payload 的规范字节（签名与验证的共同输入）。 */
+    /** Canonical bytes shared by the signer and verifier. */
     fun payloadBytes(payload: SignatureDb): ByteArray =
         BundledSignatureDb.json.encodeToString(SignatureDb.serializer(), payload).toByteArray(Charsets.UTF_8)
 }
 
 /**
- * ed25519 验签器（内置公钥；测试与运营期可注入密钥对）。
- *
- * 2026-12-15 审计返修：原实现走 JCA（KeyFactory / Signature.getInstance("Ed25519")）——Android 平台的
- * Conscrypt 没有注册 Ed25519，构造即抛 NoSuchAlgorithmException，更新通道在设备上从未可用过；
- * 主机测试全绿只因桌面 JDK 自带 SunEC。现改用 BouncyCastle 轻量 API（直接调用，不经 JCA
- * provider 查找；bcprov 本就是本模块依赖），Base64 改用 Kotlin 标准库（JDK 自带的 Base64 工具类需 API 26）。
- * 设备侧实证见 app 的 SignatureVerifierDeviceTest。
+ * Verify Ed25519 signatures with the lightweight implementation available on Android. See
+ * SignatureVerifierDeviceTest.
  */
 @OptIn(ExperimentalEncodingApi::class)
 class SignatureVerifier(publicKeyX509Base64: String) {
 
-    /** 原始 32 字节公钥（从 X.509 SubjectPublicKeyInfo 中取出）。 */
+    /** Extract the 32-byte public key from SubjectPublicKeyInfo. */
     private val publicKey: ByteArray = decodePublicKey(publicKeyX509Base64)
 
-    /** 校验对 [SignedUpdate.payload] 规范字节的签名。 */
+    /** Verify the signature over canonical payload bytes. */
     fun verify(update: SignedUpdate): Boolean =
         verify(UpdateCodec.payloadBytes(update.payload), update.signatureBase64)
 
-    /** 校验对任意消息的签名（base64）。坏 base64 / 长度不符一律判为不通过，不抛。 */
+    /** Return false for invalid messages or malformed Base64 signatures. */
     fun verify(message: ByteArray, signatureBase64: String): Boolean = runCatching {
         val signature = Base64.Default.decode(signatureBase64)
         signature.size == SIGNATURE_BYTES && Ed25519.verify(signature, 0, publicKey, 0, message, 0, message.size)
@@ -54,11 +49,11 @@ class SignatureVerifier(publicKeyX509Base64: String) {
         private const val KEY_BYTES = 32
         private const val SIGNATURE_BYTES = 64
 
-        /** RFC 8410 §4：Ed25519 公钥 SubjectPublicKeyInfo 的固定前缀（算法标识 1.3.101.112 + 32 字节比特串）。 */
+        /** RFC 8410 encodes the 32-byte key in a bit string. */
         private val ED25519_SPKI_PREFIX =
             byteArrayOf(0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00)
 
-        /** 严格解析 X.509 base64 → 原始公钥；非 Ed25519 SPKI 抛 IllegalArgumentException。 */
+        /** Parse the complete X.509 key encoding and reject malformed input. */
         internal fun decodePublicKey(publicKeyX509Base64: String): ByteArray {
             val der = Base64.Default.decode(publicKeyX509Base64)
             require(
@@ -70,40 +65,38 @@ class SignatureVerifier(publicKeyX509Base64: String) {
     }
 }
 
-/** 更新应用结果。 */
+/** Outcome of applying an update. */
 sealed interface ApplyResult {
     data class Applied(val db: SignatureDb) : ApplyResult
 
     /**
-     * @property kind 拒绝类别。持久化回放（SignedUpdateStore）据此区分「丢弃这一份、链上其余照常」
-     *   与「这一份不合规、其后全部作废」，以及「通道不可用、不是信封的问题」。
+     * The rejection kind determines whether the stored chain can be modified.
      */
     data class Rejected(val reason: String, val kept: SignatureDb, val kind: Rejection = Rejection.CONTENT) : ApplyResult
 }
 
 enum class Rejection {
-    /** 信封本身不合规（大小 / 签名 / 信封版本 / 增量基线）。其后信封建立在它之上，一并作废。 */
+    /** An invalid envelope invalidates every dependent delta. */
     CONTENT,
 
-    /** 版本不高于当前库——app 升版后内置基线已含。丢弃这一份，链上其余照常。 */
+    /** Skip covered versions after a bundled database upgrade and continue replay. */
     ALREADY_INCLUDED,
 
-    /** 更新通道不可用（未配置公钥 / 公钥不可用）：无法判定，不得据此处置落盘内容。 */
+    /** When verification is unavailable, preserve the stored chain intact. */
     CHANNEL_UNAVAILABLE,
 }
 
 /**
- * 特征库存储（任务 4.2）：验证 → 版本检查 → 增量合并 → 装载即生效。
- * 约束：单次增量 ≤200KB；任何拒绝路径 MUST 保留旧版本。
+ * Validate before replacing the current database. A rejected update must leave the current version
+ * intact.
  */
 class SignatureStore(
     initial: SignatureDb = BundledSignatureDb.db,
-    /** null = 更新通道不可用（仅内置基线；发布密钥装配后注入），原因见 [channelUnavailableReason] */
+    /** Null indicates that the channel is unavailable. */
     private val verifier: SignatureVerifier? = null,
     private val maxDeltaBytes: Int = 200 * 1024,
     /**
-     * [verifier] 为 null 时的拒绝原因；null = 未配置公钥。
-     * 公钥配置了但不可用时由装配方传入具体原因——否则 UI 上显示的是「未配置」，排查方向全错。
+     * Report invalid key configuration separately from a missing key.
      */
     private val channelUnavailableReason: String? = null,
 ) {
@@ -113,8 +106,7 @@ class SignatureStore(
     fun current(): SignatureDb = currentDb
 
     /**
-     * 2026-12-15 审计返修：加锁。版本检查与写入必须原子——在线刷新线程与 UI 导入是两个并发调用方，
-     * 无锁时可能丢更新，或让落盘内容比内存旧。
+     * Check and advance the version under one lock to prevent concurrent rollback.
      */
     @Synchronized
     fun apply(update: SignedUpdate): ApplyResult {
@@ -132,10 +124,8 @@ class SignatureStore(
         if (!verifier.verify(update)) {
             return ApplyResult.Rejected("bad ed25519 signature", currentDb)
         }
-        // 2026-12-14 审计修复：签名只覆盖 payload，外层 version/baseVersion 不在签名字节内。
-        // 不绑定的话，把外层 version 改大即可把 store 钉在高版本——之后一切合法更新都被
-        // 下面的「版本回退」检查拒绝，更新通道被永久锁死（信封落盘后跨重启仍生效）。
-        // 约定：信封 version MUST 等于 payload.version，使版本号落在签名覆盖范围内。
+        // Only the payload is signed. Require its version to match the outer envelope version before
+        // advancing the store.
         if (update.version != update.payload.version) {
             return ApplyResult.Rejected(
                 "envelope version ${update.version} not covered by signature (payload.version=${update.payload.version})",
@@ -161,16 +151,14 @@ class SignatureStore(
         return ApplyResult.Applied(merged)
     }
 
-    /** 增量合并：按 id 去重替换、追加新条目；黑名单/基线按 key 去重合并。 */
+    /** Merge entries by stable identifier and replace baselines by key. */
     internal fun merge(base: SignatureDb, delta: SignatureDb, newVersion: Long): SignatureDb = SignatureDb(
         version = newVersion,
         paths = mergeById(base.paths, delta.paths) { it.id },
         apps = mergeById(base.apps, delta.apps) { it.id },
         sockets = mergeById(base.sockets, delta.sockets) { it.id },
         properties = mergeById(base.properties, delta.properties) { it.id },
-        // 2026-11-10 审计修复：v7 新增 filesystems 段时遗漏此处——增量合并
-        // 会静默丢弃内置 fs.susfs 条目（data class 默认空列表），热更新通道
-        // 一启用即触发 susfs fstype 检测失效
+        // Preserve filesystem entries when applying partial updates.
         filesystems = mergeById(base.filesystems, delta.filesystems) { it.id },
         supercalls = base.supercalls + delta.supercalls.filter { d -> base.supercalls.none { it.family == d.family } },
         keyboxBlacklist = base.keyboxBlacklist + delta.keyboxBlacklist.filterNot { d -> base.keyboxBlacklist.any { it.serialHex == d.serialHex } },

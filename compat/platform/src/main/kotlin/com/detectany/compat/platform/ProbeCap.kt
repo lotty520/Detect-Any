@@ -1,17 +1,7 @@
 package com.detectany.compat.platform
 
 /**
- * 版本 × 内核 × targetSdk 三维门控矩阵（design.md D7 的单一查询入口）。
- *
- * 数据依据（2026-11 调研）：
- * - /proc/net/unix：API ≤8 全体放行；9 起 untrusted_app 按 targetSdk 分域（≤25 豁免、≥26 拒）；
- *   10+ 官方声明 apps cannot access /proc/net。
- * - statx：内核 4.11+ 才存在（Android 7 全系 3.10/3.18/4.4 无）；Android 9-11 seccomp 白名单外 = SIGSYS
- *   杀进程而非 ENOSYS —— 因此本项目无条件禁用，不做任何试探。
- * - memfd_create：内核 3.17+；3.10 机型 ENOSYS 且 ART 记录过旧内核直接段错误的案例，禁止试探回退。
- * - getrandom：bionic 包装 API 28、裸调用需内核 3.17；降级路径 arc4random_buf（全版本可用）。
- * - exec/W^X：targetSdk ≥29（Android 10）禁止 execve 应用 home 目录与可写 fd 映射可执行段。
- * - key attestation：setAttestationChallenge 自 API 24。
+ * Apply OS, kernel and target SDK gates before entering native code.
  */
 object ProbeCap {
 
@@ -21,7 +11,7 @@ object ProbeCap {
     fun status(probe: Probe, env: PlatformEnv): ProbeStatus = when (probe) {
         Probe.PROC_NET_UNIX -> procNetUnix(env)
 
-        // 无条件禁止：见 Probe.STATX 文档 —— 存在性与 SIGSYS 双重理由，任何环境都不放行
+        // Block statx unconditionally, even when the kernel supports it.
         Probe.STATX -> ProbeStatus(probe, ProbeCapability.BLOCKED, "statx disabled by policy: kernel<4.11 on API24/25 and SIGSYS on 9-11")
 
         Probe.MEMFD_CREATE -> gateKernel(probe, env, KERNEL_MEMFD, "memfd_create requires kernel>=3.17 (3.10 may crash, never probe-fallback)")

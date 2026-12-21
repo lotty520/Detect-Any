@@ -3,7 +3,7 @@ package com.detectany.feature.report
 import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.model.CollectorId
 
-/** 不可比时没有分差或变化列表，避免被当成“无变化”。 */
+/** Omit the delta for incomparable reports so it cannot be mistaken for zero change. */
 sealed interface ScanComparison {
     enum class Unavailable : ScanComparison { DIFFERENT_SCOPE, PARTIAL_SCAN, UNKNOWN_SOURCE }
 

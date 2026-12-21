@@ -12,8 +12,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * CRITICAL#3 修复：C7 内存改写桩检出（等效形态：篡改磁盘副本的 prologue 字节 →
- * 磁盘 vs 内存比对必须命中；真实内存改写受 W^X/SELinux 限制不可注入）。
+ * Exercise C7 against a modified reference copy without changing executable memory.
  */
 @RunWith(AndroidJUnit4::class)
 class CodeIntegrityMutationTest {
@@ -24,25 +23,25 @@ class CodeIntegrityMutationTest {
         val loc = CodeIntegrityCollector.locateOwnLib(ctx) ?: error("own lib not located")
         val original = File(loc.diskPath).readBytes()
 
-        // 取一个已知导出符号的 prologue 字节，在副本中翻转首字节（等效内存被 inline hook 改写）
+        // Locate a known exported prologue and flip its first byte in the copy.
         val sym = "Java_com_detectany_core_nativeplatform_ProbeJni_ksuProbe"
         val vaddr = ElfJni.exportValue(loc.diskPath, sym)
-        assertTrue("符号应可解析", vaddr != 0L)
+        assertTrue("Expected a resolvable symbol", vaddr != 0L)
         val prologue = ElfJni.readAtVaddr(loc.diskPath, vaddr, 32)
-        assertTrue("prologue 可读", prologue != null && prologue!!.size >= 16)
+        assertTrue("Expected a readable prologue", prologue != null && prologue!!.size >= 16)
 
         val mutated = original.copyOf()
         val idx = indexOf(mutated, prologue!!)
-        assertTrue("应在副本中找到 prologue 序列", idx >= 0)
+        assertTrue("Could not locate the prologue in the copy", idx >= 0)
         mutated[idx] = (mutated[idx].toInt() xor 0x5A).toByte()
 
         val mutatedPath = File(ctx.cacheDir, "libdetectany_native_mutated.so")
         mutatedPath.writeBytes(mutated)
 
-        // 用被篡改的「磁盘事实」对照真实内存 → 必须产出 prologue 不一致 Finding（A 级）
+        // Compare the modified reference with unmodified memory.
         val findings = com.detectany.collectors.codeintegrity.IntegrityAnalyzer
             .checkPrologues(mutatedPath.absolutePath, loc.base)
-        assertTrue("篡改副本必须触发检出: ${findings.map { it.ruleId }}", findings.isNotEmpty())
+        assertTrue("Expected detection of the modified copy: ${findings.map { it.ruleId }}", findings.isNotEmpty())
         assertTrue(findings.any { it.ruleId.startsWith("integrity.prologue") })
         assertEquals(
             com.detectany.core.model.Confidence.A,
@@ -77,11 +76,11 @@ class CodeIntegrityMutationTest {
             .checkPrologues(loc.diskPath, loc.base)
         val isEmu = android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.PRODUCT.contains("sdk_gphone")
         if (isEmu) {
-            assertEquals("干净模拟器零命中: ${findings.map { it.ruleId }}", 0, findings.size)
+            assertEquals("Unexpected clean emulator findings: ${findings.map { it.ruleId }}", 0, findings.size)
         } else {
-            // 真机被 hook 环境：命中属真阳性，但 mem 必须是真实补丁字节而非全零伪影
+            // A genuine patch must contain readable memory bytes.
             val zeros = findings.filter { (it.raw["mem"] ?: "").isNotEmpty() && (it.raw["mem"] ?: "").all { c -> c == '0' } }
-            assertTrue("textRead 退化伪影: ${zeros.map { it.ruleId }}", zeros.isEmpty())
+            assertTrue("Unexpected textRead artifacts: ${zeros.map { it.ruleId }}", zeros.isEmpty())
         }
     }
 

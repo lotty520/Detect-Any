@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FR-005: 两种核准共用。只向调用者返回通过校验的分值、定性和发现列表。
+# FR-005: Share one validated scan result across both certification commands.
 certify_l2_scan() {
   local serial=$1 pkg=$2 format=${3:-plain} attempt run output logs parsed
   local -a limit
@@ -16,15 +16,15 @@ certify_l2_scan() {
   for attempt in 1 2; do
     run="scan_$$_${RANDOM}_${RANDOM}_${attempt}"
     adb -s "${serial}" shell am force-stop "${pkg}" >/dev/null 2>&1 || return 3
-    # 以本轮标识隔离历史日志，无需清空设备日志。Bash 3.2 的空数组不能直接配合 set -u。
+    # Correlate logs by run ID. Bash 3.2 requires care with unset arrays under nounset.
     if ! output=$(${limit[@]+"${limit[@]}"} adb -s "${serial}" shell am instrument -w \
       -e scanRun "${run}" "$@" -e class com.detectany.app.ReportUiSmokeTest#orchestratorFullScanRunsCleanOnEmulator \
       "${pkg}.test/androidx.test.runner.AndroidJUnitRunner" 2>&1); then
-      echo "ENV-ERROR: instrumentation 未正常退出" >&2
+      echo "ENV-ERROR: Instrumentation exited abnormally" >&2
       return 3
     fi
     if ! printf '%s\n' "${output}" | tr -d '\r' | grep -Eq '^OK \(1 test\)[[:space:]]*$'; then
-      echo "ENV-ERROR: 本次 L2 设备测试未通过" >&2
+      echo "ENV-ERROR: L2 device test failed" >&2
       return 3
     fi
     logs=$(adb -s "${serial}" logcat -d -s System.out:I 2>/dev/null) || return 3
@@ -32,7 +32,7 @@ certify_l2_scan() {
       printf '%s\n' "${parsed}"
       return 0
     else
-      # 只对完全无本轮日志的环境故障保留一次重试，不重试不完整报告。
+      # Retry once only if the entire current report is absent.
       [ "$?" -eq 2 ] || return 3
     fi
   done

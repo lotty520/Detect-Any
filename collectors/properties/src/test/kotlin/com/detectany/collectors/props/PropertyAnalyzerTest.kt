@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 3.3 验证：属性分析 + 属性区空洞。 */
+/** Property values and storage metadata. */
 class PropertyAnalyzerTest {
 
     @Test
@@ -36,8 +36,8 @@ class PropertyAnalyzerTest {
     fun propertyAreaAnomalyDetected() {
         val files = listOf(
             PropertyCollector.PropertyAreaFile("uobject_r0-1234", 112L, readable = true, ownerUid = null),
-            PropertyCollector.PropertyAreaFile("uobject_r0-5678", 0L, readable = true, ownerUid = null),     // 空洞
-            PropertyCollector.PropertyAreaFile("uobject_r0-abcd", 96L, readable = false, ownerUid = null),   // 不可读
+            PropertyCollector.PropertyAreaFile("uobject_r0-5678", 0L, readable = true, ownerUid = null),     // Storage gap.
+            PropertyCollector.PropertyAreaFile("uobject_r0-abcd", 96L, readable = false, ownerUid = null),   // Unavailable storage.
         )
         val findings = PropertyAnalyzer.analyzeArea(files)
         assertEquals(2, findings.size)

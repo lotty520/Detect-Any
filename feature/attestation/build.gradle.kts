@@ -17,7 +17,7 @@ android {
 
 dependencies {
     api(project(":core:model"))
-    implementation(project(":compat:platform")) // SecureChannel（吊销列表端点的 TLS pinning 通道）
+    implementation(project(":compat:platform")) // Use the pinned channel for revocation data.
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.bouncycastle)

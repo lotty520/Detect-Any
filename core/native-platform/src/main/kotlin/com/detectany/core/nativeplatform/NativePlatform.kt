@@ -3,7 +3,7 @@ package com.detectany.core.nativeplatform
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * native 基座入口：加载唯一 native 库，暴露各 JNI 桥接对象。
+ * Load the shared library once and expose its JNI adapters.
  */
 object NativePlatform {
     private val loaded = AtomicBoolean(false)
@@ -14,6 +14,6 @@ object NativePlatform {
         }
     }
 
-    /** native 库版本（连通性验证用）。 */
+    /** Version used to verify the bridge. */
     external fun nativeVersion(): String
 }

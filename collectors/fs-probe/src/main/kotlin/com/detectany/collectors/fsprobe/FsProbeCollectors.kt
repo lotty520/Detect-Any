@@ -13,8 +13,7 @@ import com.detectany.core.nativeplatform.SyscallJni
 import com.detectany.core.nativeplatform.TriplePathExecutor
 
 /**
- * C1 路径探测（任务 3.1）：特征路径三路探测（Java/libc/svc）+ 失败码分类。
- * svc vs libc 不一致 → A 级 hook 证据；路径存在 → 条目置信级 Finding。
+ * C1 compares path observations and applies signature grades.
  */
 class PathProbeCollector(
     private val paths: List<SignatureEntries.PathEntry> = defaultPathEntries(),
@@ -24,8 +23,7 @@ class PathProbeCollector(
     override val id: CollectorId = CollectorId.C1_PATH
 
     override fun collect(input: ScanInput): CollectorResult {
-        // L1 子集化（2026-11-10 时延修复）：仅探测 A/B 级路径——C 级路径
-        // （/data/adb 族，对 app 永远 EACCES）在快扫里是纯浪费的 3×syscall
+        // Limit quick scans to the configured subset to reduce repeated calls.
         val effective = if (input.tier == com.detectany.core.model.ScanTier.L1) {
             paths.filter { it.confidence != com.detectany.core.model.Confidence.C }
         } else paths
@@ -34,7 +32,8 @@ class PathProbeCollector(
         for (entry in effective) {
             try {
                 val diff = executor.probe(entry.path)
-                // 三路 diff：svc vs libc 层间不一致即 hook 证据（A 级物理不变量）
+                // Differences between independent implementations can indicate inconsistent
+                // observations.
                 diff.svcVsLibc?.let { m ->
                     findings.add(
                         Finding(
@@ -61,7 +60,7 @@ class PathProbeCollector(
                         ),
                     )
                 }
-                // 存在性：以 svc 层（最可信）为准（来自 executor 观测，不直连 JNI）
+                // Use the direct result for existence checks without coupling analysis to JNI.
                 val svcExists = diff.svc.exists
                 if (svcExists) {
                     findings.add(
@@ -90,20 +89,16 @@ class PathProbeCollector(
 }
 
 /**
- * C2 挂载/设备号（任务 3.2）：mountinfo 解析 + st_dev 四路采样 + 基线偏离。
- * statfs f_type 交叉记录进 meta（overlay/tmpfs 判别由 analyzer 消费）；
- * /proc/filesystems 内核注册文件系统类型比对（susfs 非隐藏场景残留，特征库 v7）。
+ * C2 checks mounts, device numbers and registered filesystems.
  */
 class MountCollector(
     private val mountInfoReader: () -> List<String> = { java.io.File("/proc/self/mountinfo").readLines() },
     private val filesystemsReader: () -> List<String> = { java.io.File("/proc/filesystems").readLines() },
     private val fsEntries: List<SignatureEntries.FilesystemEntry> = defaultFsEntries(),
-    // P2-2（2026-11-11）接线：baselineLookup 命中机型（deviceBaselines 数据）时
-    // 以真数据构造分析器——too_clean（B）与 st_dev 偏离（C）激活；
-    // 未命中机型维持不判（无基线数据不拍脑袋）。默认无 lookup = 原行为。
+    // Apply a model baseline only when available.
     private val baselineLookup: (String) -> SignatureEntries.DeviceBaselineEntry? = { null },
     private val analyzer: MountAnalyzer = MountAnalyzer(),
-    private val deviceModel: () -> String = { android.os.Build.MODEL ?: "" }, // host 单测 Build.MODEL 返回 null（非异常）——elvis 兜底
+    private val deviceModel: () -> String = { android.os.Build.MODEL ?: "" }, // Build.MODEL may be null in host tests.
     private val stDevPaths: List<String> = listOf("/dev", "/proc", "/sys", "/dev/pts"),
     private val statSampler: (String) -> Long? = { path ->
         runCatching { parseStatArray(SyscallJni.statSvc(path)) as? com.detectany.core.nativeplatform.StatOutcome.Ok }
@@ -122,8 +117,7 @@ class MountCollector(
         } ?: analyzer
         val findings = effectiveAnalyzer.analyze(entries, stDevs).toMutableList()
 
-        // statfs f_type 交叉（任务 3.2）：mountinfo 声称的 fstype 与 statfs 实测 f_type 魔数
-        // 不一致 = susfs 类挂载伪造形态（overlay 冒充 tmpfs 会被 0x01021997 拆穿）
+        // Compare filesystem types against mount declarations.
         val tmpfsCount = entries.count { it.fstype == "tmpfs" }
         for (e in entries) {
             if (e.mountPoint !in FS_CROSS_SAMPLE_POINTS) continue
@@ -134,7 +128,7 @@ class MountCollector(
                     Finding(
                         ruleId = "mount.fstype_cross.${e.mountPoint.hashCode().toUInt()}",
                         collector = id,
-                        confidence = Confidence.B, // A3 降权：susfs v2.x 用户态 umount 一致化
+                        confidence = Confidence.B, // Keep this signal weak because userspace observations vary.
                         category = Finding.Category.ROOT_KERNEL,
                         framework = null,
                         detail = "statfs cross-mismatch: ${e.mountPoint} mountinfo=${e.fstype} but statfs f_type=0x${r[2].toString(16)}",
@@ -144,11 +138,7 @@ class MountCollector(
             }
         }
 
-        // /proc/filesystems 内核注册类型比对（v7）：susfs 等以 register_filesystem 注册的
-        // 挂载名在非隐藏场景残留；名字由内核持有，无法被用户态改名（深隐藏配置会藏掉 → 漏检可接受）
-        // 平台边界（2026-12-15 实证）：API 29+ 该文件对不可信应用不可读（AOSP app_neverallows.te
-        // 屏蔽清单；API 35 模拟器 avc denied read）。读不到即无产出——这段在现行系统上是死探测，
-        // 没命中与 susfs 是否隐藏无关，susfs 的定性实际由上面的 statfs 交叉承担。
+        // Filesystem registration may be visible independently of mounts.
         findings += checkRegisteredFilesystems()
         CollectorResult(
             collector = id,
@@ -164,7 +154,7 @@ class MountCollector(
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
     }
 
-    /** /proc/filesystems 行格式：`nodev\tname` 或 `name`；比对特征名（精确匹配）。 */
+    /** Compare the final field with an exact filesystem name. */
     private fun checkRegisteredFilesystems(): List<Finding> {
         if (fsEntries.isEmpty()) return emptyList()
         val lines = runCatching { filesystemsReader() }.getOrNull() ?: return emptyList()
@@ -183,7 +173,7 @@ class MountCollector(
     }
 }
 
-/** statfs 交叉的采样挂载点与 f_type 魔数（Linux 内核 magic.h）。 */
+/** Sample filesystem type codes from Linux magic.h. */
 private val FS_CROSS_SAMPLE_POINTS = setOf("/", "/data", "/system", "/vendor", "/product")
 
 private val FSTYPE_MAGIC = mapOf(

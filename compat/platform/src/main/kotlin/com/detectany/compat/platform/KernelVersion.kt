@@ -1,8 +1,7 @@
 package com.detectany.compat.platform
 
 /**
- * 内核版本（uname release 解析结果）。
- * 形如 "3.18.35-perf+" / "4.4.302-g1234ab" / "5.15.104-android13-4k"。
+ * Kernel version extracted from a release string that may include vendor suffixes.
  */
 data class KernelVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<KernelVersion> {
 
@@ -15,7 +14,7 @@ data class KernelVersion(val major: Int, val minor: Int, val patch: Int) : Compa
             KernelVersion::patch,
         )
 
-        /** 解析 uname release 串；无法识别时返回 null（调用方按最保守策略处理）。 */
+        /** Use the conservative policy on parse failure. */
         fun parse(release: String): KernelVersion? {
             val head = release.substringBefore('-')
             val parts = head.split('.')

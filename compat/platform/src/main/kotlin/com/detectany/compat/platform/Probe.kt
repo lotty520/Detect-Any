@@ -1,44 +1,42 @@
 package com.detectany.compat.platform
 
 /**
- * 受版本 × 内核 × targetSdk 门控的探测能力清单。
- * 依据 design.md D7 兼容矩阵；全部采集器 MUST 经 [ProbeCap] 取能力，
- * 禁止散落的 Build.VERSION 判断与「试探再回退」的裸 syscall 模式。
+ * Gate platform operations by OS, kernel and target SDK before executing them.
  */
 enum class Probe {
-    /** /proc/net/unix 读取（Android 7 红利；10+ 对现代 targetSdk EACCES） */
+    /** Android may deny access to Unix socket tables. */
     PROC_NET_UNIX,
 
-    /** statx：一律禁用 —— Android 7 内核(<4.11)不存在，且 9-11 上未列 seccomp 白名单的调用以 SIGSYS 杀进程 */
+    /** Never call statx. A seccomp violation can terminate the process with SIGSYS. */
     STATX,
 
-    /** memfd_create 裸 syscall：需内核 ≥3.17（3.10 机型 ENOSYS 甚至段错误；bionic 包装 API 30） */
+    /** Check kernel support and wrapper availability independently. */
     MEMFD_CREATE,
 
-    /** getrandom：裸 syscall 需内核 3.17、bionic 包装 API 28；降级走 arc4random_buf */
+    /** Use the supported randomness API for the current platform. */
     GETRANDOM,
 
-    /** 从应用可写目录 execve 落盘 ELF：targetSdk ≥29 被 W^X 禁止（Termux 钉死 28 佐证） */
+    /** Executable files in writable app directories are restricted on newer targets. */
     EXEC_FROM_HOME,
 
-    /** 经可写 fd 映射可执行段（W^X）：targetSdk ≥29 禁止 */
+    /** Respect platform restrictions on writable executable mappings. */
     WX_MAPPING,
 
-    /** key attestation API（setAttestationChallenge 自 API 24 存在；可信度分级在 attestation-verify 内处理） */
+    /** Attestation verification handles device-specific constraints. */
     KEY_ATTESTATION,
 }
 
-/** 门控裁决。 */
+/** Capability decision. */
 enum class ProbeCapability {
-    /** 正常执行 */
+    /** Run normally. */
     ALLOWED,
 
-    /** 可执行但结果受限/需走替代路径（reason 说明） */
+    /** Use restricted observations or an alternative interface. */
     DEGRADED,
 
-    /** 禁止执行；采集器输出降级标记 */
+    /** Do not execute. Report the coverage gap. */
     BLOCKED,
 }
 
-/** 门控结果：裁决 + 机器可读原因。 */
+/** Include a machine-readable reason with the decision. */
 data class ProbeStatus(val probe: Probe, val capability: ProbeCapability, val reason: String)

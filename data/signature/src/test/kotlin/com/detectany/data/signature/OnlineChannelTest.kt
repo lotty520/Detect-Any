@@ -17,9 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * P2-3 在线通道 host 测试：HttpServer 服务**真实签名**的更新信封，
- * OnlineChannel 拉取 → SignatureStore.apply 装载——在线轮询与手动导入共用同一验签管线。
- * 2026-12-15 起覆盖索引形态：设备只拉取高于自身版本的信封并按序补齐。
+ * Test both direct envelopes and ordered catch-up from an update index.
  */
 class OnlineChannelTest {
 
@@ -50,7 +48,7 @@ class OnlineChannelTest {
             payload = db,
             signatureBase64 = Base64.getEncoder().encodeToString(sig.sign()),
         )
-        // 顺带把公钥挂到上下文供测试装配 store
+        // Expose the test public key to the fixture.
         pubB64 = Base64.getEncoder().encodeToString(kp.public.encoded)
         return kotlinx.serialization.json.Json.encodeToString(SignedUpdate.serializer(), envelope)
     }
@@ -70,7 +68,7 @@ class OnlineChannelTest {
         val store = SignatureStore(verifier = SignatureVerifier(pubB64))
         val update = kotlinx.serialization.json.Json.decodeFromString(SignedUpdate.serializer(), text)
         val result = store.apply(update)
-        assertTrue(result is ApplyResult.Applied, "在线拉取的信封应经既有验签管线装载: $result")
+        assertTrue(result is ApplyResult.Applied, "The verifier should load the downloaded envelope: $result")
         assertEquals(BundledSignatureDb.db.version + 1, store.current().version)
     }
 
@@ -98,14 +96,14 @@ class OnlineChannelTest {
         }
     }
 
-    // ---- 2026-12-15 审计返修：索引形态，按序补齐错过的增量 ----
+    // Recover missing deltas in order.
 
     private class SigningKey(val pubB64: String, val priv: PrivateKey)
 
     private fun key(): SigningKey = KeyPairGenerator.getInstance("Ed25519").genKeyPair()
         .let { SigningKey(Base64.getEncoder().encodeToString(it.public.encoded), it.private) }
 
-    /** 增量信封：只带一条路径条目，基线为 [baseVersion]。 */
+    /** One path delta relative to the stated base version. */
     private fun delta(k: SigningKey, version: Long, baseVersion: Long): String {
         val db = SignatureDb(
             version = version,
@@ -137,7 +135,7 @@ class OnlineChannelTest {
     @Test
     fun documentIsEitherAnEnvelopeOrAnIndex() {
         val envelope = OnlineChannel.parseDocument(""" {"version":1,"payload":{}} """)
-        assertTrue(envelope is OnlineChannel.Document.Envelope, "对象 = 单份信封（内容留待装载时校验）")
+        assertTrue(envelope is OnlineChannel.Document.Envelope, "An object represents one envelope validated at load time")
         assertTrue(OnlineChannel.parseDocument("[]") is OnlineChannel.Document.Index)
         val index = OnlineChannel.parseDocument("""[{"version":3,"url":"https://db.example.com/v3.json","note":"ignored"}]""")
         assertTrue(
@@ -156,19 +154,19 @@ class OnlineChannelTest {
                 OnlineChannel.IndexEntry(base + 30, "$h/v30.json"),
                 OnlineChannel.IndexEntry(base + 18, "$h/v18.json"),
                 OnlineChannel.IndexEntry(base + 20, "$h/v20.json"),
-                OnlineChannel.IndexEntry(base + 19, "https://evil.example.net/v19.json"), // 异源
-                OnlineChannel.IndexEntry(base + 21, "http://db.example.com/v21.json"), // 降级
-                OnlineChannel.IndexEntry(base + 22, "$h:8443/v22.json"), // 端口不同
-                OnlineChannel.IndexEntry(base + 23, "https://user@db.example.com/v23.json"), // 带凭据
+                OnlineChannel.IndexEntry(base + 19, "https://evil.example.net/v19.json"), // Cross-origin URL.
+                OnlineChannel.IndexEntry(base + 21, "http://db.example.com/v21.json"), // Protocol downgrade.
+                OnlineChannel.IndexEntry(base + 22, "$h:8443/v22.json"), // Different port.
+                OnlineChannel.IndexEntry(base + 23, "https://user@db.example.com/v23.json"), // Embedded credentials.
                 OnlineChannel.IndexEntry(base + 24, "not a url"),
-                OnlineChannel.IndexEntry(base + 20, "$h/v20-dup.json"), // 重复版本：取先出现的
-                OnlineChannel.IndexEntry(base, "$h/v-base.json"), // 不高于当前版本
+                OnlineChannel.IndexEntry(base + 20, "$h/v20-dup.json"), // First entry wins for duplicate versions.
+                OnlineChannel.IndexEntry(base, "$h/v-base.json"), // Already installed.
             ),
         )
         val plan = OnlineChannel.planFrom(index, base, URI("$h/index.json"))
-        // 升序；异源 / 降级 / 异端口 / 带凭据 / 解析不了 / 不高于当前版本的条目都被丢弃；重复版本取先出现的
+        // Select distinct newer versions in order and reject unauthorized origins or credentials.
         assertEquals(listOf("$h/v18.json", "$h/v20.json", "$h/v30.json"), plan.map { it.toString() })
-        // 缺省端口与显式 443 视为同源
+        // Implicit HTTPS and explicit port 443 share an origin.
         val withPort = OnlineChannel.Document.Index(listOf(OnlineChannel.IndexEntry(2, "https://db.example.com:443/v2.json")))
         assertEquals(listOf("https://db.example.com:443/v2.json"), OnlineChannel.planFrom(withPort, 1L, URI("$h/index.json")).map { it.toString() })
     }
@@ -184,7 +182,7 @@ class OnlineChannelTest {
 
     @Test
     fun deviceBehindSeveralVersionsCatchesUpThroughTheIndex() {
-        // 设备已有 v+1；索引列出 v+1..v+3 → 只拉 v+2、v+3，按序装载后到 v+3
+        // A device at v+1 needs only v+2 and v+3.
         val k = key()
         val base = BundledSignatureDb.db.version
         val origin = "http://127.0.0.1:$port"
@@ -196,7 +194,7 @@ class OnlineChannelTest {
         }
 
         val store = SignatureStore(verifier = SignatureVerifier(k.pubB64))
-        assertTrue(store.apply(decode(delta(k, base + 1, base))) is ApplyResult.Applied, "设备已有 v+1")
+        assertTrue(store.apply(decode(delta(k, base + 1, base))) is ApplyResult.Applied, "The device already has v+1")
 
         val document = OnlineChannel.parseDocument(OnlineChannel.fetchText("$origin/index", OnlineChannel.MAX_INDEX_BYTES))
         assertTrue(document is OnlineChannel.Document.Index, document.toString())
@@ -205,10 +203,10 @@ class OnlineChannelTest {
             requested += uri.path.orEmpty()
             OnlineChannel.fetchText(uri.toString(), maxBytes)
         }
-        assertEquals(listOf("/db/${base + 2}", "/db/${base + 3}"), requested, "只拉缺失的，按版本升序")
+        assertEquals(listOf("/db/${base + 2}", "/db/${base + 3}"), requested, "Fetch only missing versions in ascending order")
         assertNull(chain.failure)
         for (text in chain.envelopes) {
-            assertTrue(store.apply(decode(text)) is ApplyResult.Applied, "补拉的增量必须能接上设备已有的版本")
+            assertTrue(store.apply(decode(text)) is ApplyResult.Applied, "The fetched delta must extend the installed version")
         }
         assertEquals(base + 3, store.current().version)
     }

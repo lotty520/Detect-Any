@@ -16,9 +16,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * 2026-12-14 审计修复：已应用信封的持久化。
- * 磁盘不可信（app 私有目录对 root 可写）——装载必须回到 SignatureStore.apply 全量重验。
- * 2026-12-15 审计返修：落盘的是按序回放的信封链（单存最后一份时增量链重启即断）。
+ * Exercise persistence across restarts. Storing only the last delta loses its prerequisites.
  */
 class SignedUpdateStoreTest {
 
@@ -37,7 +35,7 @@ class SignedUpdateStoreTest {
 
     private class Key(val pubB64: String, val priv: PrivateKey)
 
-    /** 签名密钥对由桌面 JDK 生成——与被测的 BouncyCastle 验签路径相互独立。 */
+    /** Use the desktop JDK to sign independently of the Android verifier. */
     private fun key(): Key {
         val kp = KeyPairGenerator.getInstance("Ed25519").genKeyPair()
         return Key(Base64.getEncoder().encodeToString(kp.public.encoded), kp.private)
@@ -52,11 +50,11 @@ class SignedUpdateStoreTest {
         return UpdateCodec.json.encodeToString(SignedUpdate.serializer(), envelope)
     }
 
-    /** 全量信封：整库换成指定版本。 */
+    /** Replace the complete database with the requested version. */
     private fun envelope(k: Key, version: Long = base + 1): String =
         signed(k, SignedUpdate(version, null, BundledSignatureDb.db.copy(version = version), ""))
 
-    /** 增量信封：只带一条路径条目。 */
+    /** Add one path entry. */
     private fun delta(k: Key, version: Long, baseVersion: Long, marker: String): String {
         val db = SignatureDb(
             version = version,
@@ -74,7 +72,7 @@ class SignedUpdateStoreTest {
     private fun persistedChain(): List<SignedUpdate> =
         UpdateCodec.json.decodeFromString(ListSerializer(SignedUpdate.serializer()), file().readText())
 
-    /** 绕过 save 直接落文件（构造损坏 / 旧格式的内容）。 */
+    /** Write an unvalidated fixture directly to disk. */
     private fun writeRaw(text: String) {
         file().apply { parentFile?.mkdirs() }.writeText(text)
     }
@@ -88,23 +86,22 @@ class SignedUpdateStoreTest {
         val first = SignatureStore(verifier = SignatureVerifier(k.pubB64))
         assertEquals(SignedUpdateStore.Loaded.Absent, persisted.load(first))
 
-        // 第一次运行：导入成功 → 落盘
+        // Import and persist the first update.
         val text = envelope(k)
         assertTrue(first.apply(decode(text)) is ApplyResult.Applied)
         persisted.save(text)
 
-        // 重启：全新 store + 全新验签器，仅凭磁盘文件 + 内置基线恢复
+        // Start with fresh objects and recover only from the file and bundled baseline.
         val second = SignatureStore(verifier = SignatureVerifier(k.pubB64))
         val loaded = persisted.load(second)
         assertTrue(loaded is SignedUpdateStore.Loaded.Applied && loaded.version == base + 1, loaded.toString())
         assertEquals(base + 1, second.current().version)
-        assertFalse(File(dir, "signature/update.json.tmp").exists(), "原子写不残留 tmp")
+        assertFalse(File(dir, "signature/update.json.tmp").exists(), "Atomic writes should leave no temporary files")
     }
 
     @Test
     fun chainedDeltasSurviveRestart() {
-        // 只落盘最后一份信封时：重启后 v+2 对着内置基线重验 → delta base mismatch → 被拒并清盘，
-        // v+1 的条目一并丢失，静默回退内置基线
+        // The final delta alone cannot reconstruct prior changes.
         val k = key()
         val persisted = store()
         val first = SignatureStore(verifier = SignatureVerifier(k.pubB64))
@@ -121,13 +118,13 @@ class SignedUpdateStoreTest {
         val loaded = persisted.load(second)
         assertTrue(loaded is SignedUpdateStore.Loaded.Applied && loaded.version == base + 2, loaded.toString())
         assertEquals(null, (loaded as SignedUpdateStore.Loaded.Applied).note)
-        assertTrue(hasPath(second.current(), "path.chain_one"), "链上较早的增量不得丢失")
+        assertTrue(hasPath(second.current(), "path.chain_one"), "Preserve earlier deltas in the chain")
         assertTrue(hasPath(second.current(), "path.chain_two"))
     }
 
     @Test
     fun appUpgradeThatBundlesAnAppliedDeltaSkipsItAndKeepsTheRest() {
-        // 落盘链：v+1（基线 base）、v+2（基线 v+1）；新版本 app 的内置基线已是 v+1
+        // Replay an older chain after the app bundles v+1.
         val k = key()
         val d1 = delta(k, base + 1, base, "chain_one")
         store().save(d1)
@@ -138,7 +135,7 @@ class SignedUpdateStoreTest {
         val loaded = store().load(fresh)
         assertTrue(loaded is SignedUpdateStore.Loaded.Applied && loaded.version == base + 2, loaded.toString())
         assertTrue(hasPath(fresh.current(), "path.chain_two"))
-        assertEquals(listOf(base + 2L), persistedChain().map { it.version }, "内置基线已含的 v+1 从链中移除")
+        assertEquals(listOf(base + 2L), persistedChain().map { it.version }, "Drop v+1 once the bundled baseline includes it")
     }
 
     @Test
@@ -151,7 +148,7 @@ class SignedUpdateStoreTest {
         val loaded = store().load(fresh)
         assertTrue(loaded is SignedUpdateStore.Loaded.Ignored && loaded.reason.contains("already included"), loaded.toString())
         assertEquals(base + 1, fresh.current().version)
-        assertFalse(file().exists(), "整条链都被内置基线包含 → 清盘")
+        assertFalse(file().exists(), "Clear the chain when the baseline covers all updates")
     }
 
     @Test
@@ -166,8 +163,8 @@ class SignedUpdateStoreTest {
         assertTrue(loaded is SignedUpdateStore.Loaded.Applied && loaded.version == base + 1, loaded.toString())
         val note = (loaded as SignedUpdateStore.Loaded.Applied).note
         assertTrue(note.orEmpty().contains("truncated at v${base + 2}"), note)
-        assertFalse(hasPath(fresh.current(), "path.chain_three"), "建立在不合规信封之上的增量一并作废")
-        assertEquals(listOf(base + 1L), persistedChain().map { it.version }, "落盘内容改写为存活的前缀")
+        assertFalse(hasPath(fresh.current(), "path.chain_three"), "Discard deltas based on an invalid envelope")
+        assertEquals(listOf(base + 1L), persistedChain().map { it.version }, "Persist only the valid prefix")
     }
 
     @Test
@@ -177,25 +174,25 @@ class SignedUpdateStoreTest {
         val f = file()
         val original = f.readText()
         val marker = original.indexOf("magisk")
-        assertTrue(marker >= 0, "信封内应含可篡改的条目文本")
+        assertTrue(marker >= 0, "Expected editable entry text in the envelope")
         f.writeText(original.replaceRange(marker, marker + "magisk".length, "magisk-tampered"))
 
         val fresh = SignatureStore(verifier = SignatureVerifier(k.pubB64))
         val loaded = store().load(fresh)
         assertTrue(loaded is SignedUpdateStore.Loaded.Ignored && loaded.reason.contains("signature"), loaded.toString())
-        assertEquals(base, fresh.current().version, "回退内置基线")
-        assertFalse(f.exists(), "不合规的信封必须清除，不得每次启动反复重验")
+        assertEquals(base, fresh.current().version, "Fall back to the bundled baseline")
+        assertFalse(f.exists(), "Remove invalid envelopes to avoid rechecking them on every launch")
     }
 
     @Test
     fun inflatedOuterVersionInFileIsRejectedAndCleared() {
-        // 改大外层 version（签名不覆盖该字段）以图锁死后续更新——必须被拒
+        // The signed payload must prevent a modified outer version from pinning the store.
         val k = key()
         store().save(envelope(k))
         val f = file()
         val original = f.readText()
         val bumped = original.replaceFirst("\"version\":${base + 1}", "\"version\":${1L shl 40}")
-        assertTrue(bumped != original, "应定位到信封 version 字段")
+        assertTrue(bumped != original, "Expected the envelope version field")
         f.writeText(bumped)
 
         val fresh = SignatureStore(verifier = SignatureVerifier(k.pubB64))
@@ -216,8 +213,7 @@ class SignedUpdateStoreTest {
 
     @Test
     fun unavailableChannelKeepsThePersistedChain() {
-        // 未配置公钥 / 公钥不可用：无从判定文件合规性——原样保留，等后续版本装配后恢复。
-        // 此前一律清盘：漏配公钥的发布构建会让全部设备丢掉已应用的更新。
+        // An unavailable key cannot establish that existing data is invalid. Preserve the file.
         val k = key()
         store().save(envelope(k))
         val original = file().readText()
@@ -225,10 +221,10 @@ class SignedUpdateStoreTest {
         val unconfigured = SignatureStore(verifier = null)
         val a = store().load(unconfigured)
         assertTrue(a is SignedUpdateStore.Loaded.Ignored && a.reason.contains("not configured"), a.toString())
-        assertEquals(original, file().readText(), "通道未配置不得动文件")
-        assertEquals(base, unconfigured.current().version, "但也不装载")
+        assertEquals(original, file().readText(), "An unconfigured channel must leave files intact")
+        assertEquals(base, unconfigured.current().version, "Skip loading updates")
 
-        // 公钥配置了但不可用：原因必须独立于「未配置」
+        // Distinguish invalid configuration from a missing key.
         val reason = "update channel unavailable: DA_SIGNATURE_PUBKEY_B64 is not a valid Ed25519 public key"
         val unusable = SignatureStore(verifier = null, channelUnavailableReason = reason)
         val b = store().load(unusable)
@@ -239,7 +235,7 @@ class SignedUpdateStoreTest {
 
     @Test
     fun onlyEnvelopesSinceTheLastFullOneStayPersisted() {
-        // 全量信封整体替换特征库：其前的增量不再影响结果，落盘时丢弃以免链无限增长
+        // A full replacement makes all preceding deltas redundant.
         val k = key()
         val persisted = store()
         persisted.save(delta(k, base + 1, base, "chain_one"))
@@ -259,29 +255,29 @@ class SignedUpdateStoreTest {
         val k = key()
         val fresh = { SignatureStore(verifier = SignatureVerifier(k.pubB64)) }
 
-        // 单对象旧格式：不是链 → 整体不可判定
+        // Legacy single-object format.
         writeRaw(envelope(k))
         val legacy = store().load(fresh())
         assertTrue(legacy is SignedUpdateStore.Loaded.Ignored && legacy.reason.contains("malformed"), legacy.toString())
         assertFalse(file().exists())
 
-        // 半截 JSON
+        // Truncated JSON.
         writeRaw(envelope(k).dropLast(40))
         val truncated = store().load(fresh())
         assertTrue(truncated is SignedUpdateStore.Loaded.Ignored && truncated.reason.contains("malformed"), truncated.toString())
         assertFalse(file().exists())
 
-        // 超过整文件读盘上限（root 植入的超大文件）：不读入内存，直接清盘
+        // Reject an oversized chain before reading its contents.
         writeRaw("x".repeat(2_048))
         val oversized = SignedUpdateStore(file(), maxFileBytes = 1_024).load(fresh())
         assertTrue(oversized is SignedUpdateStore.Loaded.Ignored && oversized.reason.contains("exceed"), oversized.toString())
         assertFalse(file().exists())
 
-        // 空文件 = 无持久化信封
+        // An empty file represents no saved updates.
         writeRaw("")
         assertEquals(SignedUpdateStore.Loaded.Absent, store().load(fresh()))
 
-        // 非法 / 超限正文不落盘
+        // Reject invalid or oversized bodies before writing.
         file().delete()
         store().save("y".repeat(OnlineChannel.MAX_ENVELOPE_BYTES + 1))
         assertFalse(file().exists())

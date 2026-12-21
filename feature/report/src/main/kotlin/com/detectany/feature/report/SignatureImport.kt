@@ -7,8 +7,7 @@ import com.detectany.data.signature.SignedUpdate
 import kotlinx.serialization.json.Json
 
 /**
- * 特征文件手动导入（任务 7.3）：通道无关——同一 SignatureStore.apply 验证/装载/生效路径，
- * 与在线更新完全等价。
+ * Manual and online imports use the same validation path.
  */
 class SignatureImport(private val store: SignatureStore) {
 
@@ -21,9 +20,7 @@ class SignatureImport(private val store: SignatureStore) {
     }.getOrElse { Result.Rejected("malformed update file: ${it.message ?: it.javaClass.simpleName}") }
 
     /**
-     * 按序装载一批信封（在线通道补齐错过的增量）：逐份走同一验证/装载路径，前一份装载成功后才轮到
-     * 下一份。遇拒即停——其后的信封以它为基线，继续装载只会连环被拒。
-     * 调用方 MUST 只对 [Outcome.appliedVersions] 对应的前几份做持久化。
+     * Apply consecutive envelopes in order. Persist only the successfully loaded prefix.
      */
     fun importAll(jsonTexts: List<String>): Outcome {
         val applied = mutableListOf<Long>()

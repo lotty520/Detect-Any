@@ -23,17 +23,17 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 
 internal fun hex(s: String): ByteArray = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
 
-/** RFC 8410：Ed25519 公钥的 SubjectPublicKeyInfo = 固定前缀 + 32 字节原始公钥（与 SignatureVerifier 的约定一致）。 */
+/** Ed25519 public key prefix for RFC 8410 SubjectPublicKeyInfo. */
 internal val SPKI_PREFIX: ByteArray = hex("302a300506032b6570032100")
 
-/** RFC 5958：Ed25519 私钥的 PKCS#8 封装 = 固定前缀 + 32 字节种子。 */
+/** Ed25519 private key encoding with a 32-byte seed. */
 internal val PKCS8_PREFIX: ByteArray = hex("302e020100300506032b657004220420")
 
 private const val KEY_BYTES = 32
 
 internal class SigdbException(message: String) : RuntimeException(message)
 
-/** ed25519 签名密钥（32 字节种子）；签名走 BouncyCastle 轻量 API，与设备侧验签实现同源。 */
+/** Use the same Ed25519 implementation as the device verifier. */
 internal class SigningKey(val seed: ByteArray) {
     init {
         require(seed.size == KEY_BYTES) { "ed25519 seed must be $KEY_BYTES bytes, got ${seed.size}" }
@@ -44,7 +44,7 @@ internal class SigningKey(val seed: ByteArray) {
         update(message, 0, message.size)
     }.generateSignature()
 
-    /** X.509 SubjectPublicKeyInfo 的 DER——DA_SIGNATURE_PUBKEY_B64 就是它的 base64。 */
+    /** Base64-encoded X.509 SubjectPublicKeyInfo. */
     val spki: ByteArray get() = SPKI_PREFIX + Ed25519PrivateKeyParameters(seed, 0).generatePublicKey().encoded
 }
 
@@ -56,11 +56,8 @@ internal class Options(private val values: Map<String, String>, private val flag
 }
 
 /**
- * 特征库热更新工具：签名信封、生成索引、整链回放。桌面 JVM 用，不进 APK。
- *
- * 信封的编码、验签、合并、索引规划全部复用应用侧实现（[UpdateCodec] / [SignatureStore] / [OnlineChannel]）——
- * 签名覆盖的是应用自己的序列化器重新编码后的规范字节，另写一份迟早字节不一致。每份信封签完都会用
- * 设备上同一段 apply 代码回放一遍，装不上就不落盘。
+ * Sign envelopes, build the index and replay updates through the device store before publishing
+ * output.
  */
 @OptIn(ExperimentalEncodingApi::class)
 object SigdbTool {
@@ -120,7 +117,7 @@ object SigdbTool {
         }
     }
 
-    /** 各命令的必填项；缺了按用法错误（退出码 2）处理，而不是执行到一半才失败。 */
+    /** Missing required arguments are usage errors with exit code 2. */
     private val REQUIRED = mapOf(
         "gen-key" to listOf("out"),
         "pubkey" to listOf("key"),
@@ -162,7 +159,7 @@ object SigdbTool {
         val key = SigningKey(Ed25519PrivateKeyParameters(SecureRandom()).encoded)
         file.parentFile?.mkdirs()
         file.writeText(pem(PKCS8_PREFIX + key.seed))
-        // 仅属主可读写（POSIX；Windows 上为空操作）
+        // Restrict access to the file owner on POSIX systems.
         file.setReadable(false, false)
         file.setReadable(true, true)
         file.setWritable(false, false)
@@ -192,7 +189,7 @@ object SigdbTool {
 
     // ---- export ----
 
-    /** 内置库的规范 JSON（美化输出）；改完作为 --payload 交给 sign --full。排版不影响签名——签的是重新编码后的字节。 */
+    /** Export editable JSON. The signer encodes the payload in canonical form. */
     private fun export(file: File?, out: PrintStream) {
         val text = pretty.encodeToString(JsonElement.serializer(), UpdateCodec.json.parseToJsonElement(canonicalBundled())) + "\n"
         if (file != null) {
@@ -210,7 +207,7 @@ object SigdbTool {
 
     private fun sign(o: Options, out: PrintStream) {
         val payload = decodePayload(File(o.value("payload")).readText())
-        // 条目字段的合法性沿用设备侧映射：未知的 confidence / category 在这里就抛，而不是发出去才发现装不上
+        // Validate entry types with the device mapping before publishing.
         BundledSignatureDb.toEntries(payload)
         BundledSignatureDb.toSupercallSpecs(payload, strict = true)
         val key = readKey(File(o.value("key")))
@@ -255,7 +252,7 @@ object SigdbTool {
         throw SigdbException("payload is not a SignatureDb JSON (${e.javaClass.simpleName}: ${e.message?.take(160)})")
     }
 
-    /** 用设备上同一段 apply 装载；装不上（签名、基线、大小……）立即报错，不落盘。 */
+    /** Reject any update that the application store cannot apply before writing the envelope. */
     private fun applyOrThrow(store: SignatureStore, envelope: SignedUpdate, what: String): Unit {
         when (val result = store.apply(envelope)) {
             is ApplyResult.Applied -> Unit
@@ -286,7 +283,7 @@ object SigdbTool {
 
     // ---- index ----
 
-    /** 目录里已签的信封（按版本升序）；文件名与信封内的 version 必须一致。 */
+    /** Read envelopes in version order and validate filename consistency. */
     internal fun loadChain(dir: File): List<SignedUpdate> {
         val files = dir.listFiles { f -> f.isFile && ENVELOPE_NAME.matches(f.name) }?.toList().orEmpty()
         return files.sortedBy { versionOf(it.name) }.map { file ->
@@ -307,8 +304,7 @@ object SigdbTool {
     private fun versionOf(name: String): Long = ENVELOPE_NAME.matchEntire(name)!!.groupValues[1].toLong()
 
     /**
-     * 可发布的索引：每个信封一个带 tag 的不可变地址。地址与索引同在 github.com（设备侧只保留同源条目）。
-     * 生成后用设备侧的 parseDocument + planFrom 自检一遍。
+     * Use tag-specific URLs and check the generated index with the device planner.
      */
     internal fun buildIndex(chain: List<SignedUpdate>, repo: String, tag: String): String {
         if (!REPO_NAME.matches(repo)) throw SigdbException("--repo must look like owner/repo, got '$repo'")

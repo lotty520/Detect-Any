@@ -5,51 +5,52 @@ import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 
 /**
- * C9 编排（任务 5.3）：发起 → 链校验 → CRL → 字段交叉 → first_api_level 降级。
- * 输出 Finding 供引擎聚合（attestation_spoof / anti_detect 类）。
+ * Coordinate the request, chain verification and comparison with local observations.
  */
 class AttestationService(
     private val client: AttestationSource = AttestationClient(),
     private val verifier: AttestationVerifier,
     private val crl: CrlStore,
-    /** first_api_level 读取（PropJni.propGet("ro.product.first_api_level") 装配层注入） */
+    /** Launch API supplied by the platform adapter. */
     private val firstApiLevel: () -> Int?,
     private val ownPackageName: String? = null,
     private val crossInput: AttestationVerifier.CrossInput = AttestationVerifier.CrossInput(),
 ) {
     sealed interface Outcome {
-        /** 硬件可信 */
+        /** Hardware-backed result. */
         data class Trusted(
             val description: KeyDescriptionParser.KeyDescription,
             val findings: List<Finding>,
-            /** 吊销检查实际依据的数据来源（2026-12-14：消费方必须能区分「已核未命中」与「没能检查」） */
+            /** Report whether revocation data was available and where it came from. */
             val revocation: CrlStore.Revocation = CrlStore.Revocation(emptySet(), CrlStore.Source.UNAVAILABLE, "not checked"),
         ) : Outcome
 
-        /** 只采集不采信（first_api_level<26 / 软件链 / 不可用）——降级标注 */
+        /** Keep observations with insufficient trust separate from trusted results. */
         data class Degraded(val reason: String, val findings: List<Finding>) : Outcome
 
-        /** 证明链异常 = 伪造证据（A 级）
-         *  吊销命中 / RootOfTrust 与系统声称矛盾等 */
+        /**
+         * Report contradictory attestation evidence separately from unavailable checks.
+         */
         data class SpoofSuspected(val reason: String, val findings: List<Finding>) : Outcome
     }
 
     fun run(): Outcome {
         val fal = firstApiLevel()
         if (fal != null && fal < 26) {
-            // specs/attestation-verify：首发 API <26 设备硬件链不保证（软件链可被完整伪造）→ 只采集不采信
+            // Collect without trusting hardware claims from devices launched before API 26.
             val attested = client.attest()
             client.cleanup()
             return Outcome.Degraded(
                 "first_api_level=$fal < 26",
-                attested?.let { listOf(infoFinding("attest.degraded.first_api_level", "证明已采集但不采信（首发 API $fal）")) } ?: emptyList(),
+                attested?.let { listOf(infoFinding("attest.degraded.first_api_level", "Attestation collected but not trusted (launch API $fal)")) } ?: emptyList(),
             )
         }
 
         val attested = client.attest()
             ?: return Outcome.Degraded("attestation unavailable (no keymaster or error)", emptyList())
         try {
-            // 拉取失败不再静默退化成空集：来源随 Trusted 结果透传（UNAVAILABLE → 采集器标注降级）
+            // Preserve the source of revocation data. An unavailable list differs from an empty
+            // list.
             val revocation = runCatching { crl.revocation() }.getOrElse {
                 CrlStore.Revocation(emptySet(), CrlStore.Source.UNAVAILABLE, "crl error (${it.javaClass.simpleName})")
             }
@@ -59,7 +60,7 @@ class AttestationService(
                     listOf(
                         Finding(
                             ruleId = "attest.keybox_revoked",
-                            collector = CollectorId.C13_ATTESTATION, // P2-1：独立编号取代 C1 占位
+                            collector = CollectorId.C13_ATTESTATION, // Use the dedicated attestation collector ID.
                             confidence = Confidence.A,
                             category = Finding.Category.ATTESTATION_SPOOF,
                             framework = "trickystore",
@@ -107,9 +108,7 @@ class AttestationService(
                 }
             }
         } catch (e: Throwable) {
-            // 2026-11-10 审计修复：原 try 只有 finally 无 catch——ASN.1 解析异常
-            // （历史教训：deviceLocked BOOLEAN schema 变体曾致崩）会穿透冒泡。
-            // 证明层异常 = 优雅降级（不采信不误报），永不上抛扫描流程。
+            // Degrade on platform errors without interrupting the scan.
             return Outcome.Degraded("attestation parse error: " + e.javaClass.simpleName, emptyList())
         } finally {
             client.cleanup()

@@ -3,14 +3,7 @@ package com.detectany.collectors.screenshare
 import android.view.MotionEvent
 
 /**
- * G6 输入事件行为分析（P2-4，2026-11-11）：滚动窗口统计注入/合成/节律三特征。
- *
- * 挂接模式对齐 ScreenRecordingMonitor：MainActivity.dispatchTouchEvent 转发 →
- * 状态单例累积 → C12 扫描时读快照。冷启动即扫无输入数据时 finding 缺席（可接受，
- * meta 标注 insufficient）。
- *
- * 初版全 C 级（节律/比例的 FP 面——残障辅助注入合法——需真实样本积累后升）。
- * 白名单联动：C11 无障碍白名单命中的服务产生的注入比例高 → 不产出。
+ * Track input timing and event flags. Legitimate accessibility tools can generate synthetic input.
  */
 object InputEventMonitor {
 
@@ -28,10 +21,10 @@ object InputEventMonitor {
     @Volatile
     private var window: Window = Window()
 
-    /** MainActivity.dispatchTouchEvent 转发入口（主线程）。 */
+    /** Called from the activity on the main thread. */
     fun onMotionEvent(event: MotionEvent) {
         val w = window
-        // FLAG_IS_ACCESSIBILITY_EVENT (0x40000000) 是 API 34 常量——minSdk 24 用字面值
+        // Use the flag value to support older SDKs.
         val injected = runCatching { (event.flags and 0x40000000) != 0 }.getOrDefault(false)
         val virtual = runCatching { event.device?.isVirtual == true }.getOrDefault(false)
         val synthetic = event.deviceId == 0
@@ -65,13 +58,13 @@ object InputEventMonitor {
         }
     }
 
-    /** 扫描快照（C12 消费）。 */
+    /** Snapshot consumed by C12. */
     data class Snapshot(
         val total: Int,
         val accessibilityRatio: Float,
         val virtualRatio: Float,
         val syntheticRatio: Float,
-        /** ACTION_DOWN 间隔变异系数：<0.35 = 机器人级低抖动（初版保守不产出，仅 meta） */
+        /** Variation of intervals between ACTION_DOWN events. Report as metadata only. */
         val downIntervalCv: Float?,
     )
 
@@ -99,7 +92,7 @@ object InputEventMonitor {
         )
     }
 
-    /** 测试重置。 */
+    /** Reset state for tests. */
     fun reset() {
         window = Window()
     }

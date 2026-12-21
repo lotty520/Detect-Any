@@ -8,7 +8,7 @@ import com.detectany.core.model.Finding.Category.ROOT_KERNEL
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** SC-FR-001。期望权重及分数均为手算，不能从引擎返回值生成。 */
+/** SC-FR-001: Derive expected values independently from the production scorer. */
 class ScoreArithmeticTest {
     private fun checkWeight(
         grade: Confidence,
@@ -35,16 +35,16 @@ class ScoreArithmeticTest {
     @Test fun noRulesAndDefaultThreshold() {
         checkWeight(Confidence.C, 0, 0, 0, false)
         checkWeight(Confidence.C, 1, 5, 4, false)
-        checkWeight(Confidence.B, 1, 15, 6, false) // √15 先取整再乘 2
+        checkWeight(Confidence.B, 1, 15, 6, false) // Truncate the square root before doubling.
         checkWeight(Confidence.A, 1, 40, 50, true)
-        checkWeight(Confidence.C, 125, 625, 49, false) // 原始分 50
-        checkWeight(Confidence.A, 64, 2560, 100, true) // 原始分 100
-        checkWeight(Confidence.A, 100, 4000, 100, true) // 原始分 126
+        checkWeight(Confidence.C, 125, 625, 49, false) // Raw score 50.
+        checkWeight(Confidence.A, 64, 2560, 100, true) // Raw score 100.
+        checkWeight(Confidence.A, 100, 4000, 100, true) // Raw score 126.
     }
 
     @Test fun antiDetectTruncatesPerObservation() {
         checkWeight(Confidence.A, 1, 60, 50, true, anti = true)
         checkWeight(Confidence.B, 1, 22, 8, false, anti = true)
-        checkWeight(Confidence.C, 2, 14, 6, false, anti = true) // 7 + 7，不能先求和得到 15
+        checkWeight(Confidence.C, 2, 14, 6, false, anti = true) // Truncate each contribution before combining them.
     }
 }

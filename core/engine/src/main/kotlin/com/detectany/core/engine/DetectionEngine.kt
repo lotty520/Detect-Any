@@ -23,31 +23,22 @@ private fun defaultExecutor(): ExecutorService = Executors.newFixedThreadPool(
 }
 
 /**
- * 检测引擎（任务 4.4 + 时延优化 2026-11-06）：
- * - 并行采集器执行（L2: 总耗时 ≈ max(单采集器) 而非 sum）
- * - L1 快通道（≤10ms）：仅 C1 路径 + C3 属性，共享 daemon 线程池
- * - 逐采集器耗时注入 meta
- * - 单采集器预算（2026-12-14 审计修复，见 [collectorTimeoutMs]）
+ * Run the selected collectors in parallel against a shared deadline.
  */
 class DetectionEngine(
     private val collectors: List<Collector>,
     private val rules: RulesEngine,
     private val scoreModel: ScoreModel = ScoreModel(),
-    /** P2-1：L3 档专属采集器（硬件证明）；null = L3 退化为 L2 同集 */
+    /** Add key attestation for L3 when configured. */
     private val attestationCollector: Collector? = null,
-    /** L1 快集合 */
+    /** Quick scan subset. */
     private val fastCollectorIds: Set<CollectorId> = setOf(CollectorId.C1_PATH, CollectorId.C3_PROPERTY),
     /**
-     * 并行线程池工厂（daemon：不阻塞 JVM 退出；IO 型采集器为主，核数即够）。
-     * 以工厂而非实例注入：超时后需要整池重建（见 [recycleLocked]）。
+     * Create daemon workers that can be replaced after a timeout.
      */
     private val executorFactory: () -> ExecutorService = { defaultExecutor() },
     /**
-     * 单采集器预算（2026-12-14 审计修复）。原实现 join() 无界等待：任一采集器卡死，
-     * 整次扫描（连同 UI 的 scanning 状态）永不返回——华为测试进程曾被系统限流卡到 ~580s。
-     * 预算以扫描起点为统一截止；逾期采集器 → BLOCKED(timeout)（降级透明、不计分，其余采集器
-     * 结果照常保留），整次扫描时长 ≤ 预算。默认 10s ≈ 实测最慢合法 L2（~3.4s）的 3 倍，
-     * 且高于 C13 自身的 5s 预算。≤0 = 不设预算（仅测试/工具用）。
+     * Use one deadline rather than multiplying the budget by the number of collectors.
      */
     private val collectorTimeoutMs: Long = DEFAULT_COLLECTOR_TIMEOUT_MS,
     private val expectedCollectors: ((ScanTier) -> Set<CollectorId>)? = null,
@@ -55,13 +46,13 @@ class DetectionEngine(
 
     private val lock = Any()
 
-    /** 当前线程池；仅在 [lock] 内读写。 */
+    /** Access the active executor under the lock. */
     private var executor: ExecutorService = executorFactory()
 
-    /** 在途扫描数：>0 时不得换池（见 [recycleLocked]）。 */
+    /** Keep the executor alive while scans are in flight. */
     private var activeScans = 0
 
-    /** 有扫描超时、但因另一次扫描在途而推迟的换池。 */
+    /** Defer recycling until other scans finish. */
     private var recyclePending = false
 
     data class ScanReport(
@@ -72,9 +63,7 @@ class DetectionEngine(
         val elapsedMs: Long,
         val coverage: ScanCoverage,
         /**
-         * 管道外并入评分的发现（selfguard 巡检）。报告模型 MUST 连同 collectorResults 一起
-         * 呈现与导出——2026-12-14 审计修复：此前只进评分不进报告，A 级命中时页面却显示
-         * 「✓ Clean: no findings」。
+         * Include self-protection evidence in reports even when collectors return no findings.
          */
         val extraFindings: List<Finding> = emptyList(),
     ) {
@@ -91,7 +80,7 @@ class DetectionEngine(
         } finally {
             synchronized(lock) {
                 activeScans--
-                // 换池推迟到最后一个在途扫描收尾：shutdownNow 会打断同池上另一次在途扫描
+                // Only the final active scan may replace the shared executor.
                 if (activeScans == 0 && recyclePending) {
                     recycleLocked()
                     recyclePending = false
@@ -109,7 +98,7 @@ class DetectionEngine(
             ScanTier.L3 -> collectors + listOfNotNull(attestationCollector)
         }
 
-        // 并行执行全部选中采集器（单项失败不中断整体，specs：降级透明）
+        // Expose individual failures as coverage gaps while collecting other results.
         val scheduled = selected.map { it.id }
         val expected = expectedCollectors?.invoke(tier) ?: scheduled.toSet()
         val futures = selected.map { c ->
@@ -123,12 +112,12 @@ class DetectionEngine(
                     r.copy(meta = r.meta + ("elapsedMs" to ms.toString()))
                 }, pool)
             } catch (e: RejectedExecutionException) {
-                // 线程池已被回收/关闭：该采集器降级，不让一次扫描整体失败
+                // A closed executor makes this collector unavailable.
                 CompletableFuture.completedFuture(blocked(c, "executor rejected: ${e.message ?: "shut down"}"))
             }
         }
 
-        // 逐个等到统一截止；逾期 → BLOCKED(timeout)
+        // Wait only until the shared deadline and mark unfinished work as blocked.
         val timeouts = mutableSetOf<CollectorId>()
         val results = selected.mapIndexed { index, c ->
             val future = futures[index]
@@ -144,7 +133,7 @@ class DetectionEngine(
                 blocked(c, "collector cancelled")
             }
         }
-        if (timeouts.isNotEmpty()) synchronized(lock) { recyclePending = true } // 真正换池在本函数返回后的 scan 收尾处
+        if (timeouts.isNotEmpty()) synchronized(lock) { recyclePending = true } // Defer replacement to scan cleanup.
 
         val findings = results.flatMap { it.findings } + extraFindings
         val hits = rules.evaluate(findings)
@@ -166,10 +155,7 @@ class DetectionEngine(
         CollectorResult(c.id, CollectorResult.Status.BLOCKED, meta = mapOf("error" to error))
 
     /**
-     * 超时后整池重建：被 cancel(true) 的卡死任务可能不响应中断、继续占着固定池的线程——
-     * 下次扫描会被饿死（AttestationCollector 2026-11-11 华为真机实证的同款故障）。
-     * 重建会 shutdownNow 旧池，所以只在没有在途扫描时做——否则会打断同一引擎上另一次在途
-     * 扫描的任务（2026-12-15 审计返修）。MUST 在 [lock] 内调用。
+     * Replace the pool under the lock because cancelled work may continue occupying threads.
      */
     private fun recycleLocked() {
         val stuck = executor

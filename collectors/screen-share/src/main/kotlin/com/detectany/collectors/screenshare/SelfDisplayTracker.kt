@@ -5,10 +5,7 @@ import android.os.Build
 import android.view.Display
 
 /**
- * 自身所在 Display 追踪（change virtual-display-detect）。
- * application context 取不到自身屏位——由 MainActivity.onResume 注入
- * （对齐 InputEventMonitor/ScreenRecordingMonitor 的 UI 供数惯例）。
- * scrcpy --start-app 在 activity resume 前即完成建屏+落屏，onResume 时序足够。
+ * Track the activity display on resume so the collector can distinguish the local screen.
  */
 object SelfDisplayTracker {
 

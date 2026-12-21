@@ -6,7 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 3.6 验证：maps/smaps/soinfo 交叉/RWX 自探针分析。 */
+/** Test parsing, cross-view checks and the controlled allocation. */
 class MemoryMapAnalyzerTest {
 
     @Test
@@ -43,7 +43,7 @@ class MemoryMapAnalyzerTest {
 
     @Test
     fun detectsHiddenMappingSolistVsMaps() {
-        // linker 链表有 libx.so @0x9000，但 maps 中无对应区间
+        // The loader lists a library absent from maps.
         val maps = listOf(MapEntry(0x1000, 0x2000, "r-xp", "/system/lib64/libc.so"))
         val solist = listOf("/system/lib64/libc.so\t4096", "/data/local/tmp/libx.so\t36864")
         val f = MemoryMapAnalyzer.analyze(maps, emptyMap(), emptyList(), solist, 1)
@@ -70,7 +70,7 @@ class MemoryMapAnalyzerTest {
 
     @Test
     fun decodeOffsetsAreBytesAndFallbackChecksEveryLine() {
-        val row = "1000-2000 r-xp 0 00:00 0 /data/目录.so"
+        val row = "1000-2000 r-xp 0 00:00 0 /data/\u76ee\u5f55.so"
         val bytes = "$row\n".toByteArray()
         val path = row.indexOf('/').toLong()
         val fields = longArrayOf(0x1000, 0x2000, 10, path, bytes.size - path - 1)

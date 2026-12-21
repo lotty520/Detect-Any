@@ -14,8 +14,7 @@ import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.DERTaggedObject
 
 /**
- * Key attestation 扩展解析（任务 5.1）。
- * OID 1.3.6.1.4.1.11129.2.1.17；KeyDescription ASN.1（AOSP keymaster attestation record）。
+ * Android key attestation extension schema. See
  * https://source.android.com/docs/security/features/keystore/attestation
  */
 object KeyDescriptionParser {
@@ -55,7 +54,7 @@ object KeyDescriptionParser {
             get() = attestationSecurityLevel != SecurityLevel.SOFTWARE
     }
 
-    /** 从证书链解析「第一个」出现的 attestation 扩展（specs/attestation-verify：只信第一个）。 */
+    /** Use only the first certificate containing an attestation extension. */
     fun parseFirstFromChain(chain: List<X509Certificate>): Pair<X509Certificate, KeyDescription>? {
         for (cert in chain) {
             val ext = cert.getExtensionValue(EXTENSION_OID) ?: continue
@@ -71,7 +70,7 @@ object KeyDescriptionParser {
         val attestationVersion = ASN1Integer.getInstance(seq.getObjectAt(i++)).intValueExact()
         val attestationSecurityLevel = level(ASN1Enumerated.getInstance(seq.getObjectAt(i++)).intValueExact())
         val keymasterVersion = ASN1Integer.getInstance(seq.getObjectAt(i++)).intValueExact()
-        // keymasterSecurityLevel（ENUMERATED）——不参与本层判定，跳过
+        // Skip unused Keymaster fields while maintaining sequence alignment.
         i++
         val challenge = ASN1OctetString.getInstance(seq.getObjectAt(i++)).octets
         // uniqueId
@@ -106,9 +105,7 @@ object KeyDescriptionParser {
     }
 
     /**
-     * 真实 schema（AOSP）：deviceLocked 为 BOOLEAN；verifiedBootState 为 ENUMERATED。
-     * 2026-11-06 Pixel 8/Android 16 实测：旧解析按 ENUMERATED 读 deviceLocked 直接崩溃。
-     * 逐字段防御式解析：任一字段形态不符 → 整体返回 null（不崩、不采信），绝不抛出。
+     * Parse each schema field defensively. Return null for a malformed extension.
      */
     private fun parseRootOfTrust(seq: ASN1Sequence): RootOfTrust {
         require(seq.size() in 3..4)
@@ -121,7 +118,7 @@ object KeyDescriptionParser {
         )
     }
 
-    /** tagged 字段防御读取：形态不符返回 null（真实厂商链形态多样）。 */
+    /** Treat unsupported vendor tag shapes as unavailable. */
     internal fun taggedInt(holder: Map<Int, org.bouncycastle.asn1.ASN1TaggedObject>, tag: Int): Int? =
         holder[tag]?.let { t -> runCatching { ASN1Integer.getInstance(t, true).intValueExact() }.getOrNull() }
 
@@ -147,7 +144,7 @@ object KeyDescriptionParser {
         else -> throw IllegalArgumentException("unknown security level $v")
     }
 
-    // ---- 测试向量构造（暴露给单测与回放工具） ----
+    // Construct test values for unit tests and replay.
 
     fun buildTestExtension(
         challenge: ByteArray,

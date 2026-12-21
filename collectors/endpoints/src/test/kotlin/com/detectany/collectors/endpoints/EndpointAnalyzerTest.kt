@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 3.4 验证：/proc/net/unix 解析与 socket 匹配。 */
+/** Test socket parsing and matching. */
 class EndpointAnalyzerTest {
 
     private val unixLines = listOf(

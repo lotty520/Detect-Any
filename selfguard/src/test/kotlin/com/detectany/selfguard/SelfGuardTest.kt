@@ -9,8 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * 任务 6.1-6.3 主机验证：完整性/反调试判定逻辑 + 静默响应（不崩溃、延迟触发）。
- * native 桥（XOR 还原/常数时间比较/调试器探针）在设备冒烟覆盖。
+ * Verify the decision path on the host and the native observations on device.
  */
 class SelfGuardTest {
 
@@ -32,7 +31,7 @@ class SelfGuardTest {
         expectedSignature = expSig,
         expectedDexCrc = expCrc,
         bytesEqual = { a, b -> a.contentEquals(b) },
-        probeIntervalMs = 0, // 主机测试：同步模式（无后台线程/缓存语义）
+        probeIntervalMs = 0, // Use synchronous checks without background workers.
     )
 
     @Test
@@ -107,7 +106,7 @@ class SelfGuardTest {
         assertEquals(4711L, pid)
     }
 
-    // ---- 6.3 静默响应 ----
+    // Response behavior.
 
     private fun finding() = Finding("x", CollectorId.C7_CODE_INTEGRITY, Confidence.A, Finding.Category.REPACKAGED, null, "t", emptyMap())
 
@@ -116,15 +115,15 @@ class SelfGuardTest {
         var fired = false
         val policy = SilentResponsePolicy(delayMs = 100) { fired = true }
         policy.handle(emptyList())
-        assertTrue(!fired, "无发现不应触发")
+        assertTrue(!fired, "No response without findings")
         policy.handle(listOf(finding()))
-        assertTrue(fired, "有发现延迟后触发")
+        assertTrue(fired, "Respond after a delay when findings exist")
     }
 
     @Test
     fun silentResponseSwallowsCallbackExceptions() = runTest {
         val policy = SilentResponsePolicy(delayMs = 10) { error("callback exploded") }
         policy.handle(listOf(finding()))
-        // 不上抛即通过（不崩溃承诺）
+        // Callback errors cannot propagate through the API.
     }
 }

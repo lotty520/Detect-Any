@@ -10,33 +10,24 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /**
- * Google 官方 keybox 吊销状态消费（任务 5.2）：
- * 端点 https://android.googleapis.com/attestation/status（公开 JSON），
- * 按 Cache-Control max-age 节流拉取，离线快照兜底。
- *
- * 2026-12-14 审计修复：
- * 1. 吊销数据的来源随结果透传（[Source]）。此前拉取失败一律退化为空集，消费方无从区分
- *    「已核吊销、未命中」与「根本没能检查」——后者被当成前者（fail-open 且静默）。
- * 2. 拉取在后台线程进行，扫描路径上只做有界等待（[fetchWaitMs]）。此前同步拉取：补上 INTERNET
- *    权限后它才是真实网络调用，而端点不可达时连接会挂到 5s 超时——恰为 C13 的全部预算，
- *    那类网络下每次 L3 都会因吊销列表而超时降级。失败后退避（[failureBackoffMs]），
- *    避免不可达网络下每次扫描都空等。
+ * Cache https://android.googleapis.com/attestation/status responses and share a bounded background
+ * fetch so offline scans do not repeatedly block.
  */
 class CrlStore(
     /** fetcher: url -> (body, cacheControlMaxAgeSeconds?) */
     private val fetcher: (String) -> Pair<String, Long?> = { error("no fetcher wired") },
     private val snapshotStore: SnapshotStore = NoopSnapshotStore(),
     private val url: String = "https://android.googleapis.com/attestation/status",
-    /** 快照最长可用年龄（按保存时刻计）；Google 端点 max-age=86400，留一周离线余量。 */
+    /** Limit the age of a persisted snapshot using its save time. */
     private val maxSnapshotAgeMs: Long = DEFAULT_MAX_SNAPSHOT_AGE_MS,
-    /** 扫描路径上等待在途拉取的上限：网络可达时通常一次等待内即得 LIVE，否则照常降级继续。 */
+    /** Bound the caller wait independently of the network deadline. */
     private val fetchWaitMs: Long = DEFAULT_FETCH_WAIT_MS,
-    /** 拉取失败后的退避窗口：期间不再发起。 */
+    /** Back off after a failed request. */
     private val failureBackoffMs: Long = DEFAULT_FAILURE_BACKOFF_MS,
     private val fetchExecutor: ExecutorService = defaultFetchExecutor(),
 ) {
     interface SnapshotStore {
-        /** 快照正文与保存时刻（未知传 null）；保存时刻参与陈旧判定。 */
+        /** Retain the original save time for freshness checks. */
         fun load(): Snapshot?
         fun save(body: String)
 
@@ -48,13 +39,13 @@ class CrlStore(
         override fun save(body: String) {}
     }
 
-    /** 吊销数据来源——可信度 LIVE > SNAPSHOT ≫ UNAVAILABLE（未能检查）。 */
+    /** Distinguish live data, an offline snapshot and unavailable revocation checks. */
     enum class Source { LIVE, SNAPSHOT, UNAVAILABLE }
 
     data class Revocation(
         val revokedSerials: Set<String>,
         val source: Source,
-        /** 非 LIVE 时的原因（供降级标注） */
+        /** Explain why a live result was unavailable. */
         val reason: String? = null,
     )
 
@@ -66,30 +57,28 @@ class CrlStore(
 
     private val lock = Any()
 
-    /** 最近一次在线成功的数据（null = 尚未成功过）。 */
+    /** Last successful network response. */
     @Volatile
     private var cached: StatusResponse? = null
 
-    /** [cached] 的拉取时刻。 */
+    /** Time of the successful fetch. */
     @Volatile
     private var lastFetchAtMs: Long = 0
 
     private var cachedMaxAgeSec: Long = DEFAULT_MAX_AGE_SEC
 
-    /** 在途拉取（null = 无）。 */
+    /** One shared in-flight request. */
     private var inflight: CompletableFuture<Void>? = null
 
-    /** 最近一次失败：(该次拉取的起始时刻, 原因)。 */
+    /** Record the failed request time and reason. */
     private var lastFailure: Pair<Long, String>? = null
 
-    /** 当前吊销序列号集合（小写 hex）。force = 忽略节流与失败退避。 */
+    /** Return lowercase hexadecimal serial numbers and support a forced refresh. */
     fun revokedSerials(nowMs: Long = System.currentTimeMillis(), force: Boolean = false): Set<String> =
         revocation(nowMs, force).revokedSerials
 
     /**
-     * 吊销集合 + 来源。节流窗口内有在线数据 → LIVE；否则按需发起后台拉取并至多等 [fetchWaitMs]：
-     * 等到 → LIVE 并落快照；没等到/失败 → 快照兜底（过龄即弃）；都没有 → UNAVAILABLE + 空集，
-     * 由消费方标注「吊销检查未执行」。
+     * Return the serials and their source. Explicitly label unavailable checks.
      */
     fun revocation(nowMs: Long = System.currentTimeMillis(), force: Boolean = false): Revocation {
         val pending = synchronized(lock) {
@@ -103,15 +92,14 @@ class CrlStore(
     }
 
     /**
-     * [cached] 是否仍在 max-age 内。年龄为负（系统时钟被回拨到拉取之前）时无从判断新鲜度——
-     * 按过期处理、重新拉取，而不是让缓存一直「新鲜」（2026-12-15 审计返修）。
+     * A clock rollback must not extend cache freshness.
      */
     private fun isFreshLocked(nowMs: Long): Boolean {
         val ageMs = nowMs - lastFetchAtMs
         return cached != null && ageMs >= 0 && ageMs < cachedMaxAgeSec * 1000
     }
 
-    /** 发起后台拉取；状态落盘由后台任务完成，调用方只负责有界等待。 */
+    /** The background task owns persistence. Callers wait only for their budget. */
     private fun startFetchLocked(nowMs: Long) {
         if (inflight != null) return
         inflight = try {
@@ -147,11 +135,11 @@ class CrlStore(
         try {
             pending.get(fetchWaitMs, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
-            // 仍在后台进行：调用方照常降级继续，结果就绪后下次调用即得 LIVE
+            // Allow the fetch to finish for the next scan after a caller times out.
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         } catch (_: Exception) {
-            // 后台任务自身不抛（内部 runCatching）；此处仅为完备性
+            // Handle background failures within the task.
         }
     }
 
@@ -172,7 +160,7 @@ class CrlStore(
             ?: return Revocation(emptySet(), Source.UNAVAILABLE, failure?.let { "$it; no snapshot" } ?: "no snapshot")
         val ageMs = snap.savedAtMs?.let { nowMs - it }
         if (ageMs != null && ageMs < 0) {
-            // 「保存于未来」= 时钟被回拨：无法确认仍在保质期内 → 不采用，降级可见
+            // A future save time indicates a clock rollback. Avoid using an unverifiable snapshot.
             return Revocation(emptySet(), Source.UNAVAILABLE, "snapshot age unknown (clock set back since it was saved)")
         }
         if (ageMs != null && ageMs > maxSnapshotAgeMs) {

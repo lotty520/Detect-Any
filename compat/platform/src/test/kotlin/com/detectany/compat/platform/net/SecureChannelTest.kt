@@ -31,9 +31,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * 任务 1.4 主机侧验证：TLS 1.3 握手 + 自有信任锚 + SPKI pinning 的通道逻辑。
- * Android 7 设备侧验证（Conscrypt 在真机/模拟器上）见任务 1.4 勾选说明——本测试证明
- * 通道的锚定/pinning/协议协商逻辑在 provider 无关层面成立。
+ * Test TLS negotiation and trust policy independently of the Android provider.
  */
 class SecureChannelTest {
 
@@ -64,7 +62,7 @@ class SecureChannelTest {
         server = HttpsServer.create(InetSocketAddress("localhost", 0), 0)
         server.httpsConfigurator = object : HttpsConfigurator(ctx) {
             override fun configure(params: com.sun.net.httpserver.HttpsParameters) {
-                // 仅放行 TLS 1.3：客户端必须以 TLS 1.3 完成协商
+                // Negotiate only the permitted protocol.
                 params.protocols = arrayOf("TLSv1.3")
             }
         }
@@ -101,13 +99,13 @@ class SecureChannelTest {
 
     @Test
     fun wrongPinIsRejected() {
-        // 锚正确但 pin 不匹配：证书链验证通过、pinning 失败
+        // A trusted chain must still match the configured pin.
         val wrongPin = "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
         val channel = SecureChannel(trustAnchors = listOf(caCert), pins = mapOf("localhost" to listOf(wrongPin)))
         val ex = assertFailsWith<Exception> {
             channel.newClient().newCall(Request.Builder().url(URL("https://localhost:$port/")).build()).execute()
         }
-        // OkHttp 将 pin 失败包装为 SSLPeerUnverifiedException（或其包装）
+        // Account for wrapped peer verification errors.
         var cause: Throwable? = ex
         var matched = ex is SSLPeerUnverifiedException
         while (cause != null && !matched) {
@@ -119,14 +117,14 @@ class SecureChannelTest {
 
     @Test
     fun foreignAnchorIsRejected() {
-        // 服务器证书由 detectany-test-ca 签发，客户端只信 other-ca：握手必须失败
+        // Reject chains issued by an unrelated authority.
         val channel = SecureChannel(trustAnchors = listOf(otherCaCert))
         assertFailsWith<Exception> {
             channel.negotiate("localhost", port)
         }
     }
 
-    // --- getText：有界读取（2026-12-14 审计修复，替代 API 33 的 readNBytes） ---
+    // Verify response size limits.
 
     @Test
     fun getTextReturnsBodyAndCacheControl() {
@@ -164,10 +162,9 @@ class SecureChannelTest {
         assertTrue(gone.message.orEmpty().contains("503"), gone.message.orEmpty())
     }
 
-    // 注：平台信任库形态（SecureChannel.platformPinned）的 pin 行为由 GooglePinsTest 以真实受信链覆盖——
-    // OkHttp 的 CertificatePinner.check 先用平台信任库清理链，自签测试 CA 过不了这一步。
+    // Local test authorities require explicit trust in these fixtures.
 
-    // --- 证书生成（仅测试） ---
+    // Generate test certificates.
 
     private fun genCa(subject: String): Pair<X509Certificate, PrivateKey> {
         val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.genKeyPair()

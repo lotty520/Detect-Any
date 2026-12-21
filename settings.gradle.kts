@@ -22,7 +22,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Detect-Any"
 
-// 模块清单与 design.md D1 保持一致
+// Application and library modules.
 include(":app")
 
 include(":core:model")
@@ -51,5 +51,5 @@ include(":compat:platform")
 
 include(":selfguard")
 
-// 桌面工具（不进 APK）：特征库热更新的签名 / 索引 / 发布
+// Desktop signing tool excluded from the APK.
 include(":tools:sigdb")

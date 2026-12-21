@@ -1,24 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- G5：系统录屏回调（API 34+ 安装时权限；低版本自动忽略） -->
+    <!-- Screen recording callback permission on supported Android versions. -->
     <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
 
-    <!-- 2026-12-14 审计修复：此前两项均未声明——
-         INTERNET 缺失使 C13 的 keybox 吊销列表拉取（L3，android.googleapis.com）从未成功过，
-         每次 EACCES 被 runCatching 吞掉后按「吊销列表为空」继续判定；
-         ACCESS_NETWORK_STATE 缺失使 C11 的 ConnectivityManager.activeNetwork 抛 SecurityException，
-         network.vpn_active 探针恒不触发。两者均为普通权限（无运行时弹窗）。
-         联网面（三处）：
-           1. L3 拉取 Google 吊销列表（TLS 钉 GTS 根，离线走快照）；
-           2. 特征在线更新——仅当构建配置了 DA_SIGNATURE_UPDATE_URL，每进程启动后一次；
-           3. C9 的 D-Bus 握手探测只连本机回环（127.0.0.1，流量不出设备）——回环 socket 同受
-              INTERNET 管辖，补权限后该探测才第一次真正生效。
-         除此之外 L1/L2 不联网。 -->
+    <!-- INTERNET permits loopback checks, signed updates and L3 revocation requests.
+         ACCESS_NETWORK_STATE lets the VPN check inspect the active network. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- C5 应用指纹：声明式枚举（specs：不申报 QUERY_ALL_PACKAGES） -->
+    <!-- Declare individual visible packages instead of requesting QUERY_ALL_PACKAGES. -->
     <queries>
         <package android:name="com.topjohnwu.magisk" />
         <package android:name="io.github.huskydg.magisk" />
@@ -36,32 +27,32 @@
         <package android:name="org.lsposed.vector" />
         <package android:name="moe.neozygisk" />
         <package android:name="nk.be.nyazygisk" />
-        <!-- G4 GPS 伪造 -->
+        <!-- Mock location tools. -->
         <package android:name="com.lexa.fakegps" />
         <package android:name="com.theappninjas.fakegpsjoystick" />
         <package android:name="com.theappninjas.gpsjoystick" />
-        <!-- 虚拟摄像头 / 设备身份伪造 -->
+        <!-- Virtual cameras and device identity tools. -->
         <package android:name="com.droidrooter.virtualcamera" />
         <package android:name="com.adriangl.pict2cam" />
         <package android:name="com.aksym.androiddeviceidchanger" />
         <package android:name="com.droidrooter.virtualnet" />
         <package android:name="com.sollyu.xposed.hook.model" />
         <package android:name="com.variable.apkhook" />
-        <!-- G5 第三方录屏 -->
+        <!-- Third-party screen recorders. -->
         <package android:name="com.hecorat.screenrecorder.free" />
         <package android:name="com.hecorat.screenrecorder.premium" />
         <package android:name="com.du.screenrecorder" />
         <package android:name="videoeditor.videorecorder.screenrecorder" />
         <package android:name="videoeditor.videorecorder.screenrecorder.lite" />
-        <!-- 自动化测试框架（Appium / Android Test Orchestrator） -->
+        <!-- Automation test frameworks. -->
         <package android:name="io.appium.uiautomator2.server" />
         <package android:name="io.appium.uiautomator2.server.test" />
         <package android:name="io.appium.settings" />
         <package android:name="androidx.test.orchestrator" />
-        <!-- v17：HMA（应用列表隐藏）+ 旧版 LSPosed manager 装机存量 -->
+        <!-- Package visibility tools and older LSPosed managers. -->
         <package android:name="com.tsng.hidemyapplist" />
         <package android:name="org.lsposed.manager" />
-        <!-- v18/v19：多开/虚拟化工具（包名均经实证：Play/商店/官网） -->
+        <!-- Cloning and virtualization packages. -->
         <package android:name="com.excelliance.dualizer" />
         <package android:name="com.lbe.parallel.intl" />
         <package android:name="com.lbe.parallel" />

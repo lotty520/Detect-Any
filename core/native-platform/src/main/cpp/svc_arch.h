@@ -1,7 +1,6 @@
 #pragma once
 
-// 裸 svc 系统调用（design.md D3）：不经过 libc 包装，绕开 PLT/GOT hook。
-// 仅支持本项目构建的 ABI（arm64-v8a / armeabi-v7a）。
+// Architecture-specific syscall entry points for the two supported ARM ABIs.
 
 #if defined(__aarch64__)
 

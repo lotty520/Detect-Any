@@ -15,8 +15,7 @@ import com.detectany.feature.report.ReportPresenter
 import java.io.File
 
 /**
- * 扫描会话状态（UI 唯一数据源）。
- * 报告与展示模型同源直译（specs/evidence-report「逐项一致」），UI 只渲染不加工。
+ * Expose one session state so the UI renders the report without rescoring it.
  */
 class ScanController internal constructor(
     private val scan: (ScanTier) -> DetectionEngine.ScanReport,
@@ -71,7 +70,7 @@ class ScanController internal constructor(
         }.start()
     }
 
-    /** 导出当前报告；返回结果消息。 */
+    /** Export the current report and return a status message. */
     fun exportReport(context: Context): String {
         val raw = rawReport ?: return "No report to export yet (run a scan first)"
         return runCatching {
@@ -87,7 +86,7 @@ class ScanController internal constructor(
         statusLine = importUpdate(jsonText)
     }
 
-    /** 当前生效的特征库版本（含热更新）；读的是编排器的快照状态，版本变化时自动重绘。 */
+    /** Observe the effective version, including applied updates. */
     val signatureDbVersion: Int get() = version()
 
     fun emptyTitle(default: Int) = when {
@@ -99,7 +98,7 @@ class ScanController internal constructor(
     val hasFindings: Boolean get() = (reportModel?.findings?.size ?: 0) > 0
 }
 
-/** 分类标签中文。 */
+/** Display names for finding categories. */
 val categoryLabel: (String) -> String = {
     when (it) {
         "ROOT_KERNEL" -> "Kernel Root"

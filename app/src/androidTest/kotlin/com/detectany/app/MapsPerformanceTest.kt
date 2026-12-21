@@ -87,8 +87,8 @@ class MapsPerformanceTest {
         val data = ("1000-2000 r-xp 00000000 00:00 0 /memfd:jit-cache-zygisk (deleted)\n" +
             "3000-4000 rw-p 0 00:00 0 [anon:sample]\n" +
             "5000-6000 ---p 0 00:00 0\n" +
-            "7000-8000 r--s 0 00:00 0 /data/文件 name /suffix\n" +
-            "9000-A000 r-xp 0 00:00 0 /data/文件.so\n" +
+            "7000-8000 r--s 0 00:00 0 /data/\u6587\u4ef6 name /suffix\n" +
+            "9000-A000 r-xp 0 00:00 0 /data/\u6587\u4ef6.so\n" +
             "A000-B000 r-xp 0 00:00 0 /data/one\u2003/two\n").toByteArray()
         assertNotNull(ProbeJni.parseMaps(data))
         val expected = reference(data)

@@ -20,14 +20,13 @@ application {
     mainClass.set("com.detectany.tools.sigdb.MainKt")
 }
 
-// 相对路径（缺省的 db/、payload、密钥）按仓库根解析——JavaExec 缺省的工作目录是模块目录，
-// 不设的话 db/sigdb-vNN.json 会落进 tools/sigdb/db/（2026-12-15 首次发布时实测）
+// Resolve relative paths from the repository root for consistent CLI behavior.
 tasks.named<org.gradle.api.tasks.JavaExec>("run") {
     workingDir = rootDir
 }
 
 dependencies {
-    // 信封编码、验签、合并、索引规划全部复用应用侧实现——字节兼容由构造保证
+    // Reuse the application codecs, verification, merge and index logic.
     implementation(project(":data:signature"))
     implementation(libs.bouncycastle)
     implementation(libs.kotlinx.serialization.json)

@@ -69,7 +69,7 @@ class PlanTest(unittest.TestCase):
                 with self.assertRaises(tp_certify.InputError):
                     tp_certify.plan(path)
             path.write_text('{"ksu":1,"ksu":2}')
-            with self.assertRaisesRegex(tp_certify.InputError, "重复键"):
+            with self.assertRaisesRegex(tp_certify.InputError, "Duplicate key"):
                 tp_certify.plan(path)
 
 
@@ -146,7 +146,7 @@ class DeviceTest(unittest.TestCase):
             sample = json.loads(raw)
             self.assertEqual(sample["schema"], 2)
             self.assertEqual(sample["apatchDiagnostic"]["reason"], reason, result.stdout)
-            self.assertIn("单机通过 1/1", tp_matrix.render([sample]))
+            self.assertIn("Device pass rate 1/1", tp_matrix.render([sample]))
             for marker in ("privateMarker", PROFILE.stem, "SCAN-REPORT", "scan_"):
                 self.assertNotIn(marker, raw + result.stdout + result.stderr)
         self.assertEqual(len((self.root / "runs").read_text().splitlines()), i + 1)
@@ -183,7 +183,7 @@ class DeviceTest(unittest.TestCase):
             self.assertIsNone(data["score"])
             self.assertEqual(set(data["checks"]["items"].values()), {None})
             data["cases"] = {"sukisu.install": dict(FACT)}
-            self.assertIn("无效 · 整轮无效", tp_matrix.render([data]))
+            self.assertIn("Invalid · Invalid run", tp_matrix.render([data]))
 
     def test_thresholds_and_identity(self):
         for score, verdict, code in ((49, "true", 1), (50, "false", 1),
@@ -289,20 +289,29 @@ def fixture(index: int, miss: bool = False) -> dict:
 
 
 class MatrixTest(unittest.TestCase):
+    def test_original_plan_only_matches_the_english_translation(self):
+        row = mock_scan()
+        original = dict(row, plan=tp_matrix._ORIGINAL_V1)
+        self.assertEqual(tp_matrix.render([row]), tp_matrix.render([original]))
+        changed = tp_certify.plan()
+        changed["combination"]["minScore"] += 1
+        with self.assertRaisesRegex(tp_certify.InputError, "plan"):
+            tp_matrix._validate(original, changed)
+
     def test_runtime_evidence_is_separate_from_detection(self):
         rows = [mock_scan(1), mock_scan(2)]
         report = tp_matrix.render(rows)
-        self.assertIn("独立确认运行 4 项（APatch、ZygiskNext、LSPosed、TrickyStore）", report)
-        self.assertIn("runtime 实测覆盖 0/13", report)
-        self.assertEqual(report.count("E-003 · 已确认运行 · 待验证 · 通道未核实"), 2)
-        self.assertEqual(report.count("已确认运行 · 无效 · C4 PLATFORM_LIMIT"), 4)
-        self.assertEqual(report.count("E-006 · 已确认运行 · 待验证"), 2)
+        self.assertIn("Independently confirmed running 4 (APatch, ZygiskNext, LSPosed, TrickyStore)", report)
+        self.assertIn("runtime Coverage 0/13", report)
+        self.assertEqual(report.count("E-003 · Runtime confirmed · Pending · Channel unverified"), 2)
+        self.assertEqual(report.count("Runtime confirmed · Invalid · C4 PLATFORM_LIMIT"), 4)
+        self.assertEqual(report.count("E-006 · Runtime confirmed · Pending"), 2)
         for field in ("proof", "enabled", "version"):
             row = fixture(1)
             row["cases"]["apatch.runtime"] = {
                 **FACT, "enabled": True, field: None}
-            self.assertNotIn("已确认运行", tp_matrix.render([row]))
-            self.assertNotIn("独立确认运行", tp_matrix.render([row]))
+            self.assertNotIn("Runtime confirmed", tp_matrix.render([row]))
+            self.assertNotIn("Independently confirmed running", tp_matrix.render([row]))
 
     def test_coverage_and_layers(self):
         row = fixture(1)
@@ -311,33 +320,33 @@ class MatrixTest(unittest.TestCase):
         row["cases"]["apatch.hidden"] = dict(FACT, enabled=True)
         row["cases"]["susfs.runtime"] = dict(FACT, enabled=True)
         report = tp_matrix.render([row])
-        self.assertIn("SukiSU-Ultra | 已命中 | 待验证 | 待验证", report)
-        self.assertIn("无效 · C4 PLATFORM_LIMIT", report)
-        self.assertIn("待验证 · 运行状态未核实", report)
-        self.assertIn("待验证 · 组合未核实", report)
-        self.assertIn("不适用 · API > 28", report)
+        self.assertIn("SukiSU-Ultra | Hit | Pending | Pending", report)
+        self.assertIn("Invalid · C4 PLATFORM_LIMIT", report)
+        self.assertIn("Pending · Runtime state unverified", report)
+        self.assertIn("Pending · Combination unverified", report)
+        self.assertIn("N/A · API > 28", report)
         row["coverage"] = "COMPLETE"
-        self.assertIn("未命中 · 缺 sock.lsposed(C)", tp_matrix.render([row]))
+        self.assertIn("Miss · missing sock.lsposed(C)", tp_matrix.render([row]))
         row["hits"] = sorted(row["hits"] + ["sock.lsposed(C)"])
-        self.assertIn("LSPosed | 待验证 | 已命中", tp_matrix.render([row]))
+        self.assertIn("LSPosed | Pending | Hit", tp_matrix.render([row]))
 
     def test_evidence_admission(self):
         sample = mock_scan()
-        self.assertIn("实测覆盖 2/13", tp_matrix.render([sample]))
+        self.assertIn("Coverage 2/13", tp_matrix.render([sample]))
         for key in ("db", "policy", "rules", "version", "proof", "available"):
             row = fixture(1)
             obj = row if key in row else row["cases"]["sukisu.install"]
             obj[key] = None
             report = tp_matrix.render([row])
-            self.assertIn("单机通过 1/1", report)
-            self.assertNotIn("已命中", report)
-            self.assertNotIn("未命中", report)
+            self.assertIn("Device pass rate 1/1", report)
+            self.assertNotIn("Hit", report)
+            self.assertNotIn("Miss", report)
         sample["cases"] = {}
-        self.assertIn("实测覆盖 0/13", tp_matrix.render([sample]))
+        self.assertIn("Coverage 0/13", tp_matrix.render([sample]))
         for source in ("synthetic", "negative", "history"):
             report = tp_matrix.render([dict(fixture(1), source=source)])
-            self.assertIn("不可计算", report)
-            self.assertNotIn("已命中", report)
+            self.assertIn("unavailable", report)
+            self.assertNotIn("Hit", report)
 
     def test_mixed_and_duplicate(self):
         hit, miss, invalid, pending = fixture(1), fixture(2, True), fixture(3), fixture(4)
@@ -346,14 +355,14 @@ class MatrixTest(unittest.TestCase):
         batch = [hit, miss, invalid, pending]
         report = tp_matrix.render(batch)
         self.assertEqual(report, tp_matrix.render([hit, *reversed(batch)]))
-        self.assertIn("命中率 1/2（50%），无效 1，待验证 1", report)
-        self.assertIn("实测覆盖 1/13，命中目标 1/13", report)
-        self.assertIn("未命中 · 缺 app.sukisu(B)", report)
+        self.assertIn("hit rate 1/2 (50%), Invalid 1, Pending 1", report)
+        self.assertIn("Coverage 1/13, targets hit 1/13", report)
+        self.assertIn("Miss · missing app.sukisu(B)", report)
         other = dict(hit, cases={"apatch.install": dict(FACT)})
-        self.assertIn("实测覆盖 2/13", tp_matrix.render([other, hit]))
+        self.assertIn("Coverage 2/13", tp_matrix.render([other, hit]))
         for conflict in (dict(hit, db=20), dict(hit, cases={
                 "sukisu.install": dict(FACT, proof="E-004")})):
-            with self.assertRaisesRegex(tp_certify.InputError, "冲突"):
+            with self.assertRaisesRegex(tp_certify.InputError, "conflict"):
                 tp_matrix.render([hit, conflict])
 
     def test_diagnostic_groups(self):
@@ -374,10 +383,10 @@ class MatrixTest(unittest.TestCase):
         rows = [hit, miss, ordinary, mock_scan()]
         report = tp_matrix.render(rows)
         self.assertEqual(report, tp_matrix.render([miss, *reversed(rows)]))
-        self.assertIn("runtime authorized-control arm64-v8a · apatch.runtime · 13250 命中率 1/2", report)
-        self.assertIn("runtime ordinary arm64-v8a · apatch.runtime · 13250 命中率 不可计算", report)
-        self.assertIn("APatch 诊断未知", report)
-        self.assertIn("缺 behavior.apatch_supercall(B)", report)
+        self.assertIn("runtime authorized-control arm64-v8a · apatch.runtime · 13250 hit rate 1/2", report)
+        self.assertIn("runtime ordinary arm64-v8a · apatch.runtime · 13250 hit rate unavailable", report)
+        self.assertIn("APatch diagnostic unknown", report)
+        self.assertIn("missing behavior.apatch_supercall(B)", report)
         for outcome, reason, abi in (("UNSUPPORTED", "ABI", "armeabi-v7a"),
                                      ("NOT_RUN", "CONFIG", "arm64-v8a"),
                                      ("NOT_RUN", "GATED", "arm64-v8a"),
@@ -386,8 +395,8 @@ class MatrixTest(unittest.TestCase):
             row["apatchDiagnostic"].update(outcome=outcome, reason=reason,
                                             processAbi=abi, errno=None)
             summary = tp_matrix.render([row])
-            self.assertIn("待验证 1" if outcome == "UNKNOWN" else "无效 1", summary)
-            self.assertNotIn("未命中", summary)
+            self.assertIn("Pending 1" if outcome == "UNKNOWN" else "Invalid 1", summary)
+            self.assertNotIn("Miss", summary)
 
     def test_invalid_diagnostics(self):
         hit = tp_certify.APATCH_HIT
@@ -418,25 +427,25 @@ class MatrixTest(unittest.TestCase):
             target = changed if key in changed else changed["cases"]["sukisu.install"]
             target[key] = value
             report = tp_matrix.render([fixture(1), changed])
-            self.assertIn("命中率 0/1", report)
-            self.assertIn("命中率 1/1", report)
-        self.assertIn("不可计算", tp_matrix.render([]))
+            self.assertIn("hit rate 0/1", report)
+            self.assertIn("hit rate 1/1", report)
+        self.assertIn("unavailable", tp_matrix.render([]))
 
     def test_combination(self):
         batch = [dict(fixture(i, i == 1), combination=dict(COMBO)) for i in range(20)]
         pair = tp_matrix.render(batch[:2])
-        self.assertIn("组合捕获 2/2", pair)
-        self.assertIn("单机通过 1/2", pair)
-        self.assertIn("缺 app.sukisu(B)", pair)
+        self.assertIn("Combination detection 2/2", pair)
+        self.assertIn("Device pass rate 1/2", pair)
+        self.assertIn("missing app.sukisu(B)", pair)
         for end in (3, 4):
             batch[-end].update(score=49, exit=1)
             for row in batch[-2:]:
                 row.update(conclusive=False, exit=1)
-            self.assertIn("17/20（85%） ≥85%" if end == 3 else "16/20（80%） <85%",
+            self.assertIn("17/20 (85%) ≥85%" if end == 3 else "16/20 (80%) <85%",
                           tp_matrix.render(batch))
         for field in ("proof", "susfs", "shamiko", "full"):
             row = dict(batch[0], combination={**COMBO, field: None})
-            self.assertIn("组合捕获 不可计算", tp_matrix.render([row]))
+            self.assertIn("Combination detection unavailable", tp_matrix.render([row]))
 
     def test_cli_privacy_and_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -452,7 +461,7 @@ class MatrixTest(unittest.TestCase):
             first = replay(path, sample)
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertEqual(first.stdout, replay(sample, path).stdout)
-            self.assertEqual(first.stdout.count("单机通过 1/1"), 1)
+            self.assertEqual(first.stdout.count("Device pass rate 1/1"), 1)
             secret = "SCAN-REPORT privateMarker /private/path " + PROFILE.stem
             for changes in (dict(serial=secret), dict(hits=["automation.unknown.privateMarker(C)"]),
                             dict(model=secret), dict(plan="a"*64), dict(exit=1), dict(db=True),

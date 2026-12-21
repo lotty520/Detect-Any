@@ -49,9 +49,7 @@ import com.detectany.core.model.Finding
 import com.detectany.feature.report.ReportModel
 
 /**
- * 威胁页（原证据页）：按「威胁」组织——用户心智：我中了什么、多严重、证据是什么。
- * 2026-11-12 v18：筛选行 FlowRow（字体放大不溢出）；威胁卡左缘严重度色条；
- * ruleId 等宽字体（安全工具语言）。
+ * Show the affected threat, severity and supporting evidence together.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -137,7 +135,7 @@ private fun ThreatCard(g: ThreatGroup) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.height(IntrinsicSize.Min).animateContentSize()) {
-            // 左缘严重度色条：一眼分级
+            // Severity stripe.
             Box(
                 Modifier
                     .width(4.dp)
@@ -229,7 +227,7 @@ fun FindingItem(idx: Int, f: ReportModel.FindingView) {
     }
 }
 
-/** 威胁类别 → 严重度语义色（v18 token 化，明暗各自对比度）。 */
+/** Use theme colors for contrast in both schemes. */
 @Composable
 fun categoryColor(category: Finding.Category): Color = with(severityColors()) {
     when (category) {

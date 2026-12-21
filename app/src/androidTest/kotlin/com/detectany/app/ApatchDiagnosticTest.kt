@@ -7,7 +7,7 @@ import com.detectany.core.model.Finding
 import org.junit.Assert.*
 import org.junit.Test
 
-/** APD-FR-003：仅测试包。只转写受控字段，不打印完整 meta。 */
+/** APD-FR-003: Export only the selected diagnostic fields from the test APK. */
 internal fun apatchDiagnostic(requested: Boolean, run: String, results: List<CollectorResult>): String? {
     if (!requested) return null
     require(run.matches(Regex("[A-Za-z0-9_-]{1,48}")))

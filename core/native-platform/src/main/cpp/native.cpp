@@ -13,7 +13,7 @@
 
 #include "maps_parser.h"
 
-// ---- 内部桥接声明（实现见 raw_syscalls.cpp / elf_inspect.cpp / props.cpp） ----
+// Internal declarations for the native bridge.
 long da_svc_fstatat(int dirfd, const char *path, struct stat *st, int flags);
 long da_libc_fstatat(int dirfd, const char *path, struct stat *st, int flags);
 long da_svc_faccessat(int dirfd, const char *path, int mode);
@@ -24,7 +24,7 @@ unsigned long da_maps_base(const char *path);
 int da_prop_list(std::vector<std::string> *out);
 int da_prop_get(const char *key, char *buf, size_t buf_size, int *truncated);
 
-// raw_syscalls.cpp / probes.cpp / elf_inspect.cpp 新增探针
+// Shared syscall and ELF entry points.
 long da_svc_statfs(const char *path, unsigned long *f_type, unsigned long *bsize, unsigned long *blocks);
 int da_supercall_timing(long *out_truncate_ns, long *out_ftruncate_ns, long *out_getpid_ns, int iterations);
 int da_fd_names(std::vector<std::string> *out);
@@ -56,9 +56,7 @@ extern "C" JNIEXPORT jstring JNICALL DA_PKG(NativePlatform_nativeVersion)(JNIEnv
     return env->NewStringUTF("detectany-native/0.2.0");
 }
 
-// ---------- SyscallJni：三路执行器（stat/access 的 libc 与 svc 两路） ----------
-// 约定：statXxx 返回 long[9] = [tag, errno, dev, ino, mode, uid, gid, size, mtimeSec]
-//       tag: 0=成功, 1=errno；accessXxx 返回 long[2] = [tag, errno]
+// Encode the syscall result and error for Kotlin.
 
 static jlongArray pack_stat(JNIEnv *env, long ret, int errnoValue, const struct stat &st) {
     jlong out[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -87,7 +85,7 @@ static jlongArray stat_common(JNIEnv *env, jstring jpath, long (*fn)(int, const 
     const long ret = fn(AT_FDCWD, path, &st, 0);
     int e = errno;
     if (rawSvc && ret != 0 && ret >= -4095L) {
-        e = static_cast<int>(-ret);  // 裸 svc 不写 errno —— 从负返回值反推
+        e = static_cast<int>(-ret);  // Direct calls do not set libc errno.
     }
     env->ReleaseStringUTFChars(jpath, path);
     return pack_stat(env, ret, e, st);
@@ -128,7 +126,7 @@ extern "C" JNIEXPORT jboolean JNICALL DA_PKG(SyscallJni_svcNrAllowed)(JNIEnv *, 
     return da_svc_nr_allowed(nr) ? JNI_TRUE : JNI_FALSE;
 }
 
-// ---------- ElfJni：磁盘自解析（不经 dlsym） ----------
+// Read symbols from the ELF file.
 
 extern "C" JNIEXPORT jlong JNICALL DA_PKG(ElfJni_exportValue)(JNIEnv *env, jobject, jstring jpath, jstring jsymbol) {
     const char *path = env->GetStringUTFChars(jpath, nullptr);
@@ -146,8 +144,7 @@ extern "C" JNIEXPORT jlong JNICALL DA_PKG(ElfJni_mappedBase)(JNIEnv *env, jobjec
     return static_cast<jlong>(base);
 }
 
-// 仅用于验证（任务 2.3）：dlsym 实测地址，与磁盘自解析的期望地址交叉比对。
-// 生产判定路径不使用 dlsym。
+// Use dlsym only as an independent test reference.
 extern "C" JNIEXPORT jlong JNICALL DA_PKG(ElfJni_dlsymAddress)(JNIEnv *env, jobject, jstring jsymbol) {
     const char *symbol = env->GetStringUTFChars(jsymbol, nullptr);
     void *addr = dlsym(RTLD_DEFAULT, symbol);
@@ -155,7 +152,7 @@ extern "C" JNIEXPORT jlong JNICALL DA_PKG(ElfJni_dlsymAddress)(JNIEnv *env, jobj
     return reinterpret_cast<jlong>(addr);
 }
 
-// ---------- ProbeJni：C2/C6/C8 行为与结构探针 ----------
+// Native collector adapters.
 
 extern "C" JNIEXPORT jlongArray JNICALL DA_PKG(SyscallJni_statfsSvc)(JNIEnv *env, jobject, jstring jpath) {
     const char *path = env->GetStringUTFChars(jpath, nullptr);
@@ -185,15 +182,14 @@ extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(ProbeJni_fdNames)(JNIEnv *env, 
     return to_string_array(env, names);
 }
 
-// 返回 String[]：元素 0 = "ret=<r>;errno=<e>"，后续 = 新增 fd 名
+// The first string encodes status. Remaining entries identify new descriptors.
 extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(ProbeJni_ksuProbe)(JNIEnv *env, jobject,
                                                                     jlong m1, jlong m2, jlong m3, jlong arg4) {
     long ret = 0;
     int err = 0;
     std::vector<std::string> new_fds;
-    // 2026-11-10 审计修复：原实现丢弃 -2（seccomp SIGSYS 不可判定）状态——
-    // da_ksu_probe 清零 ret/err 返回 -2，JNI 输出 "ret=0;errno=0" 假装完成，
-    // 掩盖了「探针在 API 28+ 从未真正执行」的事实（模拟器/P8 实测均此态）。
+    // Preserve -2 for a restricted operation. Zeroed return and error fields alone would falsely
+    // indicate completion.
     const int pr = da_ksu_probe(m1, m2, m3, arg4, &ret, &err, &new_fds);
     std::vector<std::string> out;
     char head[96];
@@ -318,7 +314,7 @@ extern "C" JNIEXPORT jlongArray JNICALL DA_PKG(ProbeJni_parseMaps)(JNIEnv *env, 
     return result;
 }
 
-// /proc/self 小文件 native 读取（cmdline/maps 等）。null = 打开/读取失败（Kotlin 侧降级 JVM 路径）。
+// Read small process files and signal when the JVM reader is needed.
 extern "C" JNIEXPORT jbyteArray JNICALL DA_PKG(ProbeJni_readSelfFile)(JNIEnv *env, jobject,
                                                                        jstring jpath, jint maxLen) {
     if (maxLen <= 0 || maxLen > 8 * 1024 * 1024) return nullptr;
@@ -332,14 +328,14 @@ extern "C" JNIEXPORT jbyteArray JNICALL DA_PKG(ProbeJni_readSelfFile)(JNIEnv *en
     return arr;
 }
 
-// 全量线程 comm（native 枚举）。null = 不可用（Kotlin 侧降级 JVM 路径）。
+// Enumerate thread names and signal when the JVM reader is needed.
 extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(ProbeJni_threadComms)(JNIEnv *env, jobject) {
     std::vector<std::string> comms;
     if (da_thread_comms(&comms) != 0) return nullptr;
     return to_string_array(env, comms);
 }
 
-// ---------- ElfJni 扩展（C7） ----------
+// ELF operations for code integrity.
 
 extern "C" JNIEXPORT jbyteArray JNICALL DA_PKG(ElfJni_readAtVaddr)(JNIEnv *env, jobject,
                                                                    jstring jpath, jlong vaddr, jint len) {
@@ -361,7 +357,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(ElfJni_relocations)(JNIEnv *env
     return to_string_array(env, relocs);
 }
 
-// ---------- PropJni：属性访问（API 24 兼容） ----------
+// Android property access.
 
 extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(PropJni_propList)(JNIEnv *env, jobject) {
     std::vector<std::string> props;
@@ -381,6 +377,6 @@ extern "C" JNIEXPORT jstring JNICALL DA_PKG(PropJni_propGet)(JNIEnv *env, jobjec
     const int rc = da_prop_get(key, value, sizeof(value), &truncated);
     env->ReleaseStringUTFChars(jkey, key);
     if (rc != 0) return nullptr;
-    // 截断约定：Kotlin 侧以 value.length == PROP_VALUE_MAX-1(91) 判「疑似截断」
+    // Kotlin treats values filling the legacy 91-byte payload as potentially truncated.
     return env->NewStringUTF(value);
 }

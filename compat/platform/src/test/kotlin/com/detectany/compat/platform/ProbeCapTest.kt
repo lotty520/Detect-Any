@@ -4,16 +4,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * 任务 1.3 验证单测：矩阵关键格。
- * 覆盖：statx 于 9-11 blocked（及全环境 blocked）、/proc/net/unix 10+ blocked（7 红利 allowed）、
- * memfd 按内核 ≥3.17 门控、getrandom 走 arc4random 回退。
+ * Test platform capability boundaries and supported fallbacks.
  */
 class ProbeCapTest {
 
     private fun env(api: Int, target: Int = 35, kernel: String? = "4.14.186") =
         PlatformEnv(api, target, kernel?.let(KernelVersion::parse))
 
-    // --- statx：策略性无条件禁用（内核缺失 + 9-11 SIGSYS 双重理由） ---
+    // Block statx regardless of kernel or API version.
 
     @Test
     fun statxBlockedOnAndroid9To11() {
@@ -28,7 +26,7 @@ class ProbeCapTest {
         assertEquals(ProbeCapability.BLOCKED, ProbeCap.status(Probe.STATX, env(35, kernel = "6.1.75")).capability)
     }
 
-    // --- /proc/net/unix：Android 7 红利 → 10+ 现代.targetSdk 阻塞 ---
+    // Unix socket access depends on platform and target SDK.
 
     @Test
     fun procNetUnixReadableOnAndroid7And8() {
@@ -50,7 +48,7 @@ class ProbeCapTest {
         assertEquals(ProbeCapability.BLOCKED, ProbeCap.status(Probe.PROC_NET_UNIX, env(29, target = 26)).capability)
     }
 
-    // --- memfd_create：内核 ≥3.17 门控（3.10 真空，禁止试探回退） ---
+    // Check memfd support before attempting the call.
 
     @Test
     fun memfdGatedByKernelVersion() {
@@ -70,7 +68,7 @@ class ProbeCapTest {
         assertEquals(ProbeCapability.BLOCKED, ProbeCap.status(Probe.MEMFD_CREATE, env(35, kernel = null)).capability)
     }
 
-    // --- getrandom：API<28 或老内核 → arc4random 回退 ---
+    // Use the compatible random source before API 28.
 
     @Test
     fun getrandomFallsBackToArc4randomOnApi24Kernel310() {
@@ -80,7 +78,7 @@ class ProbeCapTest {
 
     @Test
     fun getrandomDegradedOnApi24EvenWithNewKernelBecauseBionicWrapperMissing() {
-        // bionic 包装 API 28 才有；24/25 即使内核支持也走 arc4random
+        // An available wrapper does not guarantee a permitted syscall.
         assertEquals(ProbeCapability.DEGRADED, ProbeCap.status(Probe.GETRANDOM, env(25, kernel = "3.18.120")).capability)
     }
 
@@ -90,7 +88,7 @@ class ProbeCapTest {
         assertEquals(ProbeCapability.ALLOWED, ProbeCap.status(Probe.GETRANDOM, env(35, kernel = "6.1.75")).capability)
     }
 
-    // --- W^X / exec：targetSdk 29 分界 ---
+    // Test execution and writable mapping restrictions.
 
     @Test
     fun execFromHomeBlockedForModernTargetSdk() {
@@ -99,7 +97,7 @@ class ProbeCapTest {
         assertEquals(ProbeCapability.BLOCKED, ProbeCap.status(Probe.WX_MAPPING, env(35, target = 35)).capability)
     }
 
-    // --- key attestation：API 24 起 ---
+    // Attestation availability.
 
     @Test
     fun keyAttestationAvailableSinceApi24() {

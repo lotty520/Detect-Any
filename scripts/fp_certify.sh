@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
 # False positive certification. See site/accuracy.md.
-#
-# 用法：
-#   ./scripts/fp_certify.sh <serial>          # 全流程：L1 输入源核验 → L2 全扫 → 基线 diff → PASS/FAIL
-#   ./scripts/fp_certify.sh <serial> --new    # 新机型引导：打印 findings 供人工定级后生成基线
-#
-# 退出码：0=PASS  1=FAIL（附证据）  2=新机型（无基线，需人工定级）  3=环境错误
-#
-# 兼容性：不依赖 UI 点击（HyperOS 等 input 注入受限机型可用——扫描走 am instrument）；
-#        不依赖 jq（macOS 裸机可跑）。
+# Usage: scripts/fp_certify.sh <serial> [--new]
+# Inspect the inputs and run an instrumented L2 scan against the model baseline.
+# For an unknown device, review each finding before creating a local baseline.
+# Exit codes: 0 passed, 1 failed checks, 2 missing baseline, 3 environment error.
 set -u
 cd "$(dirname "$0")/.."
 
-SERIAL="${1:?用法: $0 <serial> [--new]}"
+SERIAL="${1:?Usage: $0 <serial> [--new]}"
 MODE="${2:-}"
 A="adb -s $SERIAL"
 PKG=com.detectany.app
@@ -26,23 +21,23 @@ echo "=================================================================="
 
 MODEL=$($A shell getprop ro.product.model 2>/dev/null | tr -d '\r')
 API=$($A shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r')
-[ -n "$MODEL" ] || { echo "ENV-ERROR: 设备不可达"; exit 3; }
+[ -n "$MODEL" ] || { echo "ENV-ERROR: Device unreachable"; exit 3; }
 echo "device: $MODEL (API $API)  $(date '+%F %T')"
 
 L1_FAIL=0
 
-# ---------- L1：输入源核验（静态确定性） ----------
+# Check selected inputs before running the scan.
 echo ""
-echo "--- L1 输入源核验 ---"
+echo "--- L1 input checks ---"
 
-l1() { # $1=项名 $2=期望(ABSENT/EMPTY/ZERO) $3=实际值
+l1() { # $1=name $2=expected(ABSENT/EMPTY/ZERO) $3=observed
   local name=$1 expect=$2 val="$3"
   if [ -z "$val" ]; then echo "  [OK]   $name ($expect)"
-  else echo "  [FAIL] $name ($expect) → 实际: $(echo "$val" | head -c 120)"; L1_FAIL=1; fi
+  else echo "  [FAIL] $name ($expect) → observed: $(echo "$val" | head -c 120)"; L1_FAIL=1; fi
 }
 
 pkgs=$($A shell pm list packages 2>/dev/null | tr -d '\r' | grep -iE "magisk|kernelsu|me\.weishu|sukisu|apatch|lsposed|lspatch|appium|hidemyapplist|autojs|zygisk|riru" | head -5)
-l1 "root/hook/automation 包" ABSENT "$pkgs"
+l1 "root/hook/automation packages" ABSENT "$pkgs"
 
 qemu=$($A shell getprop ro.kernel.qemu 2>/dev/null | tr -d '\r' | grep -x "1")
 l1 "ro.kernel.qemu=1" ABSENT "$qemu"
@@ -50,30 +45,30 @@ avdn=$($A shell getprop ro.boot.qemu.avd_name 2>/dev/null | tr -d '\r')
 l1 "ro.boot.qemu.avd_name" EMPTY "$avdn"
 
 goldfish=$($A shell dumpsys sensors 2>/dev/null | tr -d '\r' | grep -ci goldfish | grep -v '^0$')
-l1 "goldfish 传感器" ZERO "$goldfish"
+l1 "goldfish sensors" ZERO "$goldfish"
 
 devnodes=$($A shell "ls /dev/qemu_pipe /dev/goldfish_pipe 2>/dev/null" | tr -d '\r')
-l1 "/dev qemu/goldfish 节点" ABSENT "$devnodes"
+l1 "/dev qemu/goldfish nodes" ABSENT "$devnodes"
 
 modoverlay=$($A shell cat /proc/self/mountinfo 2>/dev/null | tr -d '\r' | grep " overlay " | grep -c "/data/adb" | grep -v '^0$')
-l1 "overlay 的 /data/adb upperdir 指纹（模块挂载）" ZERO "$modoverlay"
+l1 "overlay upperdir under /data/adb (module mount)" ZERO "$modoverlay"
 
-# 信息项（不判 PASS/FAIL，供记录）
-echo "  [info] 无障碍服务: $($A shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r' | cut -c1-100)"
-echo "  [info] overlay 挂载总数: $($A shell cat /proc/self/mountinfo 2>/dev/null | tr -d '\r' | grep -c ' overlay ')"
+# Record context without changing the result.
+echo "  [info] Accessibility services: $($A shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r' | cut -c1-100)"
+echo "  [info] Overlay mount count: $($A shell cat /proc/self/mountinfo 2>/dev/null | tr -d '\r' | grep -c ' overlay ')"
 
 if [ "$L1_FAIL" = 1 ]; then
   echo ""
-  echo "L1 FAIL：输入源不干净或探针判据被证伪——先修探针/换设备，再做扫描。"
+  echo "L1 FAIL. Review the probe criteria and verify the device before scanning."
   exit 1
 fi
-echo "  → L1 全部通过（结构性不可能误报）"
+echo "  → L1 input checks passed"
 
-# ---------- L2：instrumented 全扫 ----------
+# Run the instrumented full scan.
 echo ""
-echo "--- L2 干净全扫 ---"
-$A install -r -t "$APK" >/dev/null 2>&1 || { echo "ENV-ERROR: 主包安装失败（设备侧确认弹窗？）"; exit 3; }
-$A install -r -t "$TESTAPK" >/dev/null 2>&1 || { echo "ENV-ERROR: 测试包安装失败"; exit 3; }
+echo "--- L2 full scan on a clean device ---"
+$A install -r -t "$APK" >/dev/null 2>&1 || { echo "ENV-ERROR: App installation failed. Check the device for a confirmation prompt."; exit 3; }
+$A install -r -t "$TESTAPK" >/dev/null 2>&1 || { echo "ENV-ERROR: Test APK installation failed"; exit 3; }
 
 source scripts/certify_scan.sh || exit 3
 REPORT=$(certify_l2_scan "${SERIAL}" "${PKG}") || exit 3
@@ -81,7 +76,7 @@ read -r SCORE CONCL FINDINGS <<< "${REPORT}"
 echo "  score=$SCORE conclusive=$CONCL findings=$(echo "$FINDINGS" | tr ';' '\n' | grep -c . || true)"
 echo "$FINDINGS" | tr ';' '\n' | sed 's/^ *//' | grep -v '^$' | sed 's/^/    /'
 
-# ---------- 基线定位 ----------
+# Find the model baseline.
 BASE=""
 for cand in "$BASE_DIR/$MODEL.json" "$BASE_DIR/$(echo "$MODEL" | tr '[:upper:]' '[:lower:]').json" "$BASE_DIR/$(echo "$MODEL" | tr -d ' ' | tr '[:upper:]' '[:lower:]').json"; do
   [ -f "$cand" ] && BASE="$cand" && break
@@ -106,13 +101,13 @@ EOF
   exit 2
 fi
 
-# ---------- 基线 diff（awk 单趟匹配：条目 "prefix(C)" 命中 = ruleId 前缀 + 置信一致） ----------
+# Match each finding by rule prefix and exact grade.
 echo ""
-echo "--- 基线 diff ($BASE) ---"
+echo "--- Baseline diff ($BASE) ---"
 RESULT=$(awk -v findings="$FINDINGS" -v basefile="$BASE" '
 BEGIN {
   n = split(findings, F, ";")
-  # 读基线全部条目（testHarness + expected），标记 harness
+  # Track test harness observations separately from the expected device state.
   harness = 0
   while ((getline line < basefile) > 0) {
     if (line ~ /"testHarness"/) harness = 1
@@ -135,15 +130,15 @@ BEGIN {
     hit = 0
     for (j = 1; j <= cnt; j++) {
       if (index(rid, P[j]) == 1 && conf == C[j]) {
-        printf "  [OK]   %s (%s)\n", f, (H[j] ? "harness 构造项" : "expected 合法形态")
+        printf "  [OK]   %s (%s)\n", f, (H[j] ? "test harness" : "expected device state")
         hit = 1; used[j] = 1; break
       }
     }
-    if (!hit) { printf "  [FAIL] %s ← 基线外（FP 嫌疑）\n", f; unmatched++; if (conf == "A") aplus++ }
+    if (!hit) { printf "  [FAIL] %s ← outside baseline (possible false positive)\n", f; unmatched++; if (conf == "A") aplus++ }
   }
   drift = 0
   for (j = 1; j <= cnt; j++) if (!used[j] && !H[j]) { drift++ }
-  if (drift > 0) printf "  [WARN] %d 条 expected 基线条目本次未出现（漂移，复核定级）\n", drift
+  if (drift > 0) printf "  [WARN] %d expected entries missing. Review baseline drift.\n", drift
   printf "STATS %d %d %d %d\n", unmatched, aplus + 0, maxscore + 0, drift
 }' )
 echo "$RESULT" | grep -v '^STATS'
@@ -152,23 +147,23 @@ UNMATCHED=$(echo "$STATS" | awk '{print $2}')
 APLUS=$(echo "$STATS" | awk '{print $3}')
 BASE_MAX=$(echo "$STATS" | awk '{print $4}')
 
-# ---------- 门槛判定 ----------
+# Apply the baseline thresholds.
 echo ""
-echo "--- 判定 ---"
+echo "--- Verdict ---"
 VERDICT=PASS
-[ "$APLUS" -gt 0 ] && { echo "  [FAIL] 存在 A 级 finding ×$APLUS"; VERDICT=FAIL; }
-[ "$UNMATCHED" -gt 0 ] && { echo "  [FAIL] 基线外 finding ×$UNMATCHED"; VERDICT=FAIL; }
-[ -n "$BASE_MAX" ] && [ "$SCORE" -gt "$BASE_MAX" ] 2>/dev/null && { echo "  [FAIL] score $SCORE > 基线 maxScore $BASE_MAX"; VERDICT=FAIL; }
+[ "$APLUS" -gt 0 ] && { echo "  [FAIL] Grade A findings: $APLUS"; VERDICT=FAIL; }
+[ "$UNMATCHED" -gt 0 ] && { echo "  [FAIL] Unexpected findings: $UNMATCHED"; VERDICT=FAIL; }
+[ -n "$BASE_MAX" ] && [ "$SCORE" -gt "$BASE_MAX" ] 2>/dev/null && { echo "  [FAIL] score $SCORE > baseline maxScore $BASE_MAX"; VERDICT=FAIL; }
 [ "$CONCL" = "true" ] && { echo "  [FAIL] conclusive=true"; VERDICT=FAIL; }
-[ "$VERDICT" = "PASS" ] && echo "  门槛全过：0 A 级 / 0 基线外 / score≤${BASE_MAX:-n/a} / Inconclusive"
+[ "$VERDICT" = "PASS" ] && echo "  All checks passed: no grade A or unexpected findings / score≤${BASE_MAX:-n/a} / Inconclusive"
 
 echo ""
 echo "=================================================================="
 if [ "$VERDICT" = "PASS" ]; then
   echo " ✓ FP CERTIFIED · $MODEL · score=$SCORE Inconclusive · $(date '+%F %T')"
-  echo "   请在本地保留核准记录，分享前先脱敏"
+  echo "   Keep certification records local and redact them before sharing."
   exit 0
 else
-  echo " ✗ FP CERTIFICATION FAILED · $MODEL · 不得 commit/tag（核准流程见 site/accuracy.md）"
+  echo " ✗ FP CERTIFICATION FAILED · $MODEL · Do not commit or tag. See site/accuracy.md"
   exit 1
 fi

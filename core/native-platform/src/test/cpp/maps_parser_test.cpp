@@ -12,7 +12,7 @@ int main() {
     assert(input.substr(out[2], 4) == "r-xp" && input.substr(out[3], out[4]) == "/data/lib.so");
     assert(out[5] == 0x7000000000LL && out[6] == 0x7000001000LL);
     assert(input.substr(out[7], 4) == "rw-s" && out[9] == 0);
-    const std::string unicode = "1-2 r--p 0 00:00 0 /data/目录.so\n";
+    const std::string unicode = "1-2 r--p 0 00:00 0 /data/\u76ee\u5f55.so\n";
     assert(da_maps::parse(unicode.data(), unicode.size(), out, 1));
     assert(out[2] == -1 && out[3] == 0 && out[4] == static_cast<int64_t>(unicode.size() - 1));
     assert(!da_maps::parse(input.data(), input.size(), out, 1));

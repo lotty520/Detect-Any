@@ -12,8 +12,7 @@ import com.detectany.core.model.SignatureEntries
 import java.security.MessageDigest
 
 /**
- * C5 应用指纹（任务 3.5）：<queries> 声明式枚举 + 签名证书钉住 + DEX 内容探针。
- * spoofed 包名变体靠 dexStrings 内容指纹兜底（KSU-Next/SukiSU 官方随机化包名/类名/so 名）。
+ * C5 checks visible packages against signing certificates and APK contents.
  */
 class AppFingerprintCollector(
     private val packageQuery: (String) -> PackageHit? = { null },
@@ -21,7 +20,7 @@ class AppFingerprintCollector(
     private val entries: List<SignatureEntries.AppEntry> = defaultAppEntries(),
 ) : Collector {
 
-    /** 单包观测：安装与否 + 证书摘要 + base.apk 路径。 */
+    /** Observations for one package. */
     data class PackageHit(val installed: Boolean, val certSha256Hex: String?, val baseApkPath: String?)
 
     override val id: CollectorId = CollectorId.C5_APP_FINGERPRINT
@@ -29,13 +28,11 @@ class AppFingerprintCollector(
     override fun collect(input: ScanInput): CollectorResult = try {
         val findings = mutableListOf<Finding>()
         for (entry in entries) {
-            // 两步策略（时延优化 2026-11-06）：先查包名（~0ms），命中才读 APK 内容
+            // Check package visibility before reading the APK.
             val hit = entry.packageNames.asSequence()
                 .mapNotNull { name -> packageQuery(name)?.takeIf { it.installed }?.let { name to it } }
                 .firstOrNull() ?: continue
-            // 分层：pins→签名比对（快）；dexStrings→内容扫描（仅该条目探针 + 命中即停）；
-            // 都无→包名 C 级（零扫描）。2026-11-10 性能修复：探针按条目下推，
-            // 双 manager 场景 3.2s → 亚秒（原全框架超集扫描纯属浪费）
+            // Compare pins first and scan only relevant content markers.
             val present = if (entry.certPins.isEmpty() && entry.dexStrings.isNotEmpty()) {
                 apkStringProbe(hit.second.baseApkPath ?: "", entry.dexStrings)
             } else {
@@ -50,7 +47,7 @@ class AppFingerprintCollector(
     }
 
     companion object {
-        /** 生产环境工厂：PackageManager 取包 + 读 base.apk 字节做字符串探针（特征条目可注入）。 */
+        /** Production PackageManager adapter with injectable signature entries. */
         fun fromContext(
             context: Context,
             entries: List<SignatureEntries.AppEntry> = defaultAppEntries(),
@@ -58,17 +55,14 @@ class AppFingerprintCollector(
             val pm = context.packageManager
             val query: (String) -> PackageHit? = { name ->
                 runCatching {
-                    // API 28+：GET_SIGNING_CERTIFICATES（签名轮替/密钥升级场景下
-                    // 废弃路径可能返回旧签名）；低版本回退 GET_SIGNATURES
+                    // Select the signing interface by API level.
                     val info = if (android.os.Build.VERSION.SDK_INT >= 28) {
                         pm.getPackageInfo(name, PackageManager.GET_SIGNING_CERTIFICATES)
                     } else {
                         @Suppress("DEPRECATION") pm.getPackageInfo(name, PackageManager.GET_SIGNATURES)
                     }
-                    // 2026-12-14 审计修复：取证书的两支必须彻底分开。原实现合流后无条件读
-                    // `info.signingInfo` —— 该字段 API 28 才有，低版本上直接字段访问抛
-                    // NoSuchFieldError，被下面的 runCatching 吞掉后整条查询返回 null：
-                    // API 24–27 上全部应用指纹（Magisk/KSU/APatch manager…）静默失效。
+                    // Keep the two certificate paths separate. Reading legacy fields on newer
+                    // Android can silently lose matches.
                     val cert = if (android.os.Build.VERSION.SDK_INT >= 28) {
                         info.signingInfo?.apkContentsSigners?.firstOrNull()
                     } else {
@@ -84,19 +78,16 @@ class AppFingerprintCollector(
                 }.getOrNull()
             }
             val probe: (String, List<String>) -> Set<String> = { apkPath, probes ->
-                // 流式分块扫描（64KB 块 + 跨块 overlap）：大 APK（Magisk 30MB+）不整读，
-                // 内存 O(块) 且全部探针命中即停——C5 时延/内存双修（2026-11-06）；
-                // 探针由调用方按条目传入（2026-11-10：早退实际生效——条目自身
-                // 探针在其 APK 内真实存在，不再被无关框架探针拖完全量）
+                // Stream 64 KB blocks and retain enough overlap for markers crossing a boundary.
                 scanApkStrings(apkPath, probes)
             }
             return AppFingerprintCollector(query, probe, entries)
         }
 
-        /** APK 内搜索的探针字符串超集（各框架条目从中取子集）。 */
+        /** Collect the markers used by active entries. */
         private const val CHUNK = 64 * 1024
 
-        /** 流式扫描 APK 字节：命中即记录，全部命中提前终止；跨块边界以 overlap 保护。 */
+        /** Remember each match and stop once all requested markers are present. */
         internal fun scanApkStrings(apkPath: String, probes: List<String>): Set<String> = runCatching {
             val f = java.io.File(apkPath)
             if (!f.isFile || probes.isEmpty()) return@runCatching emptySet<String>()
@@ -108,7 +99,7 @@ class AppFingerprintCollector(
                 while (found.size < probes.size) {
                     val n = input.read(buf)
                     if (n <= 0) break
-                    // window = 上块尾部 + 本块（ISO-8859-1 单字节映射，无损）
+                    // ISO-8859-1 maps each byte to one character across the overlap window.
                     val window = tail + buf.copyOf(n)
                     val wtxt = String(window, Charsets.ISO_8859_1)
                     for (p in probes) {
@@ -122,7 +113,7 @@ class AppFingerprintCollector(
     }
 }
 
-/** 匹配逻辑（纯 Kotlin，主机单测覆盖 spoofed 变体）。 */
+/** Pure matcher for host tests. */
 object AppFingerprintMatcher {
 
     fun match(
@@ -132,7 +123,7 @@ object AppFingerprintMatcher {
         presentStrings: Set<String>,
     ): Finding? {
         val verifiedGrade = if (entry.confidence == Confidence.C) Confidence.C else Confidence.B
-        // 证书钉住优先：命中包名后证书必须匹配；不匹配 → 排除误报（同名包非官方重打包）
+        // A pinned package requires a matching certificate. A reused package name is insufficient.
         if (entry.certPins.isNotEmpty()) {
             if (certSha256Hex != null && entry.certPins.any { it.equals(certSha256Hex, ignoreCase = true) }) {
                 return Finding(
@@ -147,11 +138,7 @@ object AppFingerprintMatcher {
             }
             return null
         }
-        // 内容指纹 = 包名命中的二次验证（Luckin Coffee 教训：防同名无关 app 假阳性）。
-        // 2026-11-06 语义修正：any 命中（containsAll 曾致整条漏检）。
-        // 2026-11-10 准确性双向修正：内容未命中不再 return null（官方 manager 全压缩
-        // 构建时整条漏检 = FN 洞），降级 C——精确域名式包名的撞名风险极低
-        // （撞名者本身即仿冒），接受为 C 级 weight-only；内容命中最高 B，受条目等级限制。
+        // Content corroborates a package match up to the configured grade.
         if (entry.dexStrings.isNotEmpty()) {
             if (entry.dexStrings.any { it in presentStrings }) {
                 return Finding(
@@ -174,7 +161,7 @@ object AppFingerprintMatcher {
                 raw = mapOf("package" to packageName, "contentVerified" to "false"),
             )
         }
-        // 无 pins 无探针 → 仅包名（弱）
+        // Package names alone are weak evidence.
         return Finding(
             ruleId = entry.id,
             collector = CollectorId.C5_APP_FINGERPRINT,
@@ -188,7 +175,7 @@ object AppFingerprintMatcher {
 }
 
 internal fun defaultAppEntries(): List<SignatureEntries.AppEntry> = listOf(
-    // Magisk v31.1 已移除 hide/repackage → 官方包名重新有效
+    // Magisk 31.1 restored the standard package name.
     SignatureEntries.AppEntry(
         id = "app.magisk",
         packageNames = listOf("com.topjohnwu.magisk"),
@@ -197,7 +184,7 @@ internal fun defaultAppEntries(): List<SignatureEntries.AppEntry> = listOf(
         confidence = Confidence.B,
         category = Finding.Category.ROOT_USERSPACE,
     ),
-    // KSU 主线（包名可经 gradle 重命名 → 内容指纹兜底）
+    // KernelSU package names can vary by build.
     SignatureEntries.AppEntry(
         id = "app.ksu",
         packageNames = listOf("me.weishu.kernelsu", "me.weishu.kernelsu.pr"),
@@ -206,7 +193,7 @@ internal fun defaultAppEntries(): List<SignatureEntries.AppEntry> = listOf(
         confidence = Confidence.B,
         category = Finding.Category.ROOT_KERNEL,
     ),
-    // KSU-Next（spoofed 变体：包名随机 6 字母三段 → 只能内容指纹）
+    // KernelSU-Next variants may require content evidence.
     SignatureEntries.AppEntry(
         id = "app.ksunext",
         packageNames = listOf("com.rifsxd.ksunext"),
@@ -215,7 +202,7 @@ internal fun defaultAppEntries(): List<SignatureEntries.AppEntry> = listOf(
         confidence = Confidence.B,
         category = Finding.Category.ROOT_KERNEL,
     ),
-    // SukiSU（spoofed 构建随机化包名/类名/so 名 → 内容指纹）
+    // SukiSU variants can retain characteristic library names.
     SignatureEntries.AppEntry(
         id = "app.sukisu",
         packageNames = listOf("com.sukisu.ultra", "io.sukisu.ultra", "com.sukisu.zako"),
@@ -224,7 +211,7 @@ internal fun defaultAppEntries(): List<SignatureEntries.AppEntry> = listOf(
         confidence = Confidence.B,
         category = Finding.Category.ROOT_KERNEL,
     ),
-    // APatch（hide manager 已移除，官方包名有效）
+    // APatch manager visibility varies.
     SignatureEntries.AppEntry(
         id = "app.apatch",
         packageNames = listOf("me.bmax.apatch"),

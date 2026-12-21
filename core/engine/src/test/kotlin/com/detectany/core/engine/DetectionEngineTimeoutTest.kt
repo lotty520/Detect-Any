@@ -18,15 +18,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-/** 2026-12-14 审计修复：单采集器预算（join 无界等待 → 卡死即整次扫描挂起）+ 管道外发现进报告。 */
+/** Test deadlines, worker replacement and additional findings. */
 class DetectionEngineTimeoutTest {
 
-    /** 卡死采集器：忽略中断，直到 [release] 置位（测试收尾释放，不留悬挂线程）。 */
+    /** Ignore interrupts until explicitly released. Clean up the thread after each test. */
     private class HungCollector(override val id: CollectorId, private val release: AtomicBoolean) : Collector {
         override fun collect(input: ScanInput): CollectorResult = hang(id, release)
     }
 
-    /** 首次调用卡死、之后正常——用于验证「超时后换池，后续扫描不被饿死」。 */
+    /** Block only the first call to exercise pool recovery. */
     private class HangOnceCollector(override val id: CollectorId, private val release: AtomicBoolean) : Collector {
         private val calls = AtomicInteger()
         override fun collect(input: ScanInput): CollectorResult =
@@ -37,7 +37,7 @@ class DetectionEngineTimeoutTest {
         override fun collect(input: ScanInput) = CollectorResult(id, CollectorResult.Status.OK)
     }
 
-    /** 可中断的慢采集器：睡 [millis] 后正常返回；被换池 shutdownNow 打断时以 BLOCKED 返回。 */
+    /** An interruptible collector returns a blocked result on cancellation. */
     private class SlowCollector(override val id: CollectorId, private val millis: Long) : Collector {
         override fun collect(input: ScanInput): CollectorResult = try {
             Thread.sleep(millis)
@@ -53,7 +53,7 @@ class DetectionEngineTimeoutTest {
                 try {
                     Thread.sleep(50)
                 } catch (_: InterruptedException) {
-                    // 模拟不响应中断的阻塞 IO
+                    // Simulate uninterruptible I/O.
                 }
             }
             return CollectorResult(id, CollectorResult.Status.OK)
@@ -63,7 +63,7 @@ class DetectionEngineTimeoutTest {
     private val rules = RulesEngine(BundledRuleSet.ruleSet)
     private val input = ScanInput(ScanTier.L2, 35, 35, "6.1.75", "arm64-v8a")
 
-    /** 单线程池：最易被卡死任务饿死的形态。 */
+    /** A single worker exposes starvation immediately. */
     private fun singleThreadFactory(): () -> ExecutorService = {
         Executors.newSingleThreadExecutor { r ->
             Thread(r, "test-collector").apply { isDaemon = true }
@@ -83,12 +83,12 @@ class DetectionEngineTimeoutTest {
             val hung = report.collectorResults.first { it.collector == CollectorId.C2_MOUNT }
             assertEquals(CollectorResult.Status.BLOCKED, hung.status)
             assertTrue(hung.meta["error"].orEmpty().contains("timeout"), hung.meta.toString())
-            // 其余采集器结果照常保留；逾期者不计分
+            // Keep completed results even when another collector times out.
             assertEquals(CollectorResult.Status.OK, report.collectorResults.first { it.collector == CollectorId.C1_PATH }.status)
             assertEquals(listOf(CollectorId.C2_MOUNT), report.degradedCollectors)
             assertEquals(0, report.verdict.riskScore)
             assertFalse(report.verdict.conclusive)
-            assertTrue(report.elapsedMs < 5_000, "扫描应在预算量级内返回，实测 ${report.elapsedMs}ms")
+            assertTrue(report.elapsedMs < 5_000, "Expected the scan to finish near its budget, took ${report.elapsedMs}ms")
         } finally {
             release.set(true)
         }
@@ -109,8 +109,8 @@ class DetectionEngineTimeoutTest {
                 executorFactory = singleThreadFactory(),
                 collectorTimeoutMs = 500L,
             ).scan(input)
-            // 单线程池下三个卡死任务串行排队：若按「各采集器各自计时」则需 3×500ms，后两个甚至尚未开跑
-            assertTrue(report.elapsedMs < 2_500, "统一截止应把整次扫描压在预算量级，实测 ${report.elapsedMs}ms")
+            // Queued work shares the same deadline even if it never starts.
+            assertTrue(report.elapsedMs < 2_500, "Expected one deadline for the entire scan, took ${report.elapsedMs}ms")
             assertTrue(
                 report.collectorResults.all { it.status == CollectorResult.Status.BLOCKED && it.meta["error"].orEmpty().contains("timeout") },
                 report.collectorResults.toString(),
@@ -131,14 +131,14 @@ class DetectionEngineTimeoutTest {
             collectorTimeoutMs = 500L,
         )
         try {
-            // 第一次扫描把唯一的线程让给卡死任务 → 超时降级
+            // The first scan consumes the only worker.
             val first = engine.scan(input)
             assertEquals(CollectorResult.Status.BLOCKED, first.collectorResults.single().status)
 
-            // 卡死线程仍占着旧池；第二次扫描必须跑在新池上并正常完成
+            // The second scan needs fresh capacity while the first worker remains blocked.
             val second = engine.scan(input)
-            assertEquals(CollectorResult.Status.OK, second.collectorResults.single().status, "超时后必须换池，否则后续扫描排队饿死（永久超时）")
-            assertTrue(second.elapsedMs < 2_000, "第二次扫描不应再等预算，实测 ${second.elapsedMs}ms")
+            assertEquals(CollectorResult.Status.OK, second.collectorResults.single().status, "Replace the timed-out pool to keep subsequent scans from starving")
+            assertTrue(second.elapsedMs < 2_000, "The second scan should finish early, took ${second.elapsedMs}ms")
         } finally {
             release.set(true)
             engine.shutdown()
@@ -147,11 +147,10 @@ class DetectionEngineTimeoutTest {
 
     @Test
     fun timeoutWhileAnotherScanIsInFlightDefersTheRecycle() {
-        // 2026-12-15 审计返修：换池 = shutdownNow 旧池。L2 超时换池时若 L1 仍在同一池上跑，
-        // 它的采集器线程会被打断——在途扫描凭空多出 BLOCKED。换池必须推迟到在途扫描收尾。
+        // Replacing a pool would interrupt other scans. Wait until all users finish.
         val release = AtomicBoolean(false)
         val engine = DetectionEngine(
-            // C1 属于 L1 快集合；只有 L2 才会带上卡死的 C2
+            // C1 is in both tiers. Only L2 includes the blocked C2 in this test.
             collectors = listOf(SlowCollector(CollectorId.C1_PATH, 300L), HungCollector(CollectorId.C2_MOUNT, release)),
             rules = rules,
             collectorTimeoutMs = 400L,
@@ -160,10 +159,10 @@ class DetectionEngineTimeoutTest {
             Thread(r, "test-scan").apply { isDaemon = true }
         }
         try {
-            // t≈0：L2 的 C2 卡死 → t≈400 超时，触发换池
+            // Start the full scan with a blocked mount collector.
             val l2 = callers.submit<DetectionEngine.ScanReport> { engine.scan(input, ScanTier.L2) }
             Thread.sleep(150)
-            // t≈150：L1 只有 C1，t≈450 正常结束（预算内）——正好跨过 L2 的换池时刻
+            // Overlap the quick scan with the deadline of the full scan.
             val l1 = callers.submit<DetectionEngine.ScanReport> { engine.scan(input, ScanTier.L1) }
 
             assertEquals(ScanCoverage.State.INCOMPLETE, l2.get().coverage.state)
@@ -172,7 +171,7 @@ class DetectionEngineTimeoutTest {
             assertEquals(CollectorResult.Status.BLOCKED, hung.status)
             assertTrue(hung.meta["error"].orEmpty().contains("timeout"), hung.meta.toString())
             val slow = l1.get().collectorResults.single()
-            assertEquals(CollectorResult.Status.OK, slow.status, "在途扫描不得因另一次扫描换池被中断：${slow.meta}")
+            assertEquals(CollectorResult.Status.OK, slow.status, "Replacing the pool interrupted an active scan: ${slow.meta}")
         } finally {
             release.set(true)
             callers.shutdownNow()
@@ -236,9 +235,9 @@ class DetectionEngineTimeoutTest {
         )
         val report = DetectionEngine(collectors = listOf(OkCollector(CollectorId.C1_PATH)), rules = rules)
             .scan(input, extraFindings = listOf(extra))
-        assertEquals(listOf(extra), report.extraFindings, "管道外发现必须随报告透出（供 presenter/exporter 直译）")
-        assertTrue(report.collectorResults.flatMap { it.findings }.isEmpty(), "管道外发现不混入采集器结果")
-        assertTrue(report.verdict.conclusive, "管道外发现照常参与评分")
+        assertEquals(listOf(extra), report.extraFindings, "The report should expose additional findings for display and export")
+        assertTrue(report.collectorResults.flatMap { it.findings }.isEmpty(), "Additional findings must remain separate from collector results")
+        assertTrue(report.verdict.conclusive, "Additional findings should contribute to scoring")
         assertTrue("selfguard.repackaged_signature" in report.verdict.evidenceVector)
     }
 }

@@ -1,19 +1,19 @@
 package com.detectany.core.nativeplatform
 
 /**
- * 属性访问桥（任务 2.4）：统一走 API 24 兼容的 __system_property_read 路径。
+ * Select property callbacks or the legacy interface by platform capability.
  */
 object PropJni {
     init { NativePlatform.ensureLoaded() }
 
-    /** 全量 "key=value" 枚举。 */
+    /** Enumerate key-value pairs. */
     external fun propList(): Array<String>
 
-    /** 单键读取；null = 键不存在。值长度 91 视为疑似截断（PROP_VALUE_MAX=92）。 */
+    /** Return null for absent keys and flag values that fill the legacy buffer. */
     external fun propGet(key: String): String?
 }
 
-/** 属性观测视图 + 截断处理。 */
+/** Preserve truncation information with the property value. */
 class SystemPropertiesBridge {
     data class PropValue(val key: String, val value: String, val possiblyTruncated: Boolean)
 

@@ -7,9 +7,7 @@ import com.detectany.core.model.SupercallSpec
 import kotlinx.serialization.json.Json
 
 /**
- * 内置签名基线（任务 4.1/4.2：离线首扫可用）。
- * 内容与 2026-11 调研对齐（各采集器 default* 条目的数据化形态）；
- * 热更新后由 SignatureStore.current() 替代。
+ * Bundled offline baseline. Consumers should use the current store snapshot after updates.
  */
 object BundledSignatureDb {
 
@@ -20,7 +18,7 @@ object BundledSignatureDb {
 
     val db: SignatureDb by lazy { json.decodeFromString(SignatureDb.serializer(), JSON_TEXT) }
 
-    /** 转采集器消费的条目视图（drops until 失效条目的兜底过滤：until 非空且已标记失效的场景由数据侧控制）。 */
+    /** Build collector views with the applicable version filters. */
     fun toEntries(db: SignatureDb = this.db): SignatureEntries = SignatureEntries(
         paths = db.paths.map { SignatureEntries.PathEntry(it.id, it.path, it.framework, confidence(it.confidence), category(it.category)) },
         sockets = db.sockets.map { SignatureEntries.SocketEntry(it.id, it.name, it.framework, confidence(it.confidence), category(it.category)) },
@@ -37,7 +35,10 @@ object BundledSignatureDb {
     private fun parsePositive(value: String?): Long? =
         value?.takeIf(positiveHex::matches)?.toLongOrNull(16)?.takeIf { it > 0 }
 
-    /** APD-FR-001：设备局部跳过损坏的 APatch 族，签发前则拒绝显式错误。 */
+    /**
+     * APD-FR-001: Skip unsupported local entries and reject explicit configuration errors in strict
+     * mode.
+     */
     fun toSupercallSpecs(
         db: SignatureDb = this.db,
         strict: Boolean = false,
@@ -48,7 +49,7 @@ object BundledSignatureDb {
             if (e.family == "ksu_prctl") {
                 val option = parsePositive(e.magic1Hex)
                 if (prctlCount != 1 || option == null || option !in SupercallSpec.LEGACY_OPTION_RANGE) {
-                    require(!strict) { "ksu_prctl 配置重复或选项无效" }
+                    require(!strict) { "Duplicate ksu_prctl configuration or invalid option" }
                     return@mapNotNull null
                 }
                 return@mapNotNull SupercallSpec(family = e.family, magic1 = option)
@@ -57,7 +58,7 @@ object BundledSignatureDb {
                 val cmd = parsePositive(e.helloCmdHex)
                 val magic = parsePositive(e.helloMagicHex)
                 if (apatchCount != 1 || e.superkey.isNullOrBlank() || cmd == null || magic == null) {
-                    require(!strict) { "APatch 配置重复或字段无效" }
+                    require(!strict) { "Duplicate APatch configuration or invalid field" }
                     return@mapNotNull null
                 }
                 return@mapNotNull com.detectany.core.model.SupercallSpec(

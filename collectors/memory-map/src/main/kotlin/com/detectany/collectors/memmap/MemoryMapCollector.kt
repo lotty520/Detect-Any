@@ -9,8 +9,7 @@ import com.detectany.core.model.ScanInput
 import com.detectany.core.nativeplatform.ProbeJni
 
 /**
- * C6 内存映射（任务 3.6）：maps/smaps/私有脏页/soinfo 链表交叉/RWX 自探针/fd readlink。
- * （ART class_loaders_ 链表计数为 native 深遍历项，独立迭代中——本采集器不含，见任务 8.2 回归项。）
+ * C6 compares memory maps, file descriptors and loader observations.
  */
 class MemoryMapCollector(
     private val mapsReader: (() -> List<String>)? = null,
@@ -23,15 +22,12 @@ class MemoryMapCollector(
     override val id: CollectorId = CollectorId.C6_MEMORY_MAP
 
     override fun collect(input: ScanInput): CollectorResult = try {
-        // 2026-11-12 竞态修复：solist 快照必须先于 maps 快照。原顺序（maps 先）下，
-        // 两快照之间被 dlopen 的库（小米 Android 16 实证：Adreno 图形栈 12 条，扫描页
-        // 动画触发 GPU 初始化）呈现「solist 有、maps 无」→ mem.hidden_mapping 误报。
-        // 反转后：晚于 solist 加载的库不在 solist 里（不参与判定）；在 solist 里的库
-        // 加载时刻必然早于 maps 读取（真抹除时 maps 仍然缺失，检测能力不变）。
+        // Capture the loader list before maps. Libraries loaded between reads can then appear only
+        // in maps, avoiding false missing-library findings.
         val solistSnapshot = solist()
         val maps = mapsReader?.let { MapsParser.checked(it()) }
             ?: MapsParser.parseSnapshot(java.io.File("/proc/self/maps").readBytes())
-        // 时延优化：smaps 体积大（数 MB），仅当 maps 有可疑路径才解析
+        // Parse the larger smaps input only when required.
         val mapsSuspicious = maps.any { m ->
             val p = m.path ?: return@any false
             p.contains("memfd:") || p.contains("lspd") || p.contains("zygisk") ||
@@ -55,7 +51,7 @@ class MemoryMapCollector(
     }
 }
 
-/** maps 解析（纯 Kotlin）。 */
+/** Parse memory mappings. */
 data class MapEntry(val start: Long, val end: Long, val perms: String, val path: String?) {
     val executable: Boolean get() = perms.contains("x")
     val writable: Boolean get() = perms.contains("w")
@@ -110,7 +106,7 @@ object MapsParser {
         MapEntry(s, e, perms, path)
     }
 
-    /** smaps → (映射起始地址, Private_Dirty KB)。 */
+    /** Index private dirty memory in KB by mapping start. */
     fun parseSmapsPrivateDirty(lines: List<String>): Map<Long, Long> {
         val out = mutableMapOf<Long, Long>()
         var current: Long? = null
@@ -128,7 +124,7 @@ object MapsParser {
     }
 }
 
-/** 内存映射分析（纯 Kotlin，主机单测）。 */
+/** Analyze snapshots without Android dependencies. */
 object MemoryMapAnalyzer {
 
     fun analyze(
@@ -138,7 +134,7 @@ object MemoryMapAnalyzer {
         solist: List<String>,
         rwxProbeResult: Int,
     ): List<Finding> = buildList {
-        // 1) memfd / 匿名映射显示名含注入框架特征（Santander/Hunter 实测向量）
+        // Inspect anonymous and memory-backed labels.
         maps.filter { m ->
             val p = m.path ?: return@filter false
             p.contains("memfd:") && (p.contains("zygisk") || p.contains("lsposed") || p.contains("jit-cache-zygisk"))
@@ -156,7 +152,7 @@ object MemoryMapAnalyzer {
             )
         }
 
-        // 2) 已知路径字符串（lspd/riru/XposedBridge.jar/libzygisk）
+        // Match known path fragments.
         maps.filter { m ->
             val p = m.path ?: return@filter false
             listOf("lspd", "riru", "XposedBridge.jar", "libzygisk", "edxp").any { p.contains(it, ignoreCase = true) }
@@ -174,7 +170,7 @@ object MemoryMapAnalyzer {
             )
         }
 
-        // 3) libart 可执行段 Private_Dirty COW 脏页（Zygisk patch 痕迹）
+        // Inspect dirty executable pages in the runtime.
         privateDirty.forEach { (start, kb) ->
             val entry = maps.firstOrNull { it.start == start }
             if (entry?.path?.contains("libart") == true && kb > 0 && entry.executable) {
@@ -192,7 +188,7 @@ object MemoryMapAnalyzer {
             }
         }
 
-        // 4) fd readlink → /data/adb 路径（注入载体关联）
+        // Resolve descriptor links for related paths.
         fdNames.filter { it.startsWith("/data/adb") }.forEach { fd ->
             add(
                 Finding(
@@ -207,7 +203,7 @@ object MemoryMapAnalyzer {
             )
         }
 
-        // 5) soinfo 链表 vs maps 交叉：linker 权威列表中存在而 maps 不可见 = 隐藏映射
+        // Compare loader ranges with mapped addresses.
         for (line in solist) {
             val name = line.substringBefore('\t')
             val bias = line.substringAfter('\t').toLongOrNull() ?: continue
@@ -228,7 +224,7 @@ object MemoryMapAnalyzer {
             }
         }
 
-        // 6) RWX 自探针：maps 读取本身被 hook（A 级，物理不变量）
+        // Verify that a controlled allocation appears in the observed maps.
         if (rwxProbeResult == 0) {
             add(
                 Finding(

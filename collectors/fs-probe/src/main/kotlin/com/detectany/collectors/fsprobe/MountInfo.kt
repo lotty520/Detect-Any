@@ -5,7 +5,7 @@ import com.detectany.core.model.Finding
 import com.detectany.core.model.SignatureEntries
 
 /**
- * mountinfo 解析（C2，design.md D2）：纯 Kotlin，主机单测覆盖。
+ * Host-testable parser for Linux mount information.
  */
 data class MountEntry(
     val mountId: Long,
@@ -21,12 +21,11 @@ data class MountEntry(
 
 object MountInfoParser {
 
-    /** 解析 /proc/self/mountinfo 全部行；无法解析的行跳过。 */
+    /** Skip malformed rows. */
     fun parse(lines: List<String>): List<MountEntry> = lines.mapNotNull { parseLine(it) }
 
     fun parseLine(line: String): MountEntry? {
-        // 格式：36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue
-        // （"-" 前为可选字段区，之后为 fstype source superopts）
+        // The separator divides optional mount fields from filesystem data.
         val dash = line.lastIndexOf(" - ")
         if (dash < 0) return null
         val head = line.substring(0, dash).trim()
@@ -53,7 +52,7 @@ object MountInfoParser {
         )
     }
 
-    /** mountinfo 的转义：\040=空格、\011=tab、\134=backslash。 */
+    /** Decode the octal escapes used in mount paths. */
     private fun unescape(s: String): String = s
         .replace("\\040", " ")
         .replace("\\011", "\t")
@@ -61,7 +60,7 @@ object MountInfoParser {
 }
 
 /**
- * 挂载分析（C2）：overlay/magic-mount 痕迹 + 「过度干净」异常 + st_dev 采样比对。
+ * Check mount patterns and compare device numbers with model baselines.
  */
 class MountAnalyzer(
     private val baselineMountCount: Int? = null,
@@ -72,10 +71,7 @@ class MountAnalyzer(
         entries: List<MountEntry>,
         stDevSamples: Map<String, Long> = emptyMap(),
     ): List<Finding> = buildList {
-        // 1) overlay 挂载——2026-11-12 小米 Android 16 真机校准降档：
-        // HyperOS 出厂用 overlayfs 定制 /product、/oem（实证 24 条全 FP，98 分误定性）。
-        // 本质判据：模块挂载（Magisk/KSU/APatch）的 upperdir/workdir 必指向 /data/adb；
-        // OEM 出厂 overlay 的 upperdir 在 ramdisk/mnt/vendor。
+        // Stock vendor partitions may legitimately use overlayfs. Inspect the backing directories.
         entries.filter { it.fstype == "overlay" }.forEach { e ->
             val opts = e.superOpts.joinToString(",")
             val moduleOverlay = opts.contains("/data/adb")
@@ -84,7 +80,7 @@ class MountAnalyzer(
                     e.mountPoint == "/oem" || e.mountPoint.startsWith("/oem/")
                 )
             when {
-                // 模块挂载形态（upperdir 物理指纹）→ 保持 B
+                // Module-specific backing directory.
                 moduleOverlay -> add(
                     Finding(
                         ruleId = "mount.overlay.${e.mountPoint.hashCode().toUInt()}",
@@ -96,9 +92,9 @@ class MountAnalyzer(
                         raw = mapOf("fstype" to e.fstype, "mountPoint" to e.mountPoint, "upperdir" to "data_adb"),
                     ),
                 )
-                // OEM 出厂定制区（/product、/oem）无模块指纹 → 不产出
+                // Allow known vendor customization paths.
                 oemStock -> Unit
-                // 其余 overlay（system/vendor/odm 覆盖且无 /data/adb 线索）→ 降 C 权重-only
+                // Treat other overlays as weak evidence.
                 else -> add(
                     Finding(
                         ruleId = "mount.overlay.${e.mountPoint.hashCode().toUInt()}",
@@ -113,7 +109,7 @@ class MountAnalyzer(
             }
         }
 
-        // 2) magic mount 残留（source 含 magisk，C 级弱信号）
+        // Residual mount paths provide weak evidence.
         entries.filter { it.source.contains("magisk", ignoreCase = true) }.forEach { e ->
             add(
                 Finding(
@@ -128,9 +124,7 @@ class MountAnalyzer(
             )
         }
 
-        // 3) /debug_ramdisk/.magisk* 落脚点（C 级）
-        // 2026-11-06 Pixel 8/Android 16 实测：干净设备原生挂载 /debug_ramdisk(tmpfs) 与
-        // /debug_ramdisk/pts(devpts) —— 裸 /debug_ramdisk 不是 Magisk 证据，必须收窄到 .magisk 子路径
+        // Check the specific subpath rather than the entire ramdisk.
         entries.filter { it.mountPoint.startsWith("/debug_ramdisk/.magisk") }.forEach { e ->
             add(
                 Finding(
@@ -145,9 +139,7 @@ class MountAnalyzer(
             )
         }
 
-        // 4) 「过度干净」（anti_detect_present 独立证据类型）
-        // P2-2（2026-11-11）：基线数据化后 threshold 直用 mountCountMin（同机型实测下限），
-        // 原×0.6 缓冲是拍脑袋基线时代的余量，真数据不需要
+        // Compare mount count with a conservative per-model lower bound.
         baselineMountCount?.let { base ->
             if (entries.size < base) {
                 add(
@@ -164,7 +156,7 @@ class MountAnalyzer(
             }
         }
 
-        // 5) st_dev 采样与机型基线偏离（PayPal 向量）
+        // Compare sampled device numbers.
         expectedStDev.forEach { (path, expected) ->
             val actual = stDevSamples[path]
             if (actual != null && actual != expected) {
@@ -172,8 +164,8 @@ class MountAnalyzer(
                     Finding(
                         ruleId = "mount.stdev_deviation.$path",
                         collector = com.detectany.core.model.CollectorId.C2_MOUNT,
-                        // P2-2（2026-11-11）：降 C——tmpfs 设备号按挂载顺序分配，跨重启
-                        // 稳定性未验证（同机型 3 次重启采样一致后才可升 B）
+                        // Keep tmpfs differences weak because device numbers can change across
+                        // boots.
                         confidence = Confidence.C,
                         category = Finding.Category.ROOT_USERSPACE,
                         framework = null,
@@ -192,30 +184,30 @@ class MountAnalyzer(
     }
 }
 
-/** 特征路径表（内置基线，Phase 1；任务 4.1 迁入 SignatureEntries 下发）。 */
+/** Bundled path signatures. */
 internal fun defaultPathEntries(): List<SignatureEntries.PathEntry> = listOf(
-    // Magisk v31.x：/debug_ramdisk 工件（manager hide 已移除，落脚点重新可见）
+    // Magisk ramdisk entries.
     SignatureEntries.PathEntry("path.debug_ramdisk.magisk", "/debug_ramdisk/.magisk/socket", "magisk", Confidence.C, Finding.Category.ROOT_USERSPACE),
     SignatureEntries.PathEntry("path.debug_ramdisk.socket", "/debug_ramdisk/socket", "magisk", Confidence.C, Finding.Category.ROOT_USERSPACE),
-    // ZN/ReZygisk socket 路径族（Santander 2025 实测清单）
+    // Zygisk sockets.
     SignatureEntries.PathEntry("path.zygisk.monitor", "/debug_ramdisk/zygisk/monitor.sock", "zygisknext", Confidence.C, Finding.Category.ZYGISK),
     SignatureEntries.PathEntry("path.zygisk.zygisk", "/debug_ramdisk/zygisk/zygisk.sock", "zygisknext", Confidence.C, Finding.Category.ZYGISK),
     SignatureEntries.PathEntry("path.zygisk.dev_cp64", "/dev/zygisk/cp64.sock", "zygisknext", Confidence.C, Finding.Category.ZYGISK),
     SignatureEntries.PathEntry("path.zygisk.dev_cp32", "/dev/zygisk/cp32.sock", "zygisknext", Confidence.C, Finding.Category.ZYGISK),
     SignatureEntries.PathEntry("path.rezygisk.dir", "/data/adb/rezygisk", "rezygisk", Confidence.C, Finding.Category.ZYGISK),
-    // KSU / APatch daemon 产物
+    // Kernel root manager daemons.
     SignatureEntries.PathEntry("path.ksu.modules", "/data/adb/ksu", "ksu", Confidence.C, Finding.Category.ROOT_KERNEL),
     SignatureEntries.PathEntry("path.apatch.ap", "/data/adb/ap", "apatch", Confidence.C, Finding.Category.ROOT_KERNEL),
-    // Riru 遗留（存量命中）
+    // Legacy Riru entries.
     SignatureEntries.PathEntry("path.riru.dir", "/data/adb/riru", null, Confidence.C, Finding.Category.HOOK),
-    // su 二进制存量
+    // Legacy su paths.
     SignatureEntries.PathEntry("path.su.system", "/system/bin/su", null, Confidence.C, Finding.Category.ROOT_USERSPACE),
     SignatureEntries.PathEntry("path.su.system_xbin", "/system/xbin/su", null, Confidence.C, Finding.Category.ROOT_USERSPACE),
     SignatureEntries.PathEntry("path.su.sbin", "/sbin/su", null, Confidence.C, Finding.Category.ROOT_USERSPACE),
 )
 
-/** /proc/filesystems 特征类型表（内置基线；特征库 v7 数据化）。 */
+/** Registered filesystem signatures. */
 internal fun defaultFsEntries(): List<SignatureEntries.FilesystemEntry> = listOf(
-    // susfs：register_filesystem("susfs")，非隐藏配置下必现；深隐藏（hide log/mounts 全开）时漏检可接受
+    // Registration may be absent on some configurations.
     SignatureEntries.FilesystemEntry("fs.susfs", "susfs", "susfs", Confidence.B, Finding.Category.ROOT_KERNEL),
 )

@@ -1,4 +1,4 @@
-# 校验当前测试的唯一日志行。退出 2 表示没读到，3 表示报告不可核准。
+# Validate the single report for this run. Exit 2 for a missing report and 3 for an invalid report.
 function reject(why) {
     print "ENV-ERROR: " why > "/dev/stderr"
     exit 3
@@ -21,31 +21,31 @@ index($0, "SCAN-REPORT v=2 run=" run " ") {
 }
 END {
     if (!count) {
-        print "ENV-ERROR: 缺少本轮 v2 报告" > "/dev/stderr"
+        print "ENV-ERROR: Missing v2 report for this run" > "/dev/stderr"
         exit 2
     }
-    if (count != 1) reject("重复报告")
+    if (count != 1) reject("Duplicate report")
     split(report, fields, " ")
     if (fields[1] != "v=2" || fields[2] != "run=" run || fields[3] != "tier=L2" ||
-        fields[5] != "valid=true" || fields[6] !~ /^rows=/) reject("报告头或扫描计划无效")
+        fields[5] != "valid=true" || fields[6] !~ /^rows=/) reject("Invalid report header or scan plan")
     split("C1_PATH C2_MOUNT C3_PROPERTY C4_ENDPOINT C5_APP_FINGERPRINT C6_MEMORY_MAP C7_CODE_INTEGRITY C8_BEHAVIOR C9_INSTRUMENTATION C10_VIRTUAL_ENV C11_BEHAVIORAL C12_SCREEN_SHARE", ids)
     for (i=1; i<=12; i++) expected[ids[i]]=1
-    if (split(substr(fields[6],6), rows, ",") != 12) reject("采集器数量异常")
+    if (split(substr(fields[6],6), rows, ",") != 12) reject("Unexpected collector count")
     for (i=1; i<=12; i++) {
-        if (split(rows[i], parts, ":") != 3 || !(parts[1] in expected)) reject("采集器未知或重复")
+        if (split(rows[i], parts, ":") != 3 || !(parts[1] in expected)) reject("Unknown or duplicate collector")
         delete expected[parts[1]]
         if (rows[i] == "C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT") limited=1
-        else if (parts[2] != "OK" || parts[3] != "NONE") reject("采集未完成 " parts[1] (parts[3]=="TIMEOUT" ? " TIMEOUT" : ""))
+        else if (parts[2] != "OK" || parts[3] != "NONE") reject("Incomplete collection for " parts[1] (parts[3]=="TIMEOUT" ? " TIMEOUT" : ""))
     }
-    if (fields[4] != (limited ? "state=LIMITED" : "state=COMPLETE")) reject("覆盖状态矛盾")
+    if (fields[4] != (limited ? "state=LIMITED" : "state=COMPLETE")) reject("Inconsistent coverage")
     if (fields[7] !~ /^score=[0-9]+$/ || substr(fields[7],7)+0 > 100 ||
-        fields[8] !~ /^conclusive=(true|false)$/ || fields[9] !~ /^findings=[0-9]+$/) reject("结果字段异常")
-    if (!sub(" END=" run "$", "", report)) reject("报告截断")
-    for (i=1; i<=9; i++) if (!sub(/^[^ ]+ /, "", report)) reject("报告字段缺失")
+        fields[8] !~ /^conclusive=(true|false)$/ || fields[9] !~ /^findings=[0-9]+$/) reject("Invalid result fields")
+    if (!sub(" END=" run "$", "", report)) reject("Truncated report")
+    for (i=1; i<=9; i++) if (!sub(/^[^ ]+ /, "", report)) reject("Missing report fields")
     gsub(/\[[^]]*\]/, "", report)
     n = split(report, hits, ";")
-    if (n != substr(fields[9],10)+0) reject("发现计数异常")
-    for (i=1; i<=n; i++) if (hits[i] !~ /^[^ ();]+\([ABC]\)$/) reject("发现格式异常")
+    if (n != substr(fields[9],10)+0) reject("Incorrect finding count")
+    for (i=1; i<=n; i++) if (hits[i] !~ /^[^ ();]+\([ABC]\)$/) reject("Malformed finding")
     if (limited) print "  [LIMITED] C4_ENDPOINT PLATFORM_LIMIT" > "/dev/stderr"
     if (format == "tp" || format == "tpdiag") printf "%s ", (limited ? "C4_PLATFORM_LIMIT" : "COMPLETE")
     print substr(fields[7],7), substr(fields[8],12), report

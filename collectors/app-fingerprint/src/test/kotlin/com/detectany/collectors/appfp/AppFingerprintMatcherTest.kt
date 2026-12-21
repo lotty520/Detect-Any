@@ -7,12 +7,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/** 任务 3.5 验证：包名/证书钉住/内容指纹（spoofed 变体）匹配。 */
+/** Cover package names, certificate pins and content matches. */
 class AppFingerprintMatcherTest {
 
     @Test
     fun spoofedPackageCaughtByDexStringFingerprint() {
-        // SukiSU spoofed 构建：包名被随机化，但 DEX 内容探针全命中
+        // Matching content with a modified package name.
         val entry = SignatureEntries.AppEntry(
             id = "app.sukisu",
             packageNames = listOf("com.sukisu.ultra"),
@@ -21,14 +21,14 @@ class AppFingerprintMatcherTest {
             confidence = Confidence.B,
             category = Finding.Category.ROOT_KERNEL,
         )
-        val f = AppFingerprintMatcher.match(entry, "aaaaaa.bbbbbb.cccccc", certSha256Hex = null, presentStrings = setOf("sukisu", "KernelSU", "其他字符串"))
+        val f = AppFingerprintMatcher.match(entry, "aaaaaa.bbbbbb.cccccc", certSha256Hex = null, presentStrings = setOf("sukisu", "KernelSU", "unrelated text"))
         assertEquals(Confidence.B, f?.confidence)
         assertTrue(f!!.detail.contains("double hit"))  // 2026-11-11 i18n: package + content double hit
     }
 
     @Test
     fun partialDexProbeNowMatchesUnderAnySemantics() {
-        // 2026-11-06 语义修订：高特异词任一命中即 B（包名不进 dex 池，containsAll 导致真机漏检）
+        // Any sufficiently specific marker can corroborate the package.
         val entry = SignatureEntries.AppEntry(
             id = "x", packageNames = listOf("p"), dexStrings = listOf("a", "b"),
             framework = "m", confidence = Confidence.B, category = Finding.Category.ROOT_USERSPACE,
@@ -40,7 +40,7 @@ class AppFingerprintMatcherTest {
             val result = AppFingerprintMatcher.match(pinned, "p", "aa".repeat(32), emptySet())
             assertEquals(if (grade == Confidence.C) Confidence.C else Confidence.B, result?.confidence)
         }
-        // 2026-11-10 准确性双向修正：内容未命中不再整条漏检（FN 洞），降级 C
+        // Keep a weak package result when content is absent.
         val miss = AppFingerprintMatcher.match(entry, "p", null, emptySet())
         assertEquals(Confidence.C, miss?.confidence)
         assertEquals("false", miss?.raw?.get("contentVerified"))
@@ -55,7 +55,7 @@ class AppFingerprintMatcherTest {
         )
         val hit = AppFingerprintMatcher.match(entry, "com.topjohnwu.magisk", "AA".repeat(32), emptySet())
         assertEquals(Confidence.B, hit?.confidence)
-        // 同包名但证书不符（第三方重打包/仿冒）→ 排除，不出 Finding
+        // Reject a matching name signed by another certificate.
         assertNull(AppFingerprintMatcher.match(entry, "com.topjohnwu.magisk", "ff".repeat(32), emptySet()))
     }
 

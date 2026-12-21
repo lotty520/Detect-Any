@@ -6,25 +6,17 @@ import com.detectany.core.model.Finding
 import com.detectany.feature.report.ReportModel
 
 /**
- * 产品级信息架构（2026-11-06 重构）：
- * - 结果按「威胁」组织（用户心智：我中了什么、多严重、证据是什么）
- * - 模块按「检测能力域」组织（用户不感知 C1-C8 工程件）
- *
- * 设计决策（2026-11-16 关闭 strings 抽取遗留项）：本文件是**内容注册表**而非 UI chrome——
- * THREATS/CapabilityDomain 条目被 groupByThreat 等纯 Kotlin 逻辑消费（主机可测），
- * 抽成 @StringRes 会把显示资源耦合进数据层、破坏可测性。文案本地化若做，走
- * 「注册表持 key + 展示层查表」的专门改造，不在此文件硬抽。
+ * Group findings by threat and collectors by capability. Keep UI labels separate from evidence
+ * identity.
  */
 
-// ---------------------------------------------------------------------------
-// 威胁注册表（结果分组）
-// ---------------------------------------------------------------------------
+// Threat groups.
 
 data class ThreatMeta(
     val key: String,
     val name: String,
     val desc: String,
-    /** 威胁类别着色 */
+    /** Color by threat category. */
     val category: Finding.Category,
 )
 
@@ -61,7 +53,7 @@ val THREATS: Map<String, ThreatMeta> = listOf(
     ThreatMeta("modmenu", "Mod Menu", "Game modification overlay", Finding.Category.OVERLAY_INJECTION),
 ).associateBy { it.key }
 
-/** 未具名框架时按类别归组。 */
+/** Group unnamed frameworks by category. */
 private val CATEGORY_FALLBACK = mapOf(
     "HOOK" to "Hook Injection",
     "ROOT_KERNEL" to "Kernel Root",
@@ -76,8 +68,7 @@ private val CATEGORY_FALLBACK = mapOf(
     "SIM_ANOMALY" to "SIM Anomaly",
     "SCREEN_SHARE" to "Screen Sharing",
     "REMOTE_CONTROL" to "Remote Control / RAT",
-    // 2026-11-10 审计：7 个类别缺兜底——framework=null 的 finding 在 UI
-    // 显示裸枚举名（P8 实见 "AUTOMATION"），补齐 20 类全覆盖
+    // Provide a fallback for every category, including findings with no framework.
     "INSTRUMENTATION" to "Dynamic Instrumentation",
     "VIRTUAL_ENV" to "Virtual Environment",
     "EMULATOR" to "Emulator",
@@ -96,13 +87,13 @@ data class ThreatGroup(
     val worst: Confidence,
 )
 
-/** 按威胁分组（强证据优先排序）。 */
+/** Group threats with the strongest evidence first. */
 fun groupByThreat(findings: List<ReportModel.FindingView>): List<ThreatGroup> {
     return findings
         .groupBy { f -> f.framework ?: CATEGORY_FALLBACK[f.category] ?: f.category }
         .map { (key, fs) ->
             val meta = THREATS[key]
-            val worst = fs.minOf { confRank(it.confidenceLabel) }  // min = 最强信号
+            val worst = fs.minOf { confRank(it.confidenceLabel) }  // Lower ranks indicate stronger evidence.
             ThreatGroup(
                 key = key,
                 name = meta?.name ?: key,
@@ -117,11 +108,9 @@ fun groupByThreat(findings: List<ReportModel.FindingView>): List<ThreatGroup> {
 
 private fun confRank(label: String): Int = when (label) { "STRONG" -> 0; "MED" -> 1; else -> 2 }
 private fun confRankLabel(c: Confidence): Int = when (c) { Confidence.A -> 0; Confidence.B -> 1; else -> 2 }
-private val CONF_RANKS = listOf(Confidence.A, Confidence.B, Confidence.C)  // rank 0=强→A
+private val CONF_RANKS = listOf(Confidence.A, Confidence.B, Confidence.C)  // Rank zero corresponds to grade A.
 
-// ---------------------------------------------------------------------------
-// 检测能力域（模块分组）
-// ---------------------------------------------------------------------------
+// Capability groups.
 
 enum class CapabilityDomain(val title: String, val desc: String, val members: List<CollectorId>) {
     ENVIRONMENT("Filesystem & Mounts", "Signature paths, mount forensics, statfs/st_dev cross-checks", listOf(CollectorId.C1_PATH, CollectorId.C2_MOUNT)),
@@ -138,7 +127,7 @@ enum class CapabilityDomain(val title: String, val desc: String, val members: Li
     SCREEN_SHARE("Screen Share Detection", "scrcpy sockets/HID, ADB session, remote desktop, overlay", listOf(CollectorId.C12_SCREEN_SHARE)),
 }
 
-/** 采集器短名（能力域成员行 / 证据来源行，无 C 编号）。 */
+/** Short collector names for evidence and capability rows. */
 val CollectorId.shortName: String
     get() = when (this) {
         CollectorId.C1_PATH -> "Path Probing"

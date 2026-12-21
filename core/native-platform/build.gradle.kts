@@ -13,13 +13,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            // Android 7 时代大量 arm32-only 机型 + 现代 arm64：双 ABI
+            // Support both older 32-bit ARM devices and current 64-bit devices.
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
 
         externalNativeBuild {
             cmake {
-                // STL 静态链接进唯一 native 库，避免运行时依赖
+                // Statically link the C++ runtime into the shared library.
                 arguments += listOf("-DANDROID_STL=c++_static")
             }
         }

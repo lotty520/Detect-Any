@@ -9,8 +9,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /**
- * 报告展示模型（任务 7.1/7.2）：UI 渲染的唯一数据源——「逐项与引擎输出一致」由
- * Presenter 直译保证（无二次加工），单测断言全量一致性。
+ * Map the engine report directly into UI state without modifying scores or findings.
  */
 data class ReportModel(
     val coverage: ScanCoverage,
@@ -29,12 +28,12 @@ data class ReportModel(
     data class FindingView(
         val ruleId: String,
         val collector: String,
-        /** 强/中/弱 */
+        /** Strong, medium or weak. */
         val confidenceLabel: String,
         val category: String,
         val framework: String?,
         val detail: String,
-        /** 证据回放：原始观测键值（已脱敏形态） */
+        /** Redacted observation fields for inspection. */
         val raw: Map<String, String>,
     )
 }
@@ -49,8 +48,7 @@ object ReportPresenter {
         categories = report.verdict.categories.map { it.name },
         frameworkScores = report.verdict.frameworkScores,
         antiDetectPresent = report.verdict.antiDetectPresent,
-        // 2026-12-14 审计修复：管道外发现（selfguard 巡检）与采集器发现一并直译——
-        // 此前只进评分不进报告，A 级命中时页面仍显示「✓ Clean: no findings」
+        // Include self-protection observations so the evidence explains the score.
         findings = (report.collectorResults.flatMap { r -> r.findings } + report.extraFindings).map { it.toView() },
         degradedCollectors = report.degradedCollectors.map { it.name },
         elapsedMs = report.elapsedMs,
@@ -72,20 +70,19 @@ object ReportPresenter {
 }
 
 /**
- * 出端脱敏（specs/evidence-report「呈现与出端分离」）：
- * 属性类观测只出哈希；路径/socket 名等特征条目自身可出；其余值截断。
+ * Redact sensitive identifiers, retain existing hashes and bound other values.
  */
 object Redactor {
     private val HASH_KEYS = setOf("valueHash")
 
     fun redactValue(ruleId: String, key: String, value: String): String = when {
-        key in HASH_KEYS -> value // 本就为哈希
+        key in HASH_KEYS -> value // Already hashed.
         ruleId.startsWith("prop.") && key == "key" -> value.hashCode().toString()
         value.length > 96 -> value.take(96) + "…"
         else -> value
     }
 
-    /** detail 中出现的属性键明文同样以哈希形态替换（specs：出端仅哈希化属性键）。 */
+    /** Replace plain property names in detail text as well as in structured data. */
     fun redactDetail(ruleId: String, detail: String, raw: Map<String, String>): String {
         if (!ruleId.startsWith("prop.")) return detail
         val plainKey = raw["key"] ?: return detail
@@ -94,7 +91,7 @@ object Redactor {
 }
 
 /**
- * 结构化导出（任务 7.3）：完整证据向量 + 脱敏；JSON 文本由调用方落盘/分享。
+ * Export the full redacted evidence set. The caller controls storage and sharing.
  */
 object ReportExporter {
 
@@ -108,7 +105,7 @@ object ReportExporter {
     data class ExportedReport(
         val exportedAtMs: Long,
         val appVersion: String,
-        val schemaVersion: Int = 1, // 2026-11-10 审计：导出格式演进保护（消费方可按版本分支）
+        val schemaVersion: Int = 1, // Let readers distinguish report schemas.
         val tier: String,
         val riskScore: Int,
         val conclusive: Boolean,
@@ -118,7 +115,7 @@ object ReportExporter {
         val findings: List<ExportedFinding>,
         val degradedCollectors: List<String>,
         val elapsedMs: Long,
-        val coverage: Coverage? = null, // v1 缺少覆盖信息，不能推断完整
+        val coverage: Coverage? = null, // Older reports without coverage cannot establish completeness.
     ) {
         @Serializable
         data class ExportedFinding(
@@ -137,7 +134,7 @@ object ReportExporter {
         appVersion: String = "0.1.0",
         nowMs: Long = System.currentTimeMillis(),
     ): String {
-        val findings = report.collectorResults.flatMap { r -> r.findings } + report.extraFindings // 含 selfguard 巡检（与评分输入同集合）
+        val findings = report.collectorResults.flatMap { r -> r.findings } + report.extraFindings // Include self-protection observations used for scoring.
         val model = ExportedReport(
             exportedAtMs = nowMs,
             appVersion = appVersion,

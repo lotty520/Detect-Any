@@ -41,9 +41,7 @@ Java_com_detectany_selfguard_GuardJni_constantTimeEquals(JNIEnv *env, jobject,
     return diff == 0 ? JNI_TRUE : JNI_FALSE;
 }
 
-// ---- 调试器探针（任务 6.2）：fork 子进程 PTRACE_ATTACH 父进程 ----
-// 父进程已被调试器附加时，子进程的 ATTACH 返回 -EPERM。
-// 返回：0 = 无调试器；1 = 有调试器；-1 = 探针不可执行。
+// Debugger check. A negative result indicates an unavailable observation.
 extern "C" JNIEXPORT jint JNICALL
 Java_com_detectany_selfguard_GuardJni_debuggerProbe(JNIEnv *env, jobject) {
     int pipefd[2];
@@ -66,7 +64,7 @@ Java_com_detectany_selfguard_GuardJni_debuggerProbe(JNIEnv *env, jobject) {
             da_raw_ptrace(17 /*PTRACE_DETACH*/, parent, 0, 0);
             flag = 0;
         } else if (errno == EPERM) {
-            flag = 1;  // 已被调试器占用
+            flag = 1;  // A debugger already holds the trace.
         } else {
             flag = -1;
         }

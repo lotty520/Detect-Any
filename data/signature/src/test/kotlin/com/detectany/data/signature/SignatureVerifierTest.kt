@@ -12,12 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * ed25519 验签器（2026-12-15 审计返修）：BouncyCastle 轻量 API，不经 JCA 算法名查找——
- * Android 平台 Conscrypt 没有 Ed25519，原 JCA 实现在设备上构造即失败。
- *
- * 签名侧一律用桌面 JDK（SunEC）：与被测实现相互独立，互认才算通过。
- * JDK 的 Ed25519 需 JDK 15+（CI 为 17）。被测实现本身不依赖 JDK 版本——设备侧实证见 app 的
- * SignatureVerifierDeviceTest。
+ * Verify Ed25519 interoperability on the host. See SignatureVerifierDeviceTest for device coverage.
  */
 class SignatureVerifierTest {
 
@@ -36,14 +31,14 @@ class SignatureVerifierTest {
 
     private fun b64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
 
-    /** RFC 8410：Ed25519 SubjectPublicKeyInfo = 固定前缀 + 32 字节原始公钥。 */
+    /** RFC 8410 key encoding with a 32-byte raw key. */
     private fun spki(rawKey: ByteArray): ByteArray = hex("302a300506032b6570032100") + rawKey
 
     private fun ByteArray.flipped(index: Int): ByteArray = copyOf().also { it[index] = (it[index].toInt() xor 1).toByte() }
 
     @Test
     fun rfc8032TestVectorsVerify() {
-        // RFC 8032 §7.1 TEST 1（空消息）与 TEST 2（消息 0x72）
+        // RFC 8032 section 7.1, test 2.
         val vectors = listOf(
             Triple(
                 "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
@@ -58,9 +53,9 @@ class SignatureVerifierTest {
         )
         for ((publicKey, message, signature) in vectors) {
             val verifier = SignatureVerifier(b64(spki(hex(publicKey))))
-            assertTrue(verifier.verify(hex(message), b64(hex(signature))), "RFC 8032 向量必须通过")
-            assertFalse(verifier.verify(hex(message) + byteArrayOf(0), b64(hex(signature))), "消息多一字节即不通过")
-            assertFalse(verifier.verify(hex(message), b64(hex(signature).flipped(0))), "签名改动一位即不通过")
+            assertTrue(verifier.verify(hex(message), b64(hex(signature))), "Expected the RFC 8032 vector to pass")
+            assertFalse(verifier.verify(hex(message) + byteArrayOf(0), b64(hex(signature))), "Reject the message with an extra byte")
+            assertFalse(verifier.verify(hex(message), b64(hex(signature).flipped(0))), "Reject a one-bit change to the signature")
         }
     }
 
@@ -72,12 +67,12 @@ class SignatureVerifierTest {
             for (size in listOf(0, 1, 32, 1_000, 200_000)) {
                 val message = Random.nextBytes(size)
                 val signature = b64(jdkSign(key.priv, message))
-                assertTrue(verifier.verify(message, signature), "JDK 签名必须被接受（round=$round size=$size）")
-                if (size > 0) assertFalse(verifier.verify(message.flipped(size / 2), signature), "消息改动即不通过")
-                assertFalse(verifier.verify(message, b64(jdkSign(key.priv, message).flipped(31))), "签名改动即不通过")
+                assertTrue(verifier.verify(message, signature), "Accept the JDK signature (round=$round size=$size)")
+                if (size > 0) assertFalse(verifier.verify(message.flipped(size / 2), signature), "Reject the modified message")
+                assertFalse(verifier.verify(message, b64(jdkSign(key.priv, message).flipped(31))), "Reject the modified signature")
             }
             val other = jdkKey()
-            assertFalse(verifier.verify(ByteArray(0), b64(jdkSign(other.priv, ByteArray(0)))), "他人签名不通过")
+            assertFalse(verifier.verify(ByteArray(0), b64(jdkSign(other.priv, ByteArray(0)))), "Reject a signature from another signer")
         }
     }
 

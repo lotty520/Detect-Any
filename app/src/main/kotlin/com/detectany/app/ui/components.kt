@@ -39,11 +39,11 @@ import com.detectany.app.ui.theme.LocalSeverityColors
 import com.detectany.app.ui.theme.MonoEmphasis
 import com.detectany.app.ui.theme.SeverityColors
 
-/** 严重度语义色（明暗各自保证对比度；token 由 DetectAnyTheme 下发）。 */
+/** Use theme colors with separate contrast for light and dark modes. */
 @Composable
 fun severityColors(): SeverityColors = LocalSeverityColors.current
 
-/** 风险分 → 严重度色（≥70 critical / ≥40 warning / 其余 clean）。 */
+/** Map risk score bands to severity colors. */
 @Composable
 fun scoreColor(score: Int): Color = with(severityColors()) {
     when {
@@ -54,10 +54,7 @@ fun scoreColor(score: Int): Color = with(severityColors()) {
 }
 
 /**
- * 风险仪表盘 v2：轨道弧 + 圆头进度弧 + 动画扫角。
- * 尺寸自适应（宽度约束内取 ≤200dp，不再固定 148dp）；
- * 分数字号与环径成比例并按 fontScale 反向补偿（大数据数字属视觉元素，
- * 任何字体缩放下不裁切；caption 走正常 sp 缩放，≥12sp）。
+ * Draw the score inside a round-ended progress arc.
  */
 @Composable
 fun ScoreGauge(score: Int, conclusive: Boolean, partial: Boolean, modifier: Modifier = Modifier) {
@@ -90,8 +87,7 @@ fun ScoreGauge(score: Int, conclusive: Boolean, partial: Boolean, modifier: Modi
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    // 字号随环径缩放，fontScale 反向补偿（视觉数字，不参与无障碍缩放）；
-                    // 0.19 系数：1.3 字号实测数字贴近左弧内缘（Redmi A15 视觉核验），留边距
+                    // Scale with the ring diameter and leave space for accessibility font scaling.
                     val density = LocalDensity.current
                     val numeralSp = with(density) { (diameter.toPx() * 0.19f / fontScale).toSp() }
                     Text(
@@ -114,7 +110,7 @@ fun ScoreGauge(score: Int, conclusive: Boolean, partial: Boolean, modifier: Modi
     }
 }
 
-/** 判定徽标（软底色样式：明暗主题均保证对比度）。 */
+/** Verdict badge with a tinted background. */
 @Composable
 fun VerdictBadge(conclusive: Boolean, partial: Boolean, modifier: Modifier = Modifier) {
     val sev = severityColors()
@@ -134,7 +130,7 @@ fun VerdictBadge(conclusive: Boolean, partial: Boolean, modifier: Modifier = Mod
     )
 }
 
-/** 置信徽标：STRONG/MED/WEAK（软底色）。 */
+/** Evidence grade badge. */
 @Composable
 fun ConfidenceBadge(label: String, modifier: Modifier = Modifier) {
     val sev = severityColors()
@@ -174,7 +170,7 @@ internal fun CoverageNotice(model: ReportModel, modifier: Modifier = Modifier) {
     )
 }
 
-/** 采集器状态徽标（软底色）。 */
+/** Collector status badge. */
 @Composable
 fun StatusChip(status: String, modifier: Modifier = Modifier) {
     val sev = severityColors()
@@ -195,7 +191,7 @@ fun StatusChip(status: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** 统一信息卡：全 app 卡片共用 padding/shape/elevation，消灭散乱字面量。 */
+/** Shared card padding and shape. */
 @Composable
 fun InfoCard(
     modifier: Modifier = Modifier,
@@ -215,7 +211,7 @@ fun InfoCard(
     }
 }
 
-/** 分组卡片标题行。 */
+/** Group heading. */
 @Composable
 fun SectionHeader(title: String, count: Int? = null, trailing: @Composable (() -> Unit)? = null) {
     Row(

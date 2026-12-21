@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 3.1/3.2 验证：C1 三路探测桩测试 + C2 mountinfo 解析/分析。 */
+/** Test path comparisons and mount parsing. */
 class FsProbeTest {
 
     private val ok = StatOutcome.Ok(7, 42, 0x8000, 1000, 1000, 123, 1700000000)
@@ -45,7 +45,7 @@ class FsProbeTest {
 
     @Test
     fun c1_svcLibcMismatchYieldsStrongHookFinding() {
-        // libc 被 hook（size 改 0），svc 真实
+        // Simulate a changed libc result.
         val backend = FixedBackend("/system/bin/su" to (ok to ok.copy(size = 0)))
         val collector = PathProbeCollector(
             paths = defaultPathEntries().filter { it.path == "/system/bin/su" },
@@ -107,7 +107,7 @@ class FsProbeTest {
     @Test
     fun c2_tooCleanMountsYieldAntiDetect() {
         val analyzer = MountAnalyzer(baselineMountCount = 100)
-        val findings = analyzer.analyze(MountInfoParser.parse(mountLines)) // 只有 4 条 << 基线*0.6
+        val findings = analyzer.analyze(MountInfoParser.parse(mountLines)) // Four mounts fall below the baseline threshold.
         val f = findings.first { it.ruleId == "mount.too_clean" }
         assertEquals(FindingCategory.ANTI_DETECT_PRESENT, f.category)
         assertEquals(Confidence.B, f.confidence)
@@ -116,9 +116,9 @@ class FsProbeTest {
     @Test
     fun c2_stDevDeviationYieldsFinding() {
         val analyzer = MountAnalyzer(expectedStDev = mapOf("/sys" to 20L))
-        val findings = analyzer.analyze(emptyList(), mapOf("/sys" to 21L)) // PayPal 实测形态
+        val findings = analyzer.analyze(emptyList(), mapOf("/sys" to 21L)) // Observed application layout.
         val f = findings.first { it.ruleId == "mount.stdev_deviation./sys" }
-        // P2-2（2026-11-11）：降 C——tmpfs 设备号跨重启稳定性未验证
+        // Device numbers can vary across boots.
         assertEquals(Confidence.C, f.confidence)
     }
 
@@ -131,7 +131,7 @@ class FsProbeTest {
         assertEquals(0, MountAnalyzer().analyze(MountInfoParser.parse(lines)).size)
     }
 
-    // ---- /proc/filesystems 内核注册类型比对（特征库 v7） ----
+    // Registered filesystems.
 
     private val cleanFsLines = listOf(
         "nodev\tsysfs",
@@ -141,7 +141,7 @@ class FsProbeTest {
         "nodev\tfunctionfs",
     )
 
-    // 用非采样挂载点（/data 等会触发 statfsSvc native 调用，主机测试不可用）
+    // Avoid native statfs calls in the host fixture.
     private val plainMount = listOf("104 30 253:7 / /mnt/test rw - ext4 /dev/block/... rw")
 
     @Test
@@ -160,10 +160,10 @@ class FsProbeTest {
 
     @Test
     fun c2_baselineLookupActivatesTooClean() {
-        // P2-2 接线：机型命中 deviceBaselines → too_clean 以 mountCountMin 直判
+        // Use the model-specific minimum when available.
         val baseline = SignatureEntries.DeviceBaselineEntry(model = "TestModel", mountCountMin = 200, stDev = emptyMap())
         val collector = MountCollector(
-            mountInfoReader = { plainMount }, // 仅 4 条 << 200
+            mountInfoReader = { plainMount }, // Only four entries against a minimum of 200.
             filesystemsReader = { cleanFsLines },
             baselineLookup = { m -> if (m == "TestModel") baseline else null },
             deviceModel = { "TestModel" },
@@ -176,7 +176,7 @@ class FsProbeTest {
 
     @Test
     fun c2_baselineMissKeepsSilent() {
-        // 机型不在基线库 → 信号维持不判（无数据不拍脑袋）
+        // No baseline means no count verdict.
         val collector = MountCollector(
             mountInfoReader = { plainMount },
             filesystemsReader = { cleanFsLines },

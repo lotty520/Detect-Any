@@ -27,13 +27,13 @@ def require(condition: object, reason: str) -> None:
 def _unique(pairs: list) -> dict:
     result = {}
     for key, value in pairs:
-        require(key not in result, "JSON 重复键")
+        require(key not in result, "Duplicate key in JSON")
         result[key] = value
     return result
 
 
 def _invalid_number(_: str) -> None:
-    raise InputError("JSON 数字非法")
+    raise InputError("Invalid JSON number")
 
 
 def load(path: pathlib.Path) -> dict:
@@ -45,39 +45,39 @@ def load(path: pathlib.Path) -> dict:
     except InputError:
         raise
     except (OSError, ValueError, RecursionError) as exc:
-        raise InputError("无法读取文件或 JSON 格式错误") from exc
-    require(isinstance(obj, dict), "JSON 顶层必须为对象")
+        raise InputError("Unreadable file or invalid JSON") from exc
+    require(isinstance(obj, dict), "Expected a JSON object")
     return obj
 
 
 def validate_hits(items: list) -> None:
     """Reject malformed, duplicate and conflicting expectations."""
-    require(isinstance(items, list) and items, "mustHit 必须是非空数组")
+    require(isinstance(items, list) and items, "mustHit must be a nonempty array")
     ids = set()
     for item in items:
         require(isinstance(item, str) and HIT.fullmatch(item),
-                "mustHit 需要完整 ID 和等级")
-        require(item[:-3] not in ids, "mustHit 重复或等级冲突")
+                "mustHit requires a full ID and grade")
+        require(item[:-3] not in ids, "Duplicate mustHit ID or conflicting grade")
         ids.add(item[:-3])
 
 
 def validate_gate(gate: dict) -> None:
     """Validate the minimum score and verdict policy without coercion."""
     score = gate.get("minScore")
-    require(type(score) is int and 0 <= score <= 100, "minScore 非法")
-    require(type(gate.get("mustConclusive")) is bool, "mustConclusive 非法")
+    require(type(score) is int and 0 <= score <= 100, "Invalid minScore")
+    require(type(gate.get("mustConclusive")) is bool, "Invalid mustConclusive")
 
 
 def _profile(path: pathlib.Path, model: str | None = None,
              serial: str | None = None) -> dict:
     obj = load(path)
     name = obj.get("model")
-    require(isinstance(name, str) and name.strip(), "model 缺失")
-    require(model is None or model == name, "model 不匹配")
+    require(isinstance(name, str) and name.strip(), "Missing model")
+    require(model is None or model == name, "Model mismatch")
     if "serial" in obj:
         value = obj["serial"]
-        require(isinstance(value, str) and value.strip(), "serial 非法")
-        require(serial is None or serial == value, "serial 不匹配")
+        require(isinstance(value, str) and value.strip(), "Invalid serial")
+        require(serial is None or serial == value, "Serial mismatch")
     validate_hits(obj.get("mustHit"))
     validate_gate(obj)
     return {key: obj[key] for key in ("mustHit", "minScore", "mustConclusive")}
@@ -85,7 +85,7 @@ def _profile(path: pathlib.Path, model: str | None = None,
 
 def _lookup(serial: str, model: str) -> dict | None:
     for key in (serial, model, model.lower()):
-        require("/" not in key and key.strip(), "设备身份非法")
+        require("/" not in key and key.strip(), "Invalid device identity")
         candidate = PROFILE_DIR / (key + ".json")
         if candidate.exists():
             return _profile(candidate, model, serial)
@@ -121,27 +121,27 @@ def _text(value: object) -> bool:
 
 
 def _case(case: dict, hidden: bool, combo: str) -> None:
-    require(isinstance(case, dict), "案例格式错误")
+    require(isinstance(case, dict), "Invalid case format")
     keys = set(case)
     if hidden:
-        require(case.get("combo") == combo, "缺组合配置")
+        require(case.get("combo") == combo, "Missing combination")
         keys.remove("combo")
     if keys == {"pending"}:
-        require(_text(case["pending"]), "待验证须注明原因")
+        require(_text(case["pending"]), "Pending cases require a reason")
         return
     if keys == {"na", "reference"}:
-        require(_text(case["na"]) and _text(case["reference"]), "不适用缺依据")
+        require(_text(case["na"]) and _text(case["reference"]), "Missing justification for inapplicable case")
         return
-    require(keys - {"maxApi"} == {"channels", "expect"}, "案例字段错误")
+    require(keys - {"maxApi"} == {"channels", "expect"}, "Invalid case fields")
     validate_hits(case["expect"])
     channels = case["channels"]
     require(isinstance(channels, list) and channels and all(
         isinstance(c, str) and re.fullmatch(r"C(?:[1-9]|1[0-2])", c)
-        for c in channels), "通道非法")
-    require(len(set(channels)) == len(channels), "通道重复")
+        for c in channels), "Invalid channel")
+    require(len(set(channels)) == len(channels), "Duplicate channel")
     if "maxApi" in case:
         require(type(case["maxApi"]) is int and case["maxApi"] >= 24,
-                "适用 API 非法")
+                "Invalid API limit")
 
 
 def plan(path: pathlib.Path = PLAN) -> dict:
@@ -149,20 +149,20 @@ def plan(path: pathlib.Path = PLAN) -> dict:
     data = load(path)
     require(set(data) == {"version", "combination", "targets"}
             and type(data["version"]) is int and data["version"] == 1,
-            "计划版本或字段错误")
+            "Invalid plan version or fields")
     combo = data["combination"]
     require(isinstance(combo, dict)
             and set(combo) == {"id", "minScore", "mustConclusive"}
-            and combo["id"] == "susfs-shamiko", "组合配置错误")
+            and combo["id"] == "susfs-shamiko", "Invalid combination")
     validate_gate(combo)
     rows = data["targets"]
     require(isinstance(rows, dict) and rows.keys() == TARGETS.keys(),
-            "目标缺失或多余")
+            "Missing or extra targets")
     for key, row in rows.items():
         require(isinstance(row, dict)
                 and set(row) == {"name", "baseline", "history", *LAYERS}
                 and row["name"] == TARGETS[key] and _text(row["baseline"])
-                and _text(row["history"]), "目标名称、版本、来源或层次错误")
+                and _text(row["history"]), "Invalid target name, baseline, history or layer")
         for layer in LAYERS:
             _case(row[layer], layer == "hidden", combo["id"])
     return data
@@ -197,27 +197,27 @@ def validate_diagnostic(diag: dict, invalid: bool, hits: list[str]) -> None:
     """Validate the diagnostic against the same scan without trusting free text."""
     require(isinstance(diag, dict) and set(diag) == {
         "processAbi", "outcome", "reason", "errno", "context", "channelProof"
-    }, "诊断字段错误")
+    }, "Invalid diagnostic fields")
     abi, status, reason = diag["processAbi"], diag["outcome"], diag["reason"]
     require(isinstance(status, str) and status in DIAG_REASONS
-            and reason in DIAG_REASONS[status], "诊断状态错误")
+            and reason in DIAG_REASONS[status], "Invalid diagnostic status")
     require(diag["context"] in ("ordinary", "authorized-control", "unknown"),
-            "诊断环境非法")
+            "Invalid diagnostic context")
     proof = diag["channelProof"]
     require(proof is None or isinstance(proof, str) and re.fullmatch(r"E-[0-9]{3,8}", proof),
-            "通道引用非法")
+            "Invalid channel reference")
     expected_abi = {"UNKNOWN": "unknown", "UNSUPPORTED": "armeabi-v7a"}
-    require(abi == expected_abi.get(status, "arm64-v8a"), "诊断架构矛盾")
+    require(abi == expected_abi.get(status, "arm64-v8a"), "Diagnostic ABI mismatch")
     error = diag["errno"]
     if reason == "NATIVE_ERROR":
-        require(type(error) is int and 1 <= error <= 4095, "诊断错误号非法")
+        require(type(error) is int and 1 <= error <= 4095, "Invalid diagnostic errno")
     else:
-        require(error is None, "不应含诊断错误号")
-    require(invalid == (reason == "SCAN_INVALID"), "诊断与扫描有效性矛盾")
+        require(error is None, "Unexpected diagnostic errno")
+    require(invalid == (reason == "SCAN_INVALID"), "Diagnostic and scan validity disagree")
     if status != "UNKNOWN":
-        # 核对白名单过滤前的同名发现，防止错误等级或重复项被过滤、去重。
+        # Check grades and duplicates before filtering the findings.
         observed = [item for item in hits if item.startswith(APATCH_HIT[:-3] + "(")]
-        require(observed == ([APATCH_HIT] if status == "MATCH" else []), "诊断与发现矛盾")
+        require(observed == ([APATCH_HIT] if status == "MATCH" else []), "Diagnostic and findings disagree")
 
 
 def _diagnostic(line: str, invalid: bool, items: list[str]) -> dict:
@@ -246,7 +246,7 @@ def _record(args: list[str], model: str, gate: dict | None,
     require(re.fullmatch(r"[0-9]{2,3}", api) and 24 <= int(api) <= 999
             and abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
             and re.fullmatch(r"[A-Za-z0-9 _+()-]{1,64}", model),
-            "设备元数据不完整")
+            "Incomplete device metadata")
     allowed = public_items(data)
     observed = set(items)
     checks = None
@@ -284,7 +284,7 @@ def _record(args: list[str], model: str, gate: dict | None,
 def _scan(serial: str, model: str, args: list[str], diagnostics: bool) -> int:
     if args:
         require(serial != model and (len(serial) < 6 or serial not in model),
-                "记录中的型号包含设备标识")
+                "Device model contains an identifier")
     gate = _lookup(serial, model)
     data = plan()
     allowed = public_items(data)
@@ -294,10 +294,10 @@ def _scan(serial: str, model: str, args: list[str], diagnostics: bool) -> int:
     if fields == ["INVALID"]:
         if args:
             _record(args, model, gate, "INVALID", None, None, [], 3, data, diagnostic)
-        raise InputError("L2 样本无效")
+        raise InputError("Invalid L2 sample")
     require(len(fields) in (3, 4) and fields[0] in ("COMPLETE", "C4_PLATFORM_LIMIT")
             and re.fullmatch(r"[0-9]{1,3}", fields[1]) and int(fields[1]) <= 100
-            and fields[2] in ("true", "false"), "L2 报告异常")
+            and fields[2] in ("true", "false"), "Invalid L2 report")
     score, verdict = int(fields[1]), fields[2] == "true"
     items = fields[3].split(";") if len(fields) == 4 else []
     hits = set(items)
@@ -307,7 +307,7 @@ def _scan(serial: str, model: str, args: list[str], diagnostics: bool) -> int:
     print(f"coverage={fields[0]} score={score} conclusive={fields[2]} "
           f"findings={len(items)}")
     if gate is None:
-        print("[NEW-ADVERSARIAL] 无配置，请核实设备后建立精确必检项")
+        print("[NEW-ADVERSARIAL] No profile. Verify the device and define the required findings.")
         for item in sorted(hits & allowed):
             print(f"[OBSERVED] {item}")
         return code
@@ -325,16 +325,16 @@ def main(args: list[str]) -> int:
     try:
         if len(args) == 2 and args[0] == "check":
             _profile(pathlib.Path(args[1]))
-            print("配置有效")
+            print("Valid profile")
             return 0
         require((len(args) in (3, 8) and args[0] == "tp")
-                or (len(args) == 8 and args[0] == "tpdiag"), "用法错误")
+                or (len(args) == 8 and args[0] == "tpdiag"), "Invalid arguments")
         return _scan(args[1], args[2], args[3:], args[0] == "tpdiag")
     except InputError as exc:
         print(f"ENV-ERROR: {exc}", file=sys.stderr)
         return 3
     except OSError:
-        print("ENV-ERROR: 无法读取 APK 或创建记录", file=sys.stderr)
+        print("ENV-ERROR: Cannot read APK or create record", file=sys.stderr)
         return 3
 
 

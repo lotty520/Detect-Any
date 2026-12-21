@@ -34,8 +34,7 @@ import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.model.CollectorResult
 
 /**
- * 能力页（原模块页）：按「检测能力域」组织（文件与挂载环境 / 属性一致性 / 行为探针…），
- * 不暴露 C1-C8 工程件编号；域卡可展开看成员探针状态与耗时。
+ * Expand a capability to inspect each collector's status and duration.
  */
 @Composable
 fun ModulesScreen(controller: ScanController) {

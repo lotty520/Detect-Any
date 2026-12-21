@@ -13,9 +13,7 @@ import com.detectany.core.nativeplatform.ProbeJni
 import com.detectany.core.nativeplatform.TriplePathExecutor
 
 /**
- * C8 接口行为（任务 3.8）：KSU reboot supercall / APatch syscall45 / 旧 prctl /
- * SELinux errno 语义 / 三路 diff / NativeBridgeError / ptrace 注入残留。
- * 全部 magic/参数可经特征数据下发（Phase 1 用内置默认值）。
+ * C8 compares observed runtime behavior with the configured signatures.
  */
 class BehaviorCollector(
     private val ksuMagic1: Long = KSU_MAGIC1,
@@ -25,7 +23,7 @@ class BehaviorCollector(
     private val tripleExecutor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
 ) : Collector {
 
-    /** 特征数据装配工厂（specs：magic MUST 来自特征数据，MUST NOT 编译期写死）。 */
+    /** Read protocol constants from signature data. */
     constructor(
         supercalls: List<SupercallSpec>,
         tripleExecutor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
@@ -51,7 +49,7 @@ class BehaviorCollector(
         }
     }
 
-    // 扫描超时后线程仍可能返回。每轮持有自己的元数据，阻塞时丢弃部分结果。
+    // Keep state local to the scan because timed-out workers may finish later.
     internal fun collectRound(probe: BehaviorProbes.() -> List<Finding>): CollectorResult = try {
         val round = BehaviorProbes()
         val findings = round.probe()
@@ -64,7 +62,7 @@ class BehaviorCollector(
         const val KSU_MAGIC1 = 0xDEADBEEFL
         const val KSU_MAGIC2 = 0xCAFEBABEL
 
-        /** SELinux 探测 label 集（PayPal 2026 向量） */
+        /** SELinux labels to check. */
         val SELINUX_PROBE_LABELS = mapOf(
             "magisk" to "u:r:magisk:s0",
             "ksu_file" to "u:r:ksu_file:s0",
@@ -74,13 +72,13 @@ class BehaviorCollector(
     }
 }
 
-/** 行为探针（采集层薄封装；判定常量进 Finding，规则层可复核）。 */
+/** Keep observations separate from signature-driven decisions. */
 internal class BehaviorProbes {
 
     var meta: Map<String, String> = emptyMap()
         private set
 
-    /** KSU 系：reboot 双魔数 → fd 表新增 anon_inode（未授权命令 -EPERM 可区分）。 */
+    /** Validate the returned descriptor before accepting a KernelSU result. */
     fun ksuSupercall(magic1: Long, magic2: Long): List<Finding> {
         val out = ProbeJni.ksuProbe(magic1, magic2, 0L, 0L)
         val head = out.firstOrNull() ?: return emptyList()
@@ -105,7 +103,7 @@ internal class BehaviorProbes {
         }
     }
 
-    /** APD-FR-002：只调用一次，诊断与发现使用同一个返回值。 */
+    /** APD-FR-002: Use the same observation for diagnostics and grading. */
     fun apatchSupercall(
         spec: SupercallSpec?,
         abi: String = processAbi(ProbeJni.compiledAbi(), android.os.Process.is64Bit()),
@@ -160,9 +158,7 @@ internal class BehaviorProbes {
     }
 
     /**
-     * 旧版 KSU（存量老内核）：prctl(0xDEADBEEF)。
-     * 原厂内核的裸 svc 返回 -EINVAL 本体（-22，errno 不置位）——API 35 实测；
-     * 返回其他值（0/正数/版本号）即为被 hook 的旧版 KSU 存量特征。
+     * Support older kernels through the legacy interface.
      */
     fun legacyPrctl(option: Long): List<Finding> {
         if (option !in SupercallSpec.LEGACY_OPTION_RANGE) return emptyList()
@@ -188,12 +184,11 @@ internal class BehaviorProbes {
 
 
     /**
-     * SELinux errno 语义：EINVAL=label 不存在 / EPERM=label 存在但禁止。
-     * 对照 label 必须返回 EINVAL 才认为机制可用（部分 ROM 对 attr 写入有别的行为）。
+     * Compare SELinux errors with control results before attributing a difference.
      */
     fun selinuxLabelSemantics(): List<Finding> {
         val control = ProbeJni.selinuxLabelProbe(BehaviorCollector.SELINUX_CONTROL_LABEL)
-        if (control[0] < 0L || control[1].toInt() != EINVAL) return emptyList() // 机制不可用，不采信
+        if (control[0] < 0L || control[1].toInt() != EINVAL) return emptyList() // Discard unsupported mechanisms.
         return buildList {
             for ((name, label) in BehaviorCollector.SELINUX_PROBE_LABELS) {
                 val r = ProbeJni.selinuxLabelProbe(label)
@@ -219,7 +214,7 @@ internal class BehaviorProbes {
     }
 
 
-    /** NativeBridgeError() 粘滞标志（ZN/ReZygisk）。 */
+    /** Check native bridge error state. */
     fun nativebridgeSticky(): List<Finding> {
         val r = ProbeJni.nativebridgeError()
         meta = meta + ("nativebridgeError" to r.toString())
@@ -240,7 +235,7 @@ internal class BehaviorProbes {
         }
     }
 
-    /** ptrace 残留 + 三路 diff（父进程 = zygote，eventmsg==zygote pid 即注入）。 */
+    /** Compare tracing state across independent reads. */
     fun ptraceResidue(executor: TriplePathExecutor): List<Finding> {
         val findings = mutableListOf<Finding>()
         runCatching {
@@ -250,7 +245,7 @@ internal class BehaviorProbes {
             if (msg >= 0 && ppid > 0 && msg == ppid) {
                 findings.add(
                     Finding(
-                        ruleId = "behavior.ptrace_residue", // A4: NeoZygisk ≥10-30 清除残留，对该分支即将失效；ReZygisk 仍 A 级
+                        ruleId = "behavior.ptrace_residue", // Absence of tracer residue cannot exclude injection.
                         collector = CollectorId.C8_BEHAVIOR,
                         confidence = Confidence.A,
                         category = Finding.Category.ZYGISK,
@@ -261,7 +256,7 @@ internal class BehaviorProbes {
                 )
             }
         }
-        // 三路 diff（接口行为的一致性证据）
+        // Compare the three interface results.
         for (path in listOf("/system/lib64/libc.so", "/system/bin/sh", "/data/local/tmp")) {
             runCatching {
                 val diff = executor.probe(path)
@@ -285,78 +280,22 @@ internal class BehaviorProbes {
 
     private fun readPpid(): Long {
         val stat = runCatching { java.io.File("/proc/self/stat").readText() }.getOrNull() ?: return -1
-        // 格式：pid (comm) state ppid ...；comm 可能含空格，取最右括号后第 2 个字段
+        // The process name can contain spaces and parentheses. Read ppid after the state that
+        // follows the last closing parenthesis.
         val after = stat.substringAfterLast(')')
         return after.trim().split(Regex("\\s+")).getOrNull(1)?.toLongOrNull() ?: -1
     }
 
     /**
-     * 时序侧信道：syscall 45 (truncate) 被 APatch supercall handler hook，
-     * 每次调用都做 superkey 字符串比对后才 fall through → 额外开销。
-     * 对比 syscall 46 (ftruncate, 未被 hook)：差值 = supercall handler 处理时间。
-     *
-     * 原厂内核：45 ≈ 46（同为文件系统调用，成本相近）
-     * APatch 内核：45 > 46（多出 key 比对开销，典型 100-500ns）
+     * Historical timing experiment.
      */
     fun supercallTimingSideChannel(): List<Finding> {
-        // ⛔ 已禁用（2026-11-09 差分测量证伪）
-        // 差分对照组（newfstatat/fstat）证明：truncate vs ftruncate 的差异
-        // 是路径解析成本（~2000ns），不是 supercall 开销。
-        // APatch supercall handler 的净开销 < 噪声底（差分结果 -202ns ≈ 0）。
-        // 之前的 200ns 阈值把路径解析天然差误判为 supercall → 假阳性。
-        // 保留方法体用于未来改进（如纳秒级 TSC 访问），当前不产出 Finding。
+        // Disabled. The control showed path resolution costs rather than an independent signal.
+        // Never emit a finding here.
         return emptyList()
         /*
-        // 模拟器/QEMU 上跳过——虚拟化使所有 syscall 时序不可靠（2026-11-09 模拟器误报实证）
-        val isQemu = (System.getProperty("ro.kernel.qemu") == "1") ||
-            android.os.Build.FINGERPRINT.contains("generic", true) ||
-            android.os.Build.HARDWARE.contains("goldfish", true) ||
-            android.os.Build.HARDWARE.contains("ranchu", true) ||
-            android.os.Build.PRODUCT.contains("sdk_gphone", true)
-        if (isQemu) {
-            meta = meta + mapOf("timingSkipped" to "emulator")
-            return emptyList()
-        }
-
-        val timing = runCatching { ProbeJni.supercallTiming(2000) }.getOrNull()
-            ?: return emptyList()
-
-        val truncateNs = timing[0]   // syscall 45 (hooked)
-        val ftruncateNs = timing[1]  // syscall 46 (not hooked)
-        val getpidNs = timing[2]     // baseline
-        val overheadNs = truncateNs - ftruncateNs
-        meta = meta + mapOf(
-            "timingTruncate" to truncateNs.toString(),
-            "timingFtruncate" to ftruncateNs.toString(),
-            "timingGetpid" to getpidNs.toString(),
-            "timingOverhead" to overheadNs.toString(),
-        )
-
-        // APatch 的 superkey 比对至少要做一次字符串比较 + 分支判断
-        // 阈值：overhead > 200ns 且 > getpid 的 2 倍（排除调度噪声）
-        // 这不需要 manager 在装——内核里的 hook 每次调用都在
-        val thresholdNs = 200L
-        val isSignificant = overheadNs > thresholdNs && overheadNs > getpidNs * 2
-
-        return if (isSignificant) {
-            listOf(
-                Finding(
-                    ruleId = "behavior.supercall_timing",
-                    collector = CollectorId.C8_BEHAVIOR,
-                    confidence = Confidence.B,
-                    category = Finding.Category.ROOT_KERNEL,
-                    framework = "apatch",
-                    detail = "syscall 45 slower than 46 by ${overheadNs}ns (threshold ${thresholdNs}ns)",
-                    raw = mapOf(
-                        "truncateNs" to truncateNs.toString(),
-                        "ftruncateNs" to ftruncateNs.toString(),
-                        "getpidNs" to getpidNs.toString(),
-                        "overheadNs" to overheadNs.toString(),
-                    ),
-                ),
-            )
-        } else emptyList()
-        */
+         * Virtualization makes timing unreliable.
+         */
     }
 
 }

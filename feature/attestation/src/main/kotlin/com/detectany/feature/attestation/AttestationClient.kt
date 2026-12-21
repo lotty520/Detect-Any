@@ -8,7 +8,7 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 
 /**
- * 证明发起（任务 5.1，设备侧）：AndroidKeyStore EC P-256 + setAttestationChallenge（API 24+）。
+ * Request key attestation with a fresh challenge on supported devices.
  */
 interface AttestationSource {
     data class Result(val challenge: ByteArray, val chain: List<X509Certificate>)
@@ -20,7 +20,7 @@ class AttestationClient(
     private val alias: String = "detectany_attest_${System.nanoTime()}",
 ) : AttestationSource {
 
-    /** 发起一次 attestation；失败（无 Keymaster/不可用）返回 null（上层走降级）。 */
+    /** Return null when the device cannot supply an attestation. */
     override fun attest(): AttestationSource.Result? = runCatching {
         val challenge = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)

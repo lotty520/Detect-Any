@@ -9,9 +9,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 2026-12-14 审计修复回归面：C13 对「链可信但吊销检查未执行」的呈现。
- * 降级标注只走 status + meta，不产出 Finding（C 级 Finding 会与 attest.software_backed(B)
- * 同域共振 → 干净设备误定性）。
+ * An unavailable revocation check should limit coverage without adding scoring evidence.
  */
 class AttestationCollectorTest {
 
@@ -59,9 +57,9 @@ class AttestationCollectorTest {
     fun unavailableRevocationCheckIsDegradedNotSilentlyClean() {
         val r = trustedWith(CrlStore.Revocation(emptySet(), CrlStore.Source.UNAVAILABLE, "fetch failed (IOException); no snapshot"))
         assertEquals(CollectorResult.Status.DEGRADED, r.status)
-        assertEquals("trusted", r.meta["attest"], "链本身的结论不变")
+        assertEquals("trusted", r.meta["attest"], "Keep the chain verdict unchanged")
         assertEquals("unavailable", r.meta["crl"])
         assertEquals("fetch failed (IOException); no snapshot", r.meta["crlNote"])
-        assertTrue(r.findings.isEmpty(), "降级标注不得变成计分项")
+        assertTrue(r.findings.isEmpty(), "A degradation notice cannot affect scoring")
     }
 }

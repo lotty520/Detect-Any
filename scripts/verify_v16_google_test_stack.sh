@@ -1,42 +1,34 @@
 #!/usr/bin/env bash
-# v16 Google 测试栈识别 —— 一键实证 + 验证脚本（在有模拟器的机器上运行）
-#
-# 用途：
-#   1. C10 新向量实证（goldfish_pipe / avd_name / goldfish 传感器名 / qemu prop）
-#   2. Instr: 线程特征实证（am instrument 运行中抓取线程 comm + cmdline）
-#   3. AGENTS 干净模拟器验证流程（预存信号不变 + 新增仅 EMULATOR 域）
-#   4. 真机零误报检查（avd_name 键缺失 / 传感器无 goldfish / 无 automation.instrumented）
-#
-# 用法：
-#   ./scripts/verify_v16_google_test_stack.sh emulator-5554          # 模拟器全流程
-#   ./scripts/verify_v16_google_test_stack.sh f4c2cef504 --realdevice # 真机 FP 检查
+# Check emulator indicators and test runner observations against a normal app launch.
+# Usage: scripts/verify_v16_google_test_stack.sh <serial> [--realdevice]
+# Use --realdevice for physical device false positive checks.
 set -u
 
 PKG=com.detectany.app
-SERIAL="${1:?用法: $0 <adb-serial> [--realdevice]}"
+SERIAL="${1:?Usage: $0 <adb-serial> [--realdevice]}"
 MODE="${2:-}"
 A="adb -s $SERIAL"
 APK=app/build/outputs/apk/debug/app-debug.apk
 TESTAPK=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
-echo "== 0. 前置 =="
+echo "== 0. Prerequisites =="
 $A wait-for-device
 until [ "$($A shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do sleep 2; done
 echo "booted."
 
-echo "== 1. C10 新向量 guest 侧实证 =="
+echo "== 1. C10 guest observations =="
 $A shell getprop ro.kernel.qemu
 $A shell getprop ro.boot.qemu.avd_name
 $A shell getprop ro.kernel.qemu.avd_name
 $A shell getprop ro.hardware
-echo "-- /dev 节点（shell 视角）--"
+echo "-- /dev nodes (shell view) --"
 $A shell ls -l /dev/qemu_pipe /dev/goldfish_pipe /dev/socket/qemud 2>&1
-echo "-- 传感器名（goldfish 命名实证）--"
+echo "-- Sensor names (goldfish) --"
 $A shell dumpsys sensors 2>/dev/null | grep -ioE '"?(goldfish|virtio)[^",]*' | sort -u | head
-echo "-- 内核 cmdline --"
+echo "-- Kernel command line --"
 $A shell cat /proc/cmdline
 
-echo "== 2. Instr: 特征实证（instrumented 运行窗口内抓取）=="
+echo "== 2. Capture during instrumentation =="
 $A shell am force-stop $PKG
 ($A shell am instrument -w -e class ${PKG}.ReportUiSmokeTest#activityLaunchesAndScreenshotCaptured \
     ${PKG}.test/androidx.test.runner.AndroidJUnitRunner >/dev/null 2>&1) &
@@ -46,25 +38,25 @@ for i in $(seq 1 40); do
 done
 if [ -n "${PID:-}" ]; then
   echo "instrumented pid=$PID"
-  echo "-- cmdline（argv0 是否 Instr: 前缀）--"
+  echo "-- cmdline (check argv0 for the Instr: prefix) --"
   $A shell cat /proc/$PID/cmdline | tr '\0' ' '; echo
-  echo "-- 线程 comm 含 instr --"
+  echo "-- Thread names containing instr --"
   $A shell "for t in /proc/$PID/task/*; do c=\$(cat \$t/comm 2>/dev/null); case \"\$c\" in [Ii]nstr:*) echo \"\$c\";; esac; done"
   $A shell ps -T -p $PID 2>/dev/null | grep -i instr
 else
-  echo "!! 未捕获 instrumented 进程（测试可能太快结束——重跑一次）"
+  echo "!! No instrumented process captured. Retry if the test ended too soon."
 fi
 wait
 
-echo "== 3. 正常启动扫描（新探针在非 instrument 启动下必须零产出）=="
+echo "== 3. Normal launch (expect no new findings outside instrumentation) =="
 $A install -r -t "$APK" >/dev/null && $A install -r -t "$TESTAPK" >/dev/null
 
-# v18 UI：坐标动态推导（按文本取 bounds 中心）——布局重排不再破坏脚本
-tap_by_text() { # $1 = 节点文本子串
+# Locate tap positions by visible labels.
+tap_by_text() { # $1 = node text substring
   $A shell uiautomator dump /sdcard/tap.xml >/dev/null 2>&1
-  # bounds 带逗号格式（HyperOS/新 uiautomator）：[l,t][r,b]
+  # Parse both corners from the bounds attribute.
   local raw=$($A shell cat /sdcard/tap.xml | tr '<' '\n<' | tr -d '\r' | grep -F "$1" | head -1 | grep -oE 'bounds="\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]"' | grep -oE '[0-9]+')
-  if [ -z "$raw" ]; then echo "!! 未找到节点: $1"; return 1; fi
+  if [ -z "$raw" ]; then echo "!! Node not found: $1"; return 1; fi
   local l=$(echo $raw | awk '{print $1}'); local t=$(echo $raw | awk '{print $2}')
   local r=$(echo $raw | awk '{print $3}'); local b=$(echo $raw | awk '{print $4}')
   $A shell input tap $(( (l + r) / 2 )) $(( (t + b) / 2 ))
@@ -73,25 +65,25 @@ tap_by_text() { # $1 = 节点文本子串
 $A shell am force-stop $PKG
 $A shell am start -n $PKG/.MainActivity >/dev/null
 sleep 3
-tap_by_text "Start Scan"    # v18：分段选择器默认 L2，直接启动
+tap_by_text "Start Scan"    # L2 is selected by default
 sleep 10
-tap_by_text "Threats"       # 底部 tab（匹配 label 节点）
+tap_by_text "Threats"       # Match the bottom tab label
 sleep 2
 $A shell uiautomator dump /sdcard/verify.xml >/dev/null 2>&1
 $A shell cat /sdcard/verify.xml | grep -oE '(automation\.instrumented|emulator\.avd_name|emulator\.sensor_goldfish|emulator\.hw\.qemu|app\.appium|app\.test_orchestrator|automation\.known[^"< ]*)' | sort | uniq -c
-echo "-- 完整 threats 文本 --"
+echo "-- All threat text --"
 $A shell cat /sdcard/verify.xml | grep -oE '[^<>]{6,120}' | grep -vE '^\s*$' | head -60
 
 if [ "$MODE" = "--realdevice" ]; then
-  echo "== 4. 真机 FP 检查 =="
-  echo "-- avd_name 必须为空 --"
+  echo "== 4. Physical device false positive checks =="
+  echo "-- avd_name must be empty --"
   $A shell getprop ro.boot.qemu.avd_name; $A shell getprop ro.kernel.qemu.avd_name
-  echo "-- 传感器不得含 goldfish --"
+  echo "-- Expect no goldfish sensors --"
   $A shell dumpsys sensors 2>/dev/null | grep -ic goldfish
-  echo "-- /dev 无 goldfish/qemu 节点 --"
+  echo "-- /dev should contain no goldfish or qemu nodes --"
   $A shell ls /dev/goldfish_pipe /dev/qemu_pipe 2>&1
-  echo "-- 上面扫描输出中不应出现 automation.instrumented / emulator.avd_name / emulator.sensor_goldfish --"
+  echo "-- The scan should have no automation.instrumented / emulator.avd_name / emulator.sensor_goldfish --"
 fi
 
-echo "== 5. connected 全量（断言内置：干净模拟器非模拟器域零命中）=="
-./gradlew :app:connectedDebugAndroidTest || echo "!! connected 测试失败——查看报告"
+echo "== 5. Device suite (expect only emulator findings on a clean emulator) =="
+./gradlew :app:connectedDebugAndroidTest || echo "!! Connected tests failed. Check the report."

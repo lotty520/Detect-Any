@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** 任务 7.2/7.3 验证：证据回放与引擎输出一致 + 导出脱敏断言 + 导入等价在线更新。 */
+/** Compare evidence across display, export and import paths. */
 class ReportTest {
 
     private class FixedCollector : Collector {
@@ -31,8 +31,8 @@ class ReportTest {
             id,
             CollectorResult.Status.OK,
             listOf(
-                Finding("behavior.ksu_supercall", CollectorId.C8_BEHAVIOR, Confidence.B, Finding.Category.ROOT_KERNEL, "ksu", "reboot 双魔数命中", mapOf("fd" to "anon_inode:[ksu_driver]")),
-                Finding("prop.init_svc_magisk", CollectorId.C3_PROPERTY, Confidence.C, Finding.Category.ROOT_USERSPACE, "magisk", "属性命中 init.svc.magisk_p92=running", mapOf("key" to "init.svc.magisk_p92", "valueHash" to "12345")),
+                Finding("behavior.ksu_supercall", CollectorId.C8_BEHAVIOR, Confidence.B, Finding.Category.ROOT_KERNEL, "ksu", "Both reboot constants matched", mapOf("fd" to "anon_inode:[ksu_driver]")),
+                Finding("prop.init_svc_magisk", CollectorId.C3_PROPERTY, Confidence.C, Finding.Category.ROOT_USERSPACE, "magisk", "Property match init.svc.magisk_p92=running", mapOf("key" to "init.svc.magisk_p92", "valueHash" to "12345")),
             ),
         )
     }
@@ -49,7 +49,7 @@ class ReportTest {
         assertEquals(report.coverage, model.coverage)
         assertEquals(report.tier.name, model.tier)
         assertNull(model.emptyState)
-        // 逐项一致：数量、ruleId、采集器、置信、原始观测键
+        // Check count, identity, source and confidence for every observation.
         assertEquals(engineFindings.size, model.findings.size)
         engineFindings.zip(model.findings).forEach { (f, v) ->
             assertEquals(f.ruleId, v.ruleId)
@@ -59,7 +59,7 @@ class ReportTest {
         assertEquals(report.verdict.riskScore, model.riskScore)
         assertEquals(report.verdict.conclusive, model.conclusive)
         assertEquals(report.verdict.evidenceVector.size, model.findings.map { it.ruleId }.distinct().size)
-        // 证据级别标签
+        // Evidence grade labels.
         assertTrue(model.findings.any { it.confidenceLabel == "MED" && it.ruleId == "behavior.ksu_supercall" })
     }
 
@@ -84,14 +84,14 @@ class ReportTest {
     @Test
     fun exportIsRedactedAndComplete() {
         val json = ReportExporter.export(engineReport(), appVersion = "test", nowMs = 42L)
-        // 完整证据向量 + 结论字段
+        // Verify the complete evidence set and verdict fields.
         assertTrue(json.contains("\"evidenceVector\""))
         assertTrue(json.contains("behavior.ksu_supercall"))
         assertTrue(json.contains("\"riskScore\""))
-        // 脱敏断言：属性键不以明文出现（仅哈希），valueHash 本就为哈希可出现
-        assertTrue(!json.contains("init.svc.magisk_p92"), "属性键明文不得出现在导出")
-        assertTrue(json.contains("12345"), "valueHash 为哈希形态可出现")
-        // 解析回读完整
+        // Export only the hashed property identifier.
+        assertTrue(!json.contains("init.svc.magisk_p92"), "Omit plaintext property keys from exports")
+        assertTrue(json.contains("12345"), "The hashed valueHash may appear")
+        // Check the complete decoded report.
         val back = kotlinx.serialization.json.Json.decodeFromString(
             ReportExporter.ExportedReport.serializer(), json,
         )
@@ -140,7 +140,7 @@ class ReportTest {
 
     @Test
     fun extraFindingsAppearInPresenterAndExport() {
-        // 2026-12-14 审计修复：selfguard 等管道外发现只进评分不进报告 → A 级命中却显示「no findings」
+        // Include findings produced outside the collector pipeline.
         val extra = Finding(
             "selfguard.repackaged_signature", CollectorId.C7_CODE_INTEGRITY, Confidence.A, Finding.Category.REPACKAGED,
             null, "APK signature digest mismatch (repackaged)", emptyMap(),
@@ -150,7 +150,7 @@ class ReportTest {
         assertTrue(report.verdict.conclusive)
 
         val model = ReportPresenter.present(report)
-        assertEquals(3, model.findings.size, "采集器发现 + 管道外发现")
+        assertEquals(3, model.findings.size, "Collector and additional findings")
         assertEquals("selfguard.repackaged_signature", model.findings.last().ruleId)
         assertEquals("STRONG", model.findings.last().confidenceLabel)
         assertEquals(report.verdict.evidenceVector.size, model.findings.map { it.ruleId }.distinct().size)
@@ -158,7 +158,7 @@ class ReportTest {
         val back = kotlinx.serialization.json.Json.decodeFromString(
             ReportExporter.ExportedReport.serializer(), ReportExporter.export(report, nowMs = 1L),
         )
-        assertEquals(3, back.findings.size, "导出与呈现同集合")
+        assertEquals(3, back.findings.size, "Export the same findings shown in the report")
         assertEquals("selfguard.repackaged_signature", back.findings.last().ruleId)
         assertEquals("A", back.findings.last().confidence)
     }
@@ -189,10 +189,10 @@ class ReportTest {
             com.detectany.data.signature.SignedUpdate.serializer(),
             com.detectany.data.signature.SignedUpdate(BundledSignatureDb.db.version + 1, null, delta, Base64.getEncoder().encodeToString(sig.sign())),
         )
-        // 手动导入
+        // Manual import.
         val imported = SignatureImport(store).import(json)
         assertTrue(imported is SignatureImport.Result.Applied && imported.version == BundledSignatureDb.db.version + 1L, imported.toString())
-        // 与在线路径同构：同一 store 状态推进语义（导入即 apply）
+        // Check that online delivery advances the same store identically.
         assertEquals(BundledSignatureDb.db.version + 1L, store.current().version)
     }
 
@@ -205,7 +205,7 @@ class ReportTest {
 
     @Test
     fun signatureImportAllAppliesEnvelopesInOrderAndStopsAtFirstRejection() {
-        // 2026-12-15：在线通道按序补齐——设备落后几版时把错过的增量逐份装上
+        // Recover updates missing from an older device.
         val kp = KeyPairGenerator.getInstance("Ed25519").genKeyPair()
         val pub = Base64.getEncoder().encodeToString(kp.public.encoded)
         val priv = kp.private
@@ -227,14 +227,14 @@ class ReportTest {
             return json.encodeToString(com.detectany.data.signature.SignedUpdate.serializer(), envelope)
         }
 
-        // 设备在内置基线上，落后三版：三份连续增量按序装载
+        // Apply three consecutive deltas to the bundled baseline.
         val store = SignatureStore(verifier = com.detectany.data.signature.SignatureVerifier(pub))
         val caughtUp = SignatureImport(store).importAll(listOf(delta(base + 1, base), delta(base + 2, base + 1), delta(base + 3, base + 2)))
         assertEquals(listOf(base + 1, base + 2, base + 3), caughtUp.appliedVersions)
         assertNull(caughtUp.stopReason)
         assertEquals(base + 3, store.current().version)
 
-        // 中间一份被篡改：停在那里，其后不再装载；之前的保留
+        // Stop at the first invalid delta and keep prior successful changes.
         val fresh = SignatureStore(verifier = com.detectany.data.signature.SignatureVerifier(pub))
         val stopped = SignatureImport(fresh).importAll(
             listOf(

@@ -1,8 +1,7 @@
 package com.detectany.core.nativeplatform
 
 /**
- * JNI 桥：libc 路与裸 svc 路的 stat/access。
- * Java 路在 [TriplePathExecutor] 中由 [JavaStatView] 提供。
+ * Expose libc and direct stat and access calls. TriplePathExecutor supplies the Java view.
  */
 object SyscallJni {
     init { NativePlatform.ensureLoaded() }
@@ -10,18 +9,18 @@ object SyscallJni {
     /** long[9] = [tag, errno, dev, ino, mode, uid, gid, size, mtimeSec] */
     external fun statSvc(path: String): LongArray
 
-    /** long[9]，同上，经 libc（可被 PLT/GOT hook）。 */
+    /** Nine stat fields from libc. */
     external fun statLibc(path: String): LongArray
 
     /** long[2] = [tag, errno] */
     external fun accessSvc(path: String, mode: Int): LongArray
 
-    /** long[2]，经 libc。 */
+    /** Access result and errno from libc. */
     external fun accessLibc(path: String, mode: Int): LongArray
 
-    /** long[5] = [tag, errno, f_type, bsize, blocks]（C2 statfs 交叉） */
+    /** Return tag, errno, filesystem type, block size and block count. */
     external fun statfsSvc(path: String): LongArray
 
-    /** native 层守卫：白名单外 syscall 号一律拒绝（纵深防御）。 */
+    /** Reject calls outside the native allowlist even when invoked directly. */
     external fun svcNrAllowed(nr: Long): Boolean
 }

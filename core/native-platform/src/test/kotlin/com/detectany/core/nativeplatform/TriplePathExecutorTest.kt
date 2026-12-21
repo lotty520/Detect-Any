@@ -6,7 +6,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * 任务 2.1 单测（host JVM，桩后端）：三路一致性 / hook 桩注入下的差异检出。
+ * Compare three injected views on the host.
  */
 class TriplePathExecutorTest {
 
@@ -35,7 +35,7 @@ class TriplePathExecutorTest {
 
     @Test
     fun svcLibcFieldMismatchIsDetected() {
-        // hook 桩：libc 路被篡改（size/ino 被改）
+        // Alter the libc result.
         val hookedLibc = ok.copy(size = 0, ino = 7)
         val diff = executor(ok, hookedLibc, ok.copy(dev = -1, ino = -1, uid = -1, gid = -1)).probe("/x")
         val m = diff.svcVsLibc
@@ -45,7 +45,7 @@ class TriplePathExecutorTest {
 
     @Test
     fun svcLibcExistenceMismatchIsDetected() {
-        // 桩：libc 谎报不存在（susfs 隐藏形态）
+        // Simulate an absent path in libc only.
         val diff = executor(ok, StatOutcome.Errno(2), ok.copy(dev = -1, ino = -1, uid = -1, gid = -1)).probe("/hidden")
         assertEquals(TriplePathExecutor.MismatchKind.SVC_LIBC_EXISTENCE, diff.svcVsLibc?.kind)
     }
@@ -58,7 +58,7 @@ class TriplePathExecutorTest {
 
     @Test
     fun javaNativeExistenceMismatchIsDetected() {
-        // Java 层 hook 桩：Java API 谎报文件存在
+        // Simulate a Java-only discrepancy.
         val diff = executor(StatOutcome.Errno(2), StatOutcome.Errno(2), ok.copy(dev = -1, ino = -1, uid = -1, gid = -1)).probe("/ghost")
         assertEquals(TriplePathExecutor.MismatchKind.JAVA_NATIVE_EXISTENCE, diff.javaVsNative?.kind)
     }

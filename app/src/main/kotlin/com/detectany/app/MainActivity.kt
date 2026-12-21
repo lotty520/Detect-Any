@@ -41,20 +41,16 @@ import com.detectany.app.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
 
-    /** API 34+ 系统录屏回调注销句柄（onStart 注册 / onStop 注销，状态留存于 Monitor）。 */
+    /** Remove the recording callback on stop and retain observed state in the monitor. */
     private var screenRecordingHandle: AutoCloseable? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 2026-11-11 华为修复：EMUI(API 31) 沉浸式下系统栏覆盖内容。
-        // 显式 edge-to-edge + 让 M3 Scaffold/TopAppBar/NavigationBar 各自消费 insets
-        // （跨版本一致行为：模拟器 35 与华为 31 均正常）
+        // Keep content clear of system bars on older OEM skins.
         this.enableEdgeToEdge()
-        // Application 级单例：Activity 重建不得重建（见 DetectAnyApp.scanOrchestrator）
+        // Reuse the application instance across activity recreation.
         val orchestrator = (application as? DetectAnyApp)?.scanOrchestrator ?: ScanOrchestrator(applicationContext)
-        // Debug 专用扫描触发钩子：虚拟屏等场景 UI 输入注入不可达（input -d 对
-        // scrcpy 虚拟屏结构性失效，双设备实证）——shell 可广播触发引擎路径。
-        // 仅 debug 构建注册（BuildConfig.DEBUG），release 零表面。
+        // Only debug builds accept a scan trigger without UI input.
         if (BuildConfig.DEBUG) {
             androidx.core.content.ContextCompat.registerReceiver(
                 this,
@@ -78,8 +74,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // mainExecutor 需 API 28；register 内部门控 API 34+，<34 直接返回 null
-        // 不触达 executor——但为满足 minSdk 24 静态契约，改用等价构建
+        // Use a main-thread executor compatible with the minimum API.
         val executor = if (android.os.Build.VERSION.SDK_INT >= 28) mainExecutor
         else java.util.concurrent.Executors.newSingleThreadExecutor()
         screenRecordingHandle = com.detectany.collectors.screenshare.ScreenRecordingMonitor
@@ -88,8 +83,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 虚拟显示器检测供数：application context 取不到自身屏位，由 Activity 注入
-        // （scrcpy --start-app 在 resume 前完成建屏落屏，时序足够）
+        // Read display state from the application context after activity startup.
         runCatching { com.detectany.collectors.screenshare.SelfDisplayTracker.update(this) }
     }
 
@@ -134,7 +128,7 @@ fun AppShell(orchestrator: ScanOrchestrator) {
         topBar = {
             TopAppBar(
                 title = {
-                    // v18：按页标题（当前 tab 名）；品牌名留驻 About
+                    // Use the selected tab as the page title.
                     val titleRes = TABS.firstOrNull { it.route == currentRoute }?.labelRes
                     Text(
                         titleRes?.let { stringResource(it) } ?: stringResource(R.string.app_name),
@@ -154,8 +148,7 @@ fun AppShell(orchestrator: ScanOrchestrator) {
                         selected = selected,
                         onClick = {
                             if (selected) return@NavigationBarItem
-                            // 先尝试弹栈返回（对已在返回栈中的目的地立即生效，含按钮入口的栈形态）；
-                            // 失败（仅在 saved state 中）再走统一导航恢复
+                            // Prefer the existing back stack, then restore the saved tab.
                             if (!nav.popBackStack(tab.route, inclusive = false)) {
                                 navigateTab(nav, tab.route)
                             }
@@ -186,15 +179,13 @@ private fun TabIcon(tab: Tab, selected: Boolean) {
     Icon(
         tab.icon,
         contentDescription = label,
-        // v18：未选中色走主题 token（原 Color.Gray 死值在深色下偏暗）
+        // Use theme colors for inactive tabs.
         tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
 /**
- * 统一 tab 导航：popUpTo 起点 + saveState + singleTop + restoreState。
- * 「查看证据」按钮与底部 tab 必须共用——2026-11-06 实证：plain navigate
- * 产生 [scan, evidence] 栈形态后，tab 点击的 popUpTo+restoreState 组合静默失效。
+ * Save state at the start destination and restore it when switching tabs.
  */
 fun navigateTab(nav: NavHostController, route: String) {
     nav.navigate(route) {

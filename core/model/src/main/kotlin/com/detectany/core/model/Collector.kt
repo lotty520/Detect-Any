@@ -1,28 +1,20 @@
 package com.detectany.core.model
 
 /**
- * 采集器 SPI：C1-C12 的统一入口（specs/signal-collection）。
- * 采集器只输出取证观测（Finding）——框架无关、无判定逻辑；
- * 规则与评分在引擎侧（core:engine + core:rules）完成。
- *
- * 架构约束（面向接口编程）：
- * - 全部采集器 MUST 实现 [Collector] 接口
- * - 全部检测项 MUST 经 DetectionEngine 并行调度，无特殊路径
- * - 特征常量 MUST 来自 SignatureDb（可热更新），采集器零硬编码框架逻辑
+ * Common collector contract. Keep framework signatures in data and observations in collectors.
  */
 interface Collector {
     val id: CollectorId
 
     /**
-     * 执行采集。能力被兼容矩阵阻塞时返回 status=BLOCKED 的降级结果，
-     * MUST NOT 抛异常中断整体扫描（specs/detection-engine「采集能力降级透明」）。
+     * Never propagate collection failures. Report restrictions through status and metadata.
      */
     fun collect(input: ScanInput): CollectorResult
 }
 
-/** 采集器编号。C1-C8 既有，C9-C12 新增（close-detection-gaps）。 */
+/** Stable identifiers used by scan plans and reports. */
 enum class CollectorId {
-    // ---- 既有（root/hook/injection 域） ----
+    // Core integrity observations.
     C1_PATH,
     C2_MOUNT,
     C3_PROPERTY,
@@ -32,21 +24,21 @@ enum class CollectorId {
     C7_CODE_INTEGRITY,
     C8_BEHAVIOR,
 
-    // ---- 新增（instrumentation/virtual-env/behavioral/screen-share 域） ----
-    /** C9: Frida 检测（D-Bus 探测、线程名、RWX 页特征） */
+    // Additional environment domains.
+    /** Process instrumentation. */
     C9_INSTRUMENTATION,
-    /** C10: 虚拟环境/模拟器（传感器、GL、容器、CPU 架构） */
+    /** Virtual hardware and emulators. */
     C10_VIRTUAL_ENV,
-    /** C11: 行为异常（VPN、代理、无障碍、时钟、GPS） */
+    /** Network, automation and behavioral checks. */
     C11_BEHAVIORAL,
-    /** C12: 屏幕共享/远程控制（scrcpy、ADB、overlay、输入注入） */
+    /** Screen sharing and remote control. */
     C12_SCREEN_SHARE,
 
-    /** P2-1（2026-11-11）：硬件证明域（L3 档专用，Keymaster 异步 + 超时治理） */
+    /** Hardware key attestation for the deep tier. */
     C13_ATTESTATION,
 }
 
-/** 扫描输入：环境快照 + 档位。 */
+/** Environment snapshot and selected scan tier. */
 data class ScanInput(
     val tier: ScanTier,
     val apiLevel: Int,
@@ -55,7 +47,7 @@ data class ScanInput(
     val abi: String?,
 )
 
-/** 采集结果：状态 + 观测（Finding）列表 + 元信息。 */
+/** Collector status, findings and diagnostic metadata. */
 data class CollectorResult(
     val collector: CollectorId,
     val status: Status,
@@ -65,23 +57,23 @@ data class CollectorResult(
     enum class Status { OK, DEGRADED, BLOCKED }
 }
 
-/** 单条取证观测。 */
+/** One observation with attribution and supporting evidence. */
 data class Finding(
-    /** 特征条目 ID（内置或热更新下发，如 "path.debug_ramdisk_zygisk"） */
+    /** Stable rule identifier from bundled or updated signatures. */
     val ruleId: String,
     val collector: CollectorId,
     val confidence: Confidence,
-    /** 分类标签 */
+    /** Evidence category. */
     val category: Category,
-    /** 命中框架（magisk/ksu/frida/scrcpy/...；泛 hook 类可为 null） */
+    /** Attributed framework, if known. */
     val framework: String?,
-    /** 证据回放用：人可读的原始观测描述 */
+    /** Human-readable evidence shown in the report. */
     val detail: String,
-    /** 结构化原始观测（出端必须脱敏） */
+    /** Structured observations require redaction before export. */
     val raw: Map<String, String> = emptyMap(),
 ) {
     enum class Category {
-        // ---- 既有 ----
+        // Core categories.
         ROOT_KERNEL,
         ROOT_USERSPACE,
         HOOK,
@@ -90,32 +82,32 @@ data class Finding(
         REPACKAGED,
         ANTI_DETECT_PRESENT,
 
-        // ---- 新增（close-detection-gaps） ----
-        /** Frida / objection / 动态插桩 */
+        // Environment and device categories.
+        /** Dynamic instrumentation. */
         INSTRUMENTATION,
-        /** 虚拟机 / 沙箱容器 */
+        /** Virtual machines and containers. */
         VIRTUAL_ENV,
-        /** 模拟器 */
+        /** Emulated hardware. */
         EMULATOR,
-        /** VPN / 代理 / MITM */
+        /** VPN, proxy and interception indicators. */
         NETWORK_MITM,
-        /** 自动化脚本 / 输入注入 */
+        /** Automation and input injection. */
         AUTOMATION,
-        /** 速度篡改 */
+        /** Clock manipulation. */
         SPEED_HACK,
-        /** GPS 伪造 */
+        /** Mock location. */
         GPS_SPOOF,
-        /** 摄像头伪造（虚拟摄像头 / 换脸注入） */
+        /** Virtual camera or altered video. */
         CAMERA_SPOOF,
-        /** 设备身份伪造（IMEI/Android ID/序列号伪造工具） */
+        /** Device identity changes. */
         DEVICE_SPOOF,
-        /** SIM 卡状态异常（矛盾态/缺失态） */
+        /** Missing or inconsistent SIM state. */
         SIM_ANOMALY,
-        /** 屏幕共享 / 投屏 */
+        /** Screen sharing or casting. */
         SCREEN_SHARE,
-        /** 远程控制 */
+        /** Remote desktop control. */
         REMOTE_CONTROL,
-        /** 悬浮窗 / tapjacking */
+        /** Overlays and obscured input. */
         OVERLAY_INJECTION,
     }
 }

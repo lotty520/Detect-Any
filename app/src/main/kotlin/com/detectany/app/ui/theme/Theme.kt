@@ -22,14 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Material 3 主题：Android 12+ 动态取色（Monet），低版本回退品牌色板；
- * 明暗双主题自动跟随系统。
- *
- * 2026-11-12 UI 美化（v18 设计系统）：
- * - 全字阶调校（标题统一 SemiBold，正文 12sp 底线）
- * - Shapes 统一（8/10/14/20）——消灭散乱的 RoundedCornerShape 字面量
- * - 严重度四色 token 化（critical/warning/watch/clean × 明暗），经
- *   CompositionLocal 下发——徽章/状态/分数色深浅主题都保证对比度
+ * Use dynamic Material colors where supported and a fallback palette elsewhere.
  */
 private val LightColors = lightColorScheme(
     primary = Color(0xFF1B6EF3),
@@ -62,7 +55,7 @@ private val DarkColors = darkColorScheme(
     outline = Color(0xFF8E9099),
 )
 
-/** 全字阶：标题 SemiBold 收紧层级；正文/标签保持 sp 语义（≥12sp 无障碍底线）。 */
+/** Keep body text readable at larger font scales. */
 private val AppTypography = Typography(
     headlineMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 26.sp, lineHeight = 32.sp),
     headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
@@ -77,7 +70,7 @@ private val AppTypography = Typography(
     labelSmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 15.sp),
 )
 
-/** 统一形状系统：卡片/分段/胶囊全族取自此处。 */
+/** Use consistent shapes for cards and controls. */
 private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(10.dp),
@@ -86,7 +79,7 @@ private val AppShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
-/** 严重度四色（风险分/徽章/状态共用一套语义，明暗各自保证对比度）。 */
+/** Share the severity scale across scores and badges. */
 data class SeverityColors(
     val critical: Color,
     val warning: Color,
@@ -110,7 +103,7 @@ private val SeverityDark = SeverityColors(
 
 val LocalSeverityColors = staticCompositionLocalOf { SeverityLight }
 
-/** 等宽强调样式（风险分/原始观测/元信息）——安全工具语言。 */
+/** Monospace emphasis for scores and observations. */
 val MonoEmphasis = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontWeight = FontWeight.SemiBold,

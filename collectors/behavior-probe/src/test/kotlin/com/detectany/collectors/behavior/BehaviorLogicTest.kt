@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 3.8 主机侧验证：/proc/self/stat 的 ppid 解析（ptrace 残留比对的前置逻辑）。 */
+/** Test proc parsing and result comparison on the host. */
 class BehaviorLogicTest {
 
     @Test
@@ -26,7 +26,7 @@ class BehaviorLogicTest {
 
     @Test
     fun parsesPpidWithSpacedComm() {
-        // comm 可含空格与括号 —— 必须取最后一个 ')' 之后；字段序：state ppid pgrp...
+        // Locate the last closing parenthesis before reading process fields.
         val stat = "4728 (Some Process) S 731 4728 710 0 -1 1077952832"
         val ppidField = stat.substringAfterLast(')').trim().split(Regex("\\s+"))[1]
         assertEquals("731", ppidField)

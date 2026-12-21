@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 任务 8.1 验证：扩展规则条目的样例观测回放。 */
+/** Replay extended rules. */
 class ExtendedRulesReplayTest {
 
     private fun f(ruleId: String, fw: String? = null, cat: Finding.Category = Finding.Category.ROOT_KERNEL, c: Confidence = Confidence.B) =
@@ -19,7 +19,7 @@ class ExtendedRulesReplayTest {
 
     @Test
     fun lsppatchVectorViaRepackagedFindings() {
-        // LSPatch 场景：目标 app 被重打包 → 自保护签名钉住命中（A）+ 嵌入 lspd 运行时 maps 痕迹
+        // Repackaging evidence includes process mappings.
         val hits = engine.evaluate(
             listOf(
                 f("selfguard.repackaged_signature", null, Finding.Category.REPACKAGED, Confidence.A),
