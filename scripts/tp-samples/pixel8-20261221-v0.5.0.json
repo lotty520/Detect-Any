@@ -1,0 +1,49 @@
+{
+  "abi": "arm64-v8a",
+  "apatchDiagnostic": {
+    "channelProof": null,
+    "context": "unknown",
+    "errno": 2,
+    "outcome": "NO_MATCH",
+    "processAbi": "arm64-v8a",
+    "reason": "NATIVE_ERROR"
+  },
+  "api": 36,
+  "apk": "7ef329c05e60c08226f6b91b64e2c84e40f545cf29c913ff8e93159dd4b5942e",
+  "cases": {},
+  "checks": {
+    "items": {
+      "app.apatch(B)": true,
+      "app.hma(C)": true,
+      "app.sukisu(B)": true,
+      "prop.verified_boot_lie(A)": true,
+      "prop.zygisk_denylists(B)": true
+    },
+    "minScore": 50,
+    "mustConclusive": true
+  },
+  "combination": null,
+  "conclusive": true,
+  "count": 10,
+  "coverage": "C4_PLATFORM_LIMIT",
+  "date": "2026-12-21",
+  "db": null,
+  "exit": 0,
+  "hits": [
+    "app.apatch(B)",
+    "app.hma(C)",
+    "app.sukisu(B)",
+    "prop.verified_boot_lie(A)",
+    "prop.zygisk_denylists(B)"
+  ],
+  "method": "instrumented-L2-v2",
+  "model": "Pixel 8",
+  "plan": "de8d5339f4dc66a5dd41ad849606376df489afa98d82c538236c4235ad3219a6",
+  "policy": null,
+  "rules": null,
+  "run": "0ecc90f1d7f2448bbfd4087ee29e009e",
+  "schema": 2,
+  "score": 84,
+  "source": "device",
+  "testApk": "56adaa7d93024c0d74e4f15c9b3da4380ffcf2eed964cda69ae507aa94964b85"
+}
