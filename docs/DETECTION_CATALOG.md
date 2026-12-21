@@ -1,5 +1,7 @@
 # Detect-Any 监测项总目录
 
+> v0.5.0 的实际采集路径、特征来源、分级与判定位置见 `docs/NATIVE_AUDIT.md` 和逐项清单 `docs/NATIVE_AUDIT.csv`。下文保留历史快照，各期数量和旧 ID 不宜直接相加。
+
 > 数据来源：2026-11-06 三路全网复核 + 实机验证。
 > 每项标注：能力域 / 置信级 / 数据源（内置特征库或代码内联）/ 状态。
 
@@ -128,8 +130,8 @@
 
 ### 匹配逻辑
 
-- certPins 非空 → 证书钉住优先（签名不匹配排除误报）
-- dexStrings 非空 → **any 命中即 B**（2026-11-06 修正：包名不进 dex 池，containsAll 导致漏检）
+- 证书钉住优先，签名不匹配排除。证书匹配或任一 DEX 内容命中最高为 B，库中标 C 的条目始终为 C。
+- 有 DEX 探针但内容未命中时，精确包名仅给 C。
 - 均空 → 纯包名 C 级
 
 ---
@@ -143,7 +145,7 @@
 | mem.libart_cow | libart 可执行段存在 Private_Dirty COW 脏页 | B |
 | mem.fd_data_adb | fd readlink 指向 /data/adb | B |
 | mem.hidden_mapping | linker 链表存在但 maps 不可见（maps 抹除） | B |
-| mem.maps_tampered | RWX 自探针映射在 maps 中不可见 | **A** |
+| mem.maps_tampered | 完整非空 maps 未包含自探针映射，读取失败或格式异常不判 | **A** |
 
 > ⚠️ NyaZygisk v2.5-r1 已实现从 maps 和 solist 双隐藏
 
@@ -154,10 +156,10 @@
 | 检测项 | 说明 | 置信 |
 |---|---|---|
 | integrity.prologue.* | 自身 JNI 入口 prologue 内存≠磁盘（A 级物理不变量） | **A** |
-| integrity.got_hooked.* | GOT 槽位解析地址 ≠ 磁盘期望（排除 IFUNC） | **A** |
+| integrity.got_hooked.* | 按进程位宽读 4 或 8 字节 GOT 槽，解析地址与磁盘期望不符（排除 IFUNC） | **A** |
 | integrity.got_anon.* | GOT 解析到匿名区（蹦床特征） | **A** |
-| selfguard.repackaged_signature | APK 签名摘要 ≠ XOR 预期（重打包） | **A** |
-| selfguard.dex_crc | classes.dex CRC32 ≠ XOR 预期（代码篡改） | B |
+| selfguard.repackaged_signature | 当前 APK 签名摘要与签名构建基准不一致 | **A** |
+| selfguard.dex_crc | 全部 DEX 的 CRC32 聚合值与签名构建基准不一致 | B |
 | selfguard.tracer_pid | TracerPid > 0（被跟踪） | B |
 | selfguard.debugger_attached | 子进程 PTRACE_ATTACH 返回 EPERM（调试器） | B |
 
@@ -183,11 +185,13 @@ APatch 按实际进程架构门控。测试诊断用 MATCH、NO_MATCH、UNSUPPOR
 |---|---|---|
 | ksu_reboot | deadbeef / cafebabe | ksu |
 | apatch_supercall | su / helloCmd=11581000 | apatch |
-| legacy_ksu_prctl | deadbeef | ksu（≤v1.0.5） |
+| ksu_prctl | deadbeef | ksu（≤v1.0.5），仅使用当前快照中唯一有效的高位 32 位魔数 |
 
 ---
 
-## 八、硬件证明（C9 Attestation）
+## 八、硬件证明（C13 Attestation）
+
+仅在 L3 取得受信硬件证明后交叉核验。系统锁声明读取 `ro.boot.flash.locked` 的 0 或 1，补丁声明取 `Build.VERSION.SECURITY_PATCH` 的有效日期并按年月比较。缺失或无效值跳过对应判断。应用当前没有明确否定 StrongBox 支持的机型清单。
 
 | 检测项 | 说明 | 置信 |
 |---|---|---|
@@ -195,7 +199,7 @@ APatch 按实际进程架构门控。测试诊断用 MATCH、NO_MATCH、UNSUPPOR
 | attest.cross.bootloader_lock_mismatch | 系统声称锁定但证明 deviceLocked=false | **A** |
 | attest.cross.verified_boot_state | verifiedBootState 非 Verified/SelfSigned | **A** |
 | attest.cross.patch_level_future | 证明补丁级别晚于系统声称 | **A** |
-| attest.cross.strongbox_capability_mismatch | 声称 StrongBox 但机型库无此能力 | **A** |
+| attest.cross.strongbox_capability_mismatch | 声称 StrongBox 且机型库明确标为不支持，未知跳过 | **A** |
 | attest.software_backed | 软件 attestation（可伪造） | B |
 | attest.degraded.first_api_level | < 26 设备只采集不采信 | C |
 

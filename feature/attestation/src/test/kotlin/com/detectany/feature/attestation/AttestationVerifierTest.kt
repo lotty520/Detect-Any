@@ -87,6 +87,7 @@ class AttestationVerifierTest {
         assertEquals(KeyDescriptionParser.SecurityLevel.TRUSTED_ENVIRONMENT, d.attestationSecurityLevel)
         assertTrue(d.rootOfTrust!!.deviceLocked)
         assertEquals(KeyDescriptionParser.VerifiedBootState.VERIFIED, d.rootOfTrust.verifiedBootState)
+        assertEquals(256, d.keySize)
         assertEquals(202610, d.osPatchLevel)
         assertEquals(listOf("com.detectany.app"), d.attestationApplicationId!!.packageNames)
     }
@@ -210,11 +211,31 @@ class AttestationVerifierTest {
         )
         val leaf = genLeaf(root, rootKey, extension = sbExt)
         val d = (v.verify(listOf(leaf, root)) as AttestationVerifier.Verdict.Trusted).description
-        val anomalies = v.crossCheck(
-            d,
-            AttestationVerifier.CrossInput(strongBoxCapableModels = mapOf("Pixel 8" to true), claimedModel = "Pixel 4a"),
-        )
-        assertTrue(anomalies.any { it.kind == "strongbox_capability_mismatch" })
+        for (support in listOf(true, false, null)) {
+            val capabilities = if (support == null) emptyMap() else mapOf("test" to support)
+            val input = AttestationVerifier.CrossInput(strongBoxCapableModels = capabilities, claimedModel = "test")
+            assertEquals(support == false, v.crossCheck(d, input).any { it.kind == "strongbox_capability_mismatch" })
+        }
+    }
+
+    @Test
+    fun crossCheckOnlyUsesValidDeviceClaims() {
+        val v = AttestationVerifier(emptyList())
+        val d = KeyDescriptionParser.parse(hwExt)
+        val unlocked = d.copy(rootOfTrust = d.rootOfTrust!!.copy(deviceLocked = false))
+        val input = AttestationVerifier.CrossInput.fromSystem("M", "1", "2026-09-05")
+        assertEquals(202609, input.claimedPatchLevelYymm)
+        assertEquals(setOf("bootloader_lock_mismatch", "patch_level_future"),
+            v.crossCheck(unlocked, input).map { it.kind }.toSet())
+        assertTrue(v.crossCheck(unlocked, AttestationVerifier.CrossInput.fromSystem("M", "0", "2026-10-01")).isEmpty())
+        for (date in listOf(null, "", "2026-02-29", "2026-2-01", "2026-13-01")) {
+            val unknown = AttestationVerifier.CrossInput.fromSystem(null, "unknown", date)
+            assertEquals(null, unknown.claimedPatchLevelYymm)
+            assertTrue(v.crossCheck(unlocked, unknown).isEmpty())
+        }
+        for (invalid in listOf(null, 202613, 20271001)) {
+            assertTrue(v.crossCheck(d.copy(osPatchLevel = invalid), input).isEmpty())
+        }
     }
 
     @Test

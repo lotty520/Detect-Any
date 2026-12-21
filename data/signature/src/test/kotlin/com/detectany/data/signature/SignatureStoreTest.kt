@@ -11,6 +11,24 @@ import kotlin.test.assertTrue
 /** 任务 4.1/4.2 验证：schema 装载 + ed25519 验签 + 增量合并 + 拒绝路径。 */
 class SignatureStoreTest {
     @Test
+    fun legacyOptionTracksEachSnapshotAndRejectsInvalidCommands() {
+        val db = BundledSignatureDb.db
+        val entry = db.supercalls.single { it.family == "ksu_prctl" }
+        fun snapshot(vararg values: String) = db.copy(supercalls =
+            (db.supercalls - entry) + values.map { entry.copy(magic1Hex = it) })
+        for (magic in listOf("deadbeef", "8abc1234")) {
+            val specs = BundledSignatureDb.toSupercallSpecs(snapshot(magic))
+            assertEquals(magic.toLong(16), specs.single { it.family == entry.family }.magic1)
+        }
+        for (invalid in listOf(snapshot("deadbeef", "deadbeef"), snapshot("xyz"), snapshot("1"), snapshot("100000001"))) {
+            val specs = BundledSignatureDb.toSupercallSpecs(invalid)
+            assertTrue(specs.none { it.family == entry.family })
+            assertTrue(specs.any { it.family == "ksu_reboot" })
+            kotlin.test.assertFailsWith<IllegalArgumentException> { BundledSignatureDb.toSupercallSpecs(invalid, strict = true) }
+        }
+    }
+
+    @Test
     fun apatchMappingIsLocalToTheActiveSnapshot() {
         val db = BundledSignatureDb.db
         val original = db.supercalls.single { it.family == "apatch_supercall" }

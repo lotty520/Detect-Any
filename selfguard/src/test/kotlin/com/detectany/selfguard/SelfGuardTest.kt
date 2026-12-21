@@ -29,12 +29,31 @@ class SelfGuardTest {
         dexCrc = { crc },
         tracerPid = { tracer },
         debuggerProbe = { probe },
-        expectedSignature = { expSig },
-        expectedDexCrc = { expCrc },
+        expectedSignature = expSig,
+        expectedDexCrc = expCrc,
         bytesEqual = { a, b -> a.contentEquals(b) },
         probeIntervalMs = 0, // 主机测试：同步模式（无后台线程/缓存语义）
-        signaturePlaceholderOverride = false, // host 无 native：占位门直通以测签名逻辑
     )
+
+    @Test
+    fun multidexIncludesSecondaryFilesAndDuplicates() {
+        val crc = SelfGuardService.aggregateDexCrc(listOf(1L, 2L))
+        assertEquals(crc, SelfGuardService.aggregateDexCrc(listOf(2L, 1L)))
+        assertTrue(crc != SelfGuardService.aggregateDexCrc(listOf(1L, 3L)))
+        assertTrue(crc != SelfGuardService.aggregateDexCrc(listOf(1L, 2L, 2L)))
+        kotlin.test.assertFailsWith<IllegalArgumentException> { SelfGuardService.aggregateDexCrc(emptyList()) }
+    }
+
+    @Test
+    fun noBaselineNeverSelfCalibrates() {
+        val guard = SelfGuardService(
+            signatureSha256 = { error("no reference") }, dexCrc = { error("no reference") },
+            tracerPid = { 0 }, debuggerProbe = { 0 }, probeIntervalMs = 0,
+            expectedSignature = null, expectedDexCrc = null,
+        )
+        assertTrue(!guard.integrityConfigured)
+        assertTrue(guard.inspect().isEmpty())
+    }
 
     @Test
     fun signatureMismatchYieldsRepackagedFinding() {

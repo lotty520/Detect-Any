@@ -3,6 +3,7 @@ package com.detectany.data.signature
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.SignatureEntries
+import com.detectany.core.model.SupercallSpec
 import kotlinx.serialization.json.Json
 
 /**
@@ -42,7 +43,16 @@ object BundledSignatureDb {
         strict: Boolean = false,
     ): List<com.detectany.core.model.SupercallSpec> {
         val apatchCount = db.supercalls.count { it.family == "apatch_supercall" }
+        val prctlCount = db.supercalls.count { it.family == "ksu_prctl" }
         return db.supercalls.mapNotNull { e ->
+            if (e.family == "ksu_prctl") {
+                val option = parsePositive(e.magic1Hex)
+                if (prctlCount != 1 || option == null || option !in SupercallSpec.LEGACY_OPTION_RANGE) {
+                    require(!strict) { "ksu_prctl 配置重复或选项无效" }
+                    return@mapNotNull null
+                }
+                return@mapNotNull SupercallSpec(family = e.family, magic1 = option)
+            }
             if (e.family == "apatch_supercall") {
                 val cmd = parsePositive(e.helloCmdHex)
                 val magic = parsePositive(e.helloMagicHex)

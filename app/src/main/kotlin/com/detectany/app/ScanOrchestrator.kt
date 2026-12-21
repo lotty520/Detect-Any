@@ -84,26 +84,7 @@ class ScanOrchestrator(context: Context) {
      * 热更新生效后仍显示内置版本，真机上无从确认更新是否落地。
      */
     val signatureDbVersion = androidx.compose.runtime.mutableIntStateOf(BundledSignatureDb.db.version.toInt())
-    // 自保护：release 走 native XOR 分散常量（发布装配替换真值）；
-    // debug 构建占位常量必然不匹配 → 以当前构建实测值为预期（机制由 SelfGuardSmokeTest 专项覆盖）
-    private val selfGuard: SelfGuardService =
-        if (BuildConfig.DEBUG) {
-            SelfGuardService(
-                signatureSha256 = { runCatching { SelfGuardService.computeSignatureDigest(appContext) }.getOrNull() },
-                dexCrc = { runCatching { SelfGuardService.computeDexCrc(appContext) }.getOrNull() },
-                expectedSignature = { runCatching { SelfGuardService.computeSignatureDigest(appContext) }.getOrNull() ?: ByteArray(32) },
-                expectedDexCrc = { runCatching { SelfGuardService.computeDexCrc(appContext) }.getOrNull() ?: -1L },
-            )
-        } else {
-            // release：native 占位常量门生效（真值装配前防 repackaged 误报）
-            SelfGuardService.fromContext(appContext).let { svc ->
-                SelfGuardService(
-                    signatureSha256 = { runCatching { SelfGuardService.computeSignatureDigest(appContext) }.getOrNull() },
-                    dexCrc = { runCatching { SelfGuardService.computeDexCrc(appContext) }.getOrNull() },
-                    useNativePlaceholderGate = true,
-                )
-            }
-        }
+    private val selfGuard = SelfGuardService.fromContext(appContext)
 
     private val entries get() = BundledSignatureDb.toEntries(signatureStore.current())
 
@@ -139,7 +120,11 @@ class ScanOrchestrator(context: Context) {
                 }.getOrNull()
             },
             ownPackageName = appContext.packageName,
-            crossInput = com.detectany.feature.attestation.AttestationVerifier.CrossInput(claimedModel = android.os.Build.MODEL),
+            crossInput = com.detectany.feature.attestation.AttestationVerifier.CrossInput.fromSystem(
+                model = android.os.Build.MODEL,
+                flashLocked = runCatching { com.detectany.core.nativeplatform.PropJni.propGet("ro.boot.flash.locked") }.getOrNull(),
+                patch = android.os.Build.VERSION.SECURITY_PATCH,
+            ),
         ),
     )
 
@@ -262,8 +247,7 @@ class ScanOrchestrator(context: Context) {
         com.detectany.collectors.screenshare.ScreenShareCollector(appContext),
     )
 
-    /** 诊断暴露：debug 构建应使用运行时预期而非 native 占位常量。 */
-    val selfGuardUsesNativeExpected: Boolean get() = !BuildConfig.DEBUG
+    val selfGuardConfigured: Boolean get() = selfGuard.integrityConfigured
 
     fun scan(tier: ScanTier): DetectionEngine.ScanReport {
         val input = ScanInput(

@@ -106,9 +106,7 @@ class AttestationVerifier(
         }
 
         // 4) attestationApplicationId 绑定（Quarkslab：跨应用中继在此被拒）
-        // 2026-11-12 Pixel 4 实证修正：普通 app（无 SET_ATTESTATION_APPLICATION_ID
-        // 权限，Android 12+ 系统级）签发的链不含 appId——null/空 = 未设置 = 无法
-        // 判定中继，放行到后续关；仅当存在非空 appId 列表且不含本包名时才拒绝。
+        // 缺少应用列表时无法判断中继，只有明确的包名矛盾才拒绝。
         val appIdNames = desc.attestationApplicationId?.packageNames?.filter { it.isNotBlank() }
         if (expectedPackageName != null && !appIdNames.isNullOrEmpty()) {
             if (appIdNames.none { it == expectedPackageName }) {
@@ -147,7 +145,26 @@ class AttestationVerifier(
         /** 机型能力库：model -> 是否具备 StrongBox */
         val strongBoxCapableModels: Map<String, Boolean> = emptyMap(),
         val claimedModel: String? = null,
-    )
+    ) {
+        companion object {
+            fun fromSystem(model: String?, flashLocked: String?, patch: String?): CrossInput {
+                val locked = when (flashLocked) {
+                    "1" -> true
+                    "0" -> false
+                    else -> null
+                }
+                val month = patch?.takeIf { it.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")) }?.let {
+                    val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                    date.isLenient = false
+                    if (date.parse(it, java.text.ParsePosition(0)) == null) null
+                    else it.take(7).replace("-", "").toInt()
+                }
+                return CrossInput(locked, month, claimedModel = model)
+            }
+        }
+    }
+
+    private fun validMonth(value: Int) = value in 100001..999912 && value % 100 in 1..12
 
     data class CrossAnomaly(val kind: String, val detail: String)
 
@@ -169,13 +186,13 @@ class AttestationVerifier(
         }
         input.claimedPatchLevelYymm?.let { claimed ->
             val attested = desc.osPatchLevel
-            if (attested != null && attested > claimed) {
+            if (attested != null && validMonth(attested) && validMonth(claimed) && attested > claimed) {
                 add(CrossAnomaly("patch_level_future", "证明补丁级别 $attested 晚于系统声称 $claimed"))
             }
         }
         if (desc.attestationSecurityLevel == KeyDescriptionParser.SecurityLevel.STRONGBOX) {
             val model = input.claimedModel
-            if (model != null && input.strongBoxCapableModels[model] != true) {
+            if (model != null && input.strongBoxCapableModels[model] == false) {
                 add(CrossAnomaly("strongbox_capability_mismatch", "声称 StrongBox 但机型库无此能力: $model"))
             }
         }

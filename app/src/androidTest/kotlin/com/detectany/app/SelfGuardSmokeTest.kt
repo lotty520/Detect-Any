@@ -28,9 +28,11 @@ class SelfGuardSmokeTest {
 
     @Test
     fun nativeExpectedValuesAssemble() {
-        assertEquals(32, GuardJni.assembleExpectedSignature().size)
-        // 占位常量非全零（机制有效性）
-        assertTrue(GuardJni.assembleExpectedSignature().any { it != 0.toByte() })
+        val encoded = ctx.assets.open("guard-v1.bin").use { it.readBytes() }
+        val baseline = requireNotNull(GuardJni.decodeBaseline(encoded))
+        assertTrue(SelfGuardService.computeSignatureDigest(ctx).contentEquals(baseline.copyOf(32)))
+        assertEquals(SelfGuardService.computeDexCrc(ctx), java.nio.ByteBuffer.wrap(baseline).getInt(32).toLong() and 0xffffffffL)
+        assertTrue(GuardJni.decodeBaseline(encoded.copyOf(35)) == null)
     }
 
     @Test
@@ -40,7 +42,8 @@ class SelfGuardSmokeTest {
         val guard = SelfGuardService(
             signatureSha256 = { actual },
             dexCrc = { null },
-            expectedSignature = { actual.copyOf().also { it[3] = (it[3] + 7).toByte() } },
+            expectedSignature = actual.copyOf().also { it[3] = (it[3] + 7).toByte() },
+            expectedDexCrc = null,
         )
         val findings = guard.inspect()
         assertEquals(listOf("selfguard.repackaged_signature"), findings.map { it.ruleId })
@@ -49,20 +52,13 @@ class SelfGuardSmokeTest {
 
     @Test
     fun cleanEnvironmentNoSelfGuardFindings() {
-        val actual = SelfGuardService.computeSignatureDigest(ctx)
-        val crc = SelfGuardService.computeDexCrc(ctx)
-        val guard = SelfGuardService(
-            signatureSha256 = { actual },
-            dexCrc = { crc },
-            expectedSignature = { actual },
-            expectedDexCrc = { crc },
-        )
+        val guard = SelfGuardService.fromContext(ctx)
+        assertTrue(guard.integrityConfigured)
         assertEquals(0, guard.inspect().size)
     }
 
     @Test
     fun noDebuggerOnTestEnvironment() {
-        val guard = SelfGuardService.fromContext(ctx)
         // 模拟器测试进程无调试器：探针 0/无 TracerPid 命中（检出能力由 6.2 单测覆盖）
         assertEquals(0L, SelfGuardService.readTracerPid())
     }

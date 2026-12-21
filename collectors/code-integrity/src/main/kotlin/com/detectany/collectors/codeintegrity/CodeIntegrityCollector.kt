@@ -52,13 +52,7 @@ class CodeIntegrityCollector(
         /**
          * 定位自身库（两种打包形态）：
          * 1) extractNativeLibs=true：maps 中有 .../lib/arm64/libdetectany_native.so —— 磁盘=映射路径；
-         * 2) extractNativeLibs=false（AGP 默认）：库直接从 APK 内加载，maps 只见 base.apk ——
-         *    磁盘副本从 APK zip 抽出，**基址用自校验投票**：在 base.apk 的各映射段起点找 ELF 魔数，
-         *    再以已知符号「磁盘 vs 内存」字节比对确认。
-         *
-         * 2026-11-06 Pixel 8 实测教训：dl_iterate_phdr 的 dlpi_addr 对 APK 内嵌库在主 app 进程
-         * 返回错误 bias（androidTest 进程恰好正确，掩盖缺陷）—— memRead 落零页、prologue 全部
-         * 假阳性（mem=全零 而非蹦床指令）。故 dlpi_addr 仅作最后兜底。
+         * 2) extractNativeLibs=false：按当前库的 ABI 从 APK 选参照，用 solist 基址和已知符号字节交叉验证。
          */
         fun locateOwnLib(context: Context? = null): OwnLibPath? {
             NativePlatform.ensureLoaded()
@@ -111,6 +105,9 @@ class CodeIntegrityCollector(
         private fun guessDiskPath(maps: List<com.detectany.collectors.memmap.MapEntry>): String? =
             maps.firstNotNullOfOrNull { m -> m.path?.takeIf { it.endsWith("/base.apk") } }
 
+        // A universal APK can contain both libraries, in either order.
+        internal fun referenceEntry(zip: ZipFile, abi: String) = zip.getEntry("lib/$abi/$LIB_NAME")
+
         /**
          * 从 APK 抽出自身库的磁盘参照（2026-12-14 审计修复：参照固定）。
          *
@@ -122,7 +119,7 @@ class CodeIntegrityCollector(
         private fun extractFromApk(context: Context): String? = runCatching {
             val ai = context.applicationInfo
             ZipFile(ai.sourceDir).use { zip ->
-                val entry = zip.entries().asSequence().firstOrNull { it.name.endsWith(LIB_NAME) } ?: return null
+                val entry = referenceEntry(zip, ProbeJni.compiledAbi()) ?: return null
                 val stamp = ReferenceStamp(entry.size, entry.crc)
                 // 候选 1：系统解压副本（extractNativeLibs=true）；候选 2：cache 副本
                 listOf(java.io.File(ai.nativeLibraryDir, LIB_NAME), java.io.File(context.cacheDir, LIB_NAME))
@@ -207,12 +204,14 @@ object IntegrityAnalyzer {
     fun checkGot(libPath: String, base: Long, maps: List<com.detectany.collectors.memmap.MapEntry>): List<Finding> {
         val findings = mutableListOf<Finding>()
         val relocs = runCatching { ElfJni.relocations(libPath) }.getOrDefault(emptyArray())
+        val is64Bit = android.os.Process.is64Bit()
         for (line in relocs) {
             val sym = line.substringBefore('\t')
             if (sym !in GOT_SAMPLE_SYMBOLS) continue
             val gotVaddr = line.substringAfter('\t').toLongOrNull() ?: continue
-            val slotBytes = runCatching { ProbeJni.textRead(base + gotVaddr, 8) }.getOrNull() ?: continue
-            val resolved = bytesToLong(slotBytes)
+            val resolved = runCatching {
+                readSlot(base + gotVaddr, is64Bit, ProbeJni::textRead)
+            }.getOrNull() ?: continue
             if (resolved == 0L) continue
             val target = maps.firstOrNull { resolved >= it.start && resolved < it.end }
             if (target?.path == null) {
@@ -247,6 +246,11 @@ object IntegrityAnalyzer {
             }
         }
         return findings
+    }
+
+    internal fun readSlot(address: Long, is64Bit: Boolean, read: (Long, Int) -> ByteArray?): Long? {
+        val width = if (is64Bit) 8 else 4
+        return read(address, width)?.takeIf { it.size == width }?.let(::bytesToLong)
     }
 
     internal fun bytesToLong(b: ByteArray): Long {

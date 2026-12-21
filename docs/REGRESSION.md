@@ -5,6 +5,15 @@
 > **FP 核准**：探针/特征库改动须过 `scripts/fp_certify.sh`（机型基线在 `scripts/baselines/`）——方法论见 [FP_CERTIFICATION.md](FP_CERTIFICATION.md)。
 > **TP 核准**：对抗组设备须过 `scripts/tp_certify.sh`（检出面 profile 在 `scripts/tp-profiles/`，P8 范例已入库）——mustHit 缺失 = 检出面退化告警。
 
+## 2026-12-21 P0 修复后的双架构核验（未发布）
+
+- Redmi 13C 5G（`23124RN87C`，Android 15 / API 35）首次真机 32 位复测发现 C7 降级。双架构 APK 的第一个同名库为 arm64，无法验证当前 32 位库的符号。该轮虽为 36 分，不能作为 C7 通过依据。
+- 选库修复后，Debug 主包 SHA-256 为 `10c8eb2b33ff02408a3b44261fa73f014053385f31b696fc4d1538f2551c7606`，测试包为 `85ea1a25ab864f4e44a9f44e633e2fe6715de61b33dc943307602ce0a2c171e1`。
+- 14:34:24，以 `adb install -r -t --abi armeabi-v7a` 指定主包架构，并以同架构运行 `CodeIntegrityMutationTest.diskReferenceAndGotMatchProcessWidth` 和 L2 全扫。确认 ELF32、GOT 槽 4 字节，C7 OK，36 分、未定性、8 条。仅指定测试进程架构会与 64 位安装包的库路径冲突。
+- 14:34:41，`scripts/fp_certify.sh` 默认安装并核准通过。L1 全过，L2 仅 C4 PLATFORM_LIMIT，36 分、未定性、8 条，0 A 级、0 基线外。已确认 `primaryCpuAbi=arm64-v8a` 且 `cpuAbiOverride=null`。14:34:59 同一专项和全扫复测确认 ELF64、GOT 槽 8 字节，C7 OK，结论一致。
+- Pixel 8（API 36）用同一对 Debug 包于 14:46:26 运行 `scripts/tp_certify.sh` 通过。L2 为 84 分、已定性、10 条，仅 C4 受平台限制。必检 5/5，分别为 `prop.verified_boot_lie`（A）、`app.sukisu`（B）、`app.apatch`（B）、`prop.zygisk_denylists`（B）及 `app.hma`（C）。C7 为 OK，专项确认 arm64-v8a、ELF64、8 字节 GOT 槽。C7、真实证明链解析与自保护专项共 8/8 通过。APatch 此处命中管理器，未将其计为运行态命中。
+- 干净模拟器 API 35 用同版 Debug 包复测，界面 L2 为 78 分、9 条，耗时 5910 ms，11 个正常、C4 平台受限、0 未完成。测试进程 L2 为 92 分、10 条，增加预期的 `automation.instrumented`。C7 参照为 ELF64，GOT 槽 8 字节。设备套件 30 项通过、0 失败，专用 APatch 对照和 scrcpy 会话测试因环境条件跳过。
+
 ## 2026-12-21 v0.5.0 发布核验
 
 - versionCode 8，沿用 v0.4.3 的 Debug 证书。主包 SHA-256 `7ef329c05e60c08226f6b91b64e2c84e40f545cf29c913ff8e93159dd4b5942e`，测试包 `56adaa7d93024c0d74e4f15c9b3da4380ffcf2eed964cda69ae507aa94964b85`。DEX 核对热更新公钥与 Latest 索引地址均已装配。签名库工具回放 v20 成功。

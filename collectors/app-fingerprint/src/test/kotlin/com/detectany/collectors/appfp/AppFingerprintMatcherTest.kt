@@ -35,6 +35,11 @@ class AppFingerprintMatcherTest {
         )
         val hit = AppFingerprintMatcher.match(entry, "p", null, setOf("a"))
         assertEquals(Confidence.B, hit?.confidence)
+        for (grade in Confidence.entries) {
+            val pinned = entry.copy(confidence = grade, certPins = listOf("aa".repeat(32)))
+            val result = AppFingerprintMatcher.match(pinned, "p", "aa".repeat(32), emptySet())
+            assertEquals(if (grade == Confidence.C) Confidence.C else Confidence.B, result?.confidence)
+        }
         // 2026-11-10 准确性双向修正：内容未命中不再整条漏检（FN 洞），降级 C
         val miss = AppFingerprintMatcher.match(entry, "p", null, emptySet())
         assertEquals(Confidence.C, miss?.confidence)

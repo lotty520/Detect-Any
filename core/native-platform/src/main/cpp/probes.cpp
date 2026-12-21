@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 
+#include "maps_visibility.h"
+
 // 任务 3.6/3.8 的行为与结构探针。全部只读或无副作用；SELinux label 探针写入的
 // 是必然不存在的 label（EINVAL/EPERM 语义判定），绝不会成功改变自身上下文。
 
@@ -358,10 +360,11 @@ int da_solist(std::vector<std::string> *out) {
 
 // ---- RWX 自探针（对抗 maps 读取被 hook 抹除）----
 // mmap 匿名页 → mprotect 加可执行 → 检查 maps 是否能看到该地址区间。
-// 返回：1 = 可见（maps 读取可信）；0 = 不可见（maps 被篡改，强证据）；-1 = 分配失败。
+// 返回：1 = 可见（maps 读取可信）；0 = 不可见（maps 被篡改，强证据）；-1 = 不可判定。
 // 2026-11-10 审计修复：原硬编码 4096——真 16KB 页设备上 mprotect 长度非页倍数
 // 返回 EINVAL → 探针静默失效（C6 的 A 级信号在 16KB 设备上变盲）。改为运行时页大小。
-int da_rwx_self_probe() {    const long pg = sysconf(_SC_PAGESIZE);
+int da_rwx_self_probe() {
+    const long pg = sysconf(_SC_PAGESIZE);
     if (pg <= 0) return -1;
     const size_t psz = static_cast<size_t>(pg);
     void *page = mmap(nullptr, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -370,21 +373,9 @@ int da_rwx_self_probe() {    const long pg = sysconf(_SC_PAGESIZE);
         munmap(page, psz);
         return -1;
     }
-    const unsigned long start = reinterpret_cast<unsigned long>(page);
-    int visible = 0;
     FILE *f = fopen("/proc/self/maps", "re");
-    if (f != nullptr) {
-        char line[1024];
-        while (fgets(line, sizeof(line), f) != nullptr) {
-            unsigned long s = strtoul(line, nullptr, 16);
-            unsigned long e = strtoul(strchr(line, '-') + 1, nullptr, 16);
-            if (start >= s && start < e) {
-                visible = 1;
-                break;
-            }
-        }
-        fclose(f);
-    }
+    const int visible = da_maps_visibility(f, reinterpret_cast<uintptr_t>(page));
+    if (f) fclose(f);
     munmap(page, psz);
     return visible;
 }

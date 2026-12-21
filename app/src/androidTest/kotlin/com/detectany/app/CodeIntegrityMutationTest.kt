@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.detectany.collectors.codeintegrity.CodeIntegrityCollector
 import com.detectany.core.nativeplatform.ElfJni
+import com.detectany.core.nativeplatform.ProbeJni
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,6 +49,24 @@ class CodeIntegrityMutationTest {
             findings.first { it.ruleId.startsWith("integrity.prologue") }.confidence,
         )
         mutatedPath.delete()
+    }
+
+    @Test
+    fun diskReferenceAndGotMatchProcessWidth() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val loc = requireNotNull(CodeIntegrityCollector.locateOwnLib(ctx))
+        val wide = android.os.Process.is64Bit()
+        val width = if (wide) 8 else 4
+        val elfClass = File(loc.diskPath).inputStream().use { input ->
+            java.io.DataInputStream(input).run { readInt(); readUnsignedByte() }
+        }
+        assertEquals(if (wide) 2 else 1, elfClass)
+        val sample = ElfJni.relocations(loc.diskPath).first { it.substringBefore('\t') == "close" }
+        val slot = loc.base + sample.substringAfter('\t').toLong()
+        val pointer = requireNotNull(ProbeJni.textRead(slot, width))
+        assertEquals(width, pointer.size)
+        assertTrue(pointer.any { it != 0.toByte() })
+        println("C7-REFERENCE abi=${ProbeJni.compiledAbi()} elfClass=$elfClass slotBytes=$width")
     }
 
     @Test

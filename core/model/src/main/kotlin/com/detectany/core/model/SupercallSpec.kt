@@ -11,4 +11,9 @@ data class SupercallSpec(
     val superkey: String? = null,
     val helloCmd: Long? = null,
     val helloMagic: Long? = null,
-)
+) {
+    companion object {
+        // prctl takes an int. Reject ordinary control operations and truncating values.
+        val LEGACY_OPTION_RANGE = 0x8000_0000L..0xffff_ffffL
+    }
+}

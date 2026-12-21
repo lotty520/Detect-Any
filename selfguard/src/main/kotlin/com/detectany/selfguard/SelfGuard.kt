@@ -17,18 +17,15 @@ class SelfGuardService(
     private val dexCrc: () -> Long?,
     private val tracerPid: () -> Long = { readTracerPid() },
     private val debuggerProbe: () -> Int = { GuardJni.debuggerProbe() },
-    /** 预期值默认来自 native XOR 分散常量；主机测试注入桩 */
-    private val expectedSignature: () -> ByteArray = { GuardJni.assembleExpectedSignature() },
-    private val expectedDexCrc: () -> Long = { GuardJni.assembleExpectedDexCrc() },
+    private val expectedSignature: ByteArray?,
+    private val expectedDexCrc: Long?,
     /** 生产走 native 常数时间比较；主机测试注入 contentEquals */
     private val bytesEqual: (ByteArray, ByteArray) -> Boolean = { a, b -> GuardJni.constantTimeEquals(a, b) },
     /** 反调试探测周期（后台定时 fork；0 = 每次 inspect 同步 fork——主机测试/旧行为兼容） */
     private val probeIntervalMs: Long = 30_000L,
-    /** P3 占位门覆盖：null=按 useNativePlaceholderGate；false=直通（host 测试桩） */
-    private val signaturePlaceholderOverride: Boolean? = null,
-    /** release 装配语义（native 占位常量门生效）；debug（实测值注入路径）应传 false */
-    private val useNativePlaceholderGate: Boolean = false,
 ) {
+    val integrityConfigured: Boolean get() = expectedSignature != null && expectedDexCrc != null
+
     @Volatile internal var lastDebuggerProbe: Int = 0
 
     @Volatile internal var lastProbeAtMs: Long = 0L
@@ -55,15 +52,9 @@ class SelfGuardService(
     /** 巡检（幂等、无副作用、永不抛出）。 */
     fun inspect(): List<Finding> = buildList {
         // 6.1 签名摘要（repackaged 强证据：重打包必换签名）
-        // P3（2026-11-11）：native 常量仍是发布占位时跳过（release 未装配真值时
-        // 用占位比对必然误报 repackaged(A)——占位检测属发布装配工序，见 RUNBOOK）
-        // 占位门仅在 release 装配语义下生效（P4 套件实证：debug 实测值路径被门误关）
-        val placeholderSig = signaturePlaceholderOverride
-            ?: (useNativePlaceholderGate && runCatching { GuardJni.signatureIsPlaceholder() }.getOrDefault(true))
-        val actualSig = if (placeholderSig) null else signatureSha256()
-        if (actualSig != null) {
-            val expected = expectedSignature()
-            if (!bytesEqual(actualSig, expected)) {
+        if (expectedSignature != null) {
+            val actualSig = signatureSha256()
+            if (actualSig != null && !bytesEqual(actualSig, expectedSignature)) {
                 add(
                     Finding(
                         ruleId = "selfguard.repackaged_signature",
@@ -78,13 +69,9 @@ class SelfGuardService(
             }
         }
 
-        // 6.1 DEX CRC（关键代码被改的快信号）——同占位门
-        val crcPlaceholder = signaturePlaceholderOverride
-            ?: (useNativePlaceholderGate && runCatching { GuardJni.crcIsPlaceholder() }.getOrDefault(true))
-        val actualCrc = if (crcPlaceholder) null else dexCrc()
-        if (actualCrc != null) {
-            val expected = expectedDexCrc()
-            if (actualCrc != expected) {
+        if (expectedDexCrc != null) {
+            val actualCrc = dexCrc()
+            if (actualCrc != null && !bytesEqual(crcBytes(actualCrc), crcBytes(expectedDexCrc))) {
                 add(
                     Finding(
                         ruleId = "selfguard.dex_crc",
@@ -92,7 +79,7 @@ class SelfGuardService(
                         confidence = Confidence.B,
                         category = Finding.Category.REPACKAGED,
                         framework = null,
-                        detail = "classes.dex CRC32 mismatch (code tampering/injection)",
+                        detail = "DEX aggregate CRC32 mismatch (code tampering/injection)",
                         raw = emptyMap(),
                     ),
                 )
@@ -138,24 +125,53 @@ class SelfGuardService(
     }
 
     companion object {
-        fun fromContext(context: Context) = SelfGuardService(
-            signatureSha256 = { runCatching { computeSignatureDigest(context) }.getOrNull() },
-            dexCrc = { runCatching { computeDexCrc(context) }.getOrNull() },
-        )
+        private fun crcBytes(value: Long) = java.nio.ByteBuffer.allocate(4).putInt(value.toInt()).array()
 
+        fun fromContext(context: Context): SelfGuardService {
+            val baseline = try {
+                context.assets.open("guard-v1.bin").use { GuardJni.decodeBaseline(it.readBytes()) }
+            } catch (_: java.io.IOException) {
+                null
+            }
+            if (baseline == null) android.util.Log.w("SelfGuard", "Build baseline unavailable")
+            return SelfGuardService(
+                signatureSha256 = { runCatching { computeSignatureDigest(context) }.getOrNull() },
+                dexCrc = { runCatching { computeDexCrc(context) }.getOrNull() },
+                expectedSignature = baseline?.copyOfRange(0, 32),
+                expectedDexCrc = baseline?.let { java.nio.ByteBuffer.wrap(it).getInt(32).toLong() and 0xffffffffL },
+            )
+        }
+
+        @Suppress("DEPRECATION")
         fun computeSignatureDigest(context: Context): ByteArray {
             val pm = context.packageManager
-            val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
-            val cert = info.signatures?.firstOrNull() ?: error("no signature")
+            val signatures = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo?.apkContentsSigners
+            } else {
+                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
+            }
+            val cert = signatures?.singleOrNull() ?: error("expected one current signer")
             return MessageDigest.getInstance("SHA-256").digest(cert.toByteArray())
         }
 
         fun computeDexCrc(context: Context): Long {
             val apk = context.applicationInfo.sourceDir ?: error("no sourceDir")
             ZipFile(apk).use { zip ->
-                val entry = zip.getEntry("classes.dex") ?: error("no classes.dex")
-                return entry.crc
+                val pattern = Regex("classes[0-9]*[.]dex")
+                return aggregateDexCrc(zip.entries().asSequence()
+                    .filter { pattern.matches(it.name) }.map { it.crc }.toList())
             }
+        }
+
+        // Same ordering and little-endian encoding as guardDexCrc in app/build.gradle.kts.
+        internal fun aggregateDexCrc(values: List<Long>): Long {
+            require(values.isNotEmpty() && values.all { it in 0..0xffffffffL })
+            val digest = java.util.zip.CRC32()
+            for (value in values.sorted()) {
+                for (shift in 0..24 step 8) digest.update((value ushr shift).toInt())
+            }
+            return digest.value
         }
 
         fun readTracerPid(): Long {

@@ -29,7 +29,11 @@ class MemoryMapCollector(
         // 反转后：晚于 solist 加载的库不在 solist 里（不参与判定）；在 solist 里的库
         // 加载时刻必然早于 maps 读取（真抹除时 maps 仍然缺失，检测能力不变）。
         val solistSnapshot = solist()
-        val maps = MapsParser.parse(mapsReader())
+        val lines = mapsReader()
+        val maps = MapsParser.parse(lines)
+        check(maps.isNotEmpty() && maps.size == lines.size && maps.all { it.start < it.end }) {
+            "invalid maps snapshot"
+        }
         // 时延优化：smaps 体积大（数 MB），仅当 maps 有可疑路径才解析
         val mapsSuspicious = maps.any { m ->
             val p = m.path ?: return@any false
@@ -37,12 +41,14 @@ class MemoryMapCollector(
                 p.contains("riru") || p.contains("XposedBridge") || p.contains("edxp")
         }
         val smaps = if (mapsSuspicious) MapsParser.parseSmapsPrivateDirty(smapsReader()) else emptyMap()
-        val findings = MemoryMapAnalyzer.analyze(maps, smaps, fdNames(), solistSnapshot, rwxProbe())
+        val visibility = rwxProbe()
+        val findings = MemoryMapAnalyzer.analyze(maps, smaps, fdNames(), solistSnapshot, visibility)
         CollectorResult(
             collector = id,
-            status = CollectorResult.Status.OK,
+            status = if (visibility < 0) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
             findings = findings,
             meta = mapOf(
+                "rwxVisibility" to visibility.toString(),
                 "mappings" to maps.size.toString(),
                 "execAnon" to maps.count { it.executable && it.path == null }.toString(),
             ),

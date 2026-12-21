@@ -47,4 +47,16 @@ class ScanPlanTest {
             engine.shutdown()
         }
     }
+
+    @Test fun bundledWeakFingerprintsNeverExceedTheirConfiguredGrade() {
+        val entries = com.detectany.data.signature.BundledSignatureDb.toEntries().apps
+        for (name in listOf("lsposed_manager", "dual_space", "vmos", "x8_sandbox", "vphoneos")) {
+            val entry = entries.single { it.id == "app.$name" }
+            val pkg = entry.packageNames.first()
+            val matcher = com.detectany.collectors.appfp.AppFingerprintMatcher
+            assertEquals(Confidence.C, matcher.match(entry.copy(dexStrings = emptyList()), pkg, null, emptySet())?.confidence)
+            assertEquals(Confidence.C, matcher.match(entry, pkg, null, setOf(entry.dexStrings.first()))?.confidence)
+            assertEquals(Confidence.C, matcher.match(entry, pkg, null, emptySet())?.confidence)
+        }
+    }
 }

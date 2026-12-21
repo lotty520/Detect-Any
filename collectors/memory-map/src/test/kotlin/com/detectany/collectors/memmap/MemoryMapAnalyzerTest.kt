@@ -67,4 +67,22 @@ class MemoryMapAnalyzerTest {
         val solist = listOf("/system/lib64/libc.so\t4096")
         assertEquals(0, MemoryMapAnalyzer.analyze(maps, emptyMap(), emptyList(), solist, 1).size)
     }
+
+    @Test
+    fun missingSnapshotAndUnknownVisibilityAreNotEvidence() {
+        val input = com.detectany.core.model.ScanInput(com.detectany.core.model.ScanTier.L2, 35, 35, null, null)
+        fun scan(lines: List<String>) = MemoryMapCollector(
+            mapsReader = { lines }, solist = { listOf("libtest.so\t4096") },
+            fdNames = { emptyList() }, rwxProbe = { -1 },
+        ).collect(input)
+        val row = "1000-2000 r-xp 00000000 00:00 0"
+        for (lines in listOf(emptyList(), listOf(row, "bad"))) {
+            val result = scan(lines)
+            assertEquals(com.detectany.core.model.CollectorResult.Status.BLOCKED, result.status)
+            assertTrue(result.findings.isEmpty())
+        }
+        val result = scan(listOf(row))
+        assertEquals(com.detectany.core.model.CollectorResult.Status.DEGRADED, result.status)
+        assertTrue(result.findings.isEmpty())
+    }
 }

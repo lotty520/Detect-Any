@@ -14,6 +14,22 @@ import kotlin.test.assertTrue
 class IntegrityAnalyzerTest {
 
     @Test
+    fun gotSlotStopsBeforeNonzeroNeighbour() {
+        for (width in listOf(4, 8)) {
+            val memory = ByteArray(width * 2) { if (it < width) -1 else 42 }
+            val value = IntegrityAnalyzer.readSlot(16L, width == 8) { address, size ->
+                assertEquals(16L, address)
+                assertEquals(width, size)
+                memory.copyOf(size)
+            }
+            assertEquals(if (width == 4) 0xffff_ffffL else -1L, value)
+            for (size in listOf(width - 1, width + 1)) {
+                assertNull(IntegrityAnalyzer.readSlot(0L, width == 8) { _, _ -> ByteArray(size) })
+            }
+        }
+    }
+
+    @Test
     fun bytesToLongLittleEndian() {
         assertEquals(0x0102030405060708L, IntegrityAnalyzer.bytesToLong(byteArrayOf(8, 7, 6, 5, 4, 3, 2, 1)))
         assertEquals(1L, IntegrityAnalyzer.bytesToLong(byteArrayOf(1)))
@@ -42,6 +58,25 @@ class ReferenceStampTest {
     }
 
     private fun write(name: String, bytes: ByteArray): File = File(dir, name).apply { writeBytes(bytes) }
+
+    @Test
+    fun apkReferenceUsesLoadedAbiRegardlessOfEntryOrder() {
+        val apk = File(dir, "dual.apk")
+        java.util.zip.ZipOutputStream(apk.outputStream()).use { out ->
+            for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+                out.putNextEntry(java.util.zip.ZipEntry("lib/$abi/libdetectany_native.so"))
+                out.write(abi.toByteArray())
+                out.closeEntry()
+            }
+        }
+        java.util.zip.ZipFile(apk).use { zip ->
+            for (abi in listOf("armeabi-v7a", "arm64-v8a")) {
+                val entry = requireNotNull(CodeIntegrityCollector.referenceEntry(zip, abi))
+                assertEquals(abi, zip.getInputStream(entry).bufferedReader().use { it.readText() })
+            }
+            assertNull(CodeIntegrityCollector.referenceEntry(zip, "unknown"))
+        }
+    }
 
     @Test
     fun sameSizeDifferentBytesIsNotTheSameReference() {

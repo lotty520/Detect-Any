@@ -31,6 +31,16 @@ class AttestationDeviceSmokeTest {
                 "challenge 回显一致",
                 parsed!!.second.attestationChallenge.contentEquals(result.challenge),
             )
+            val desc = parsed.second
+            assertTrue("P-256 keySize", desc.keySize == 256)
+            if (desc.hardwareBacked && android.os.Build.VERSION.SDK_INT >= 29) {
+                assertNotNull("hardware RootOfTrust", desc.rootOfTrust)
+                assertNotNull("hardware OS patch", desc.osPatchLevel)
+            }
+            desc.attestationApplicationId?.let {
+                val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+                assertTrue(context.packageName in it.packageNames)
+            }
         } finally {
             client.cleanup()
         }

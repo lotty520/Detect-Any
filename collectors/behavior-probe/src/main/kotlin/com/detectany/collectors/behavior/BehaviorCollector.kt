@@ -21,7 +21,7 @@ class BehaviorCollector(
     private val ksuMagic1: Long = KSU_MAGIC1,
     private val ksuMagic2: Long = KSU_MAGIC2,
     private val apatch: SupercallSpec? = null,
-    private val legacyPrctlOption: Long = LEGACY_KSU_OPTION,
+    internal val legacyPrctlOption: Long? = null,
     private val tripleExecutor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
 ) : Collector {
 
@@ -33,7 +33,8 @@ class BehaviorCollector(
         ksuMagic1 = supercalls.firstOrNull { it.family == "ksu_reboot" }?.magic1 ?: KSU_MAGIC1,
         ksuMagic2 = supercalls.firstOrNull { it.family == "ksu_reboot" }?.magic2 ?: KSU_MAGIC2,
         apatch = supercalls.singleOrNull { it.family == "apatch_supercall" },
-        legacyPrctlOption = supercalls.firstOrNull { it.family == "legacy_ksu_prctl" }?.magic1 ?: LEGACY_KSU_OPTION,
+        legacyPrctlOption = supercalls.singleOrNull { it.family == "ksu_prctl" }?.magic1
+            ?.takeIf { it in SupercallSpec.LEGACY_OPTION_RANGE },
         tripleExecutor = tripleExecutor,
     )
 
@@ -43,7 +44,7 @@ class BehaviorCollector(
         buildList {
             addAll(ksuSupercall(ksuMagic1, ksuMagic2))
             addAll(apatchSupercall(apatch))
-            addAll(legacyPrctl(legacyPrctlOption))
+            legacyPrctlOption?.let { addAll(legacyPrctl(it)) }
             addAll(selinuxLabelSemantics())
             addAll(nativebridgeSticky())
             addAll(ptraceResidue(tripleExecutor))
@@ -62,9 +63,6 @@ class BehaviorCollector(
     companion object {
         const val KSU_MAGIC1 = 0xDEADBEEFL
         const val KSU_MAGIC2 = 0xCAFEBABEL
-
-        /** 旧版 KSU prctl option（v1.0.5 及以前） */
-        const val LEGACY_KSU_OPTION = 0xDEADBEEFL
 
         /** SELinux 探测 label 集（PayPal 2026 向量） */
         val SELINUX_PROBE_LABELS = mapOf(
@@ -166,7 +164,8 @@ internal class BehaviorProbes {
      * 原厂内核的裸 svc 返回 -EINVAL 本体（-22，errno 不置位）——API 35 实测；
      * 返回其他值（0/正数/版本号）即为被 hook 的旧版 KSU 存量特征。
      */
-    fun legacyPrctl(option: Long = BehaviorCollector.LEGACY_KSU_OPTION): List<Finding> {
+    fun legacyPrctl(option: Long): List<Finding> {
+        if (option !in SupercallSpec.LEGACY_OPTION_RANGE) return emptyList()
         val r = ProbeJni.prctlProbe(option, 2L, 0L, 0L, 0L)
         val ret = r[0]
         meta = meta + mapOf("legacyPrctlRet" to ret.toString(), "legacyPrctlErrno" to r[1].toString())
@@ -178,7 +177,7 @@ internal class BehaviorProbes {
                     confidence = Confidence.C,
                     category = Finding.Category.ROOT_KERNEL,
                     framework = "ksu",
-                    detail = "prctl(0xDEADBEEF) returned $ret errno=${r[1]} (stock kernels return -EINVAL; legacy KSU trace)",
+                    detail = "prctl(0x${option.toString(16)}) returned $ret errno=${r[1]} (stock kernels return -EINVAL; legacy KSU trace)",
                     raw = mapOf("ret" to ret.toString(), "errno" to r[1].toString()),
                 ),
             )

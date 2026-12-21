@@ -200,9 +200,9 @@ pin 轮换：Google 若改用不在 `GooglePins.GTS_ROOT_SPKI` 内的根密钥�
 
 打 tag 前按 `docs/FP_CERTIFICATION.md` 核对同版 Pixel 8 真阳性、Redmi 13C 5G（`23124RN87C`）误报核准及 connected 套件结果。其他机型的历史档案用于扩展回归。
 
-1. **自保护 XOR 常量替换**：`core/native-platform/src/main/cpp/guard.cpp` 中
-   `SIG_A/SIG_B`（APK 签名摘要）与 `CRC_A/CRC_B`（classes.dex CRC32）按发布产物替换
-   （debug 构建默认以当前构建实测值为预期，release 必须替换否则自保护失效）。
+1. **自保护基准**。Debug 和经 Gradle 配置签名的 Release 在打包前生成 `assets/guard-v1.bin`。
+   用最终分发证书构建，检查打包任务的 `[SelfGuard]` 结果，并用 `apksigner verify --print-certs` 核对签名。
+   未签名构建没有基准，禁止事后补签作为正式包。更换分发证书、DEX 或分包方式后重新构建并验证。
 2. **Google attestation 双根 PEM**：装配 `AttestationVerifier(roots)`（旧 RSA 根 + 2026-02 起
    ECDSA P-384 新根）；未装配时 C13 走 Degraded（不误报）。
 3. 更新密钥（ed25519 公钥）：经 Gradle 属性 `DA_SIGNATURE_PUBKEY_B64` 注入（见「特征热更新运营」）。

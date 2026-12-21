@@ -7,6 +7,8 @@ import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
+import org.bouncycastle.asn1.ASN1Set
+import org.bouncycastle.asn1.DERSet
 import org.bouncycastle.asn1.DEROctetString
 import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.DERTaggedObject
@@ -14,8 +16,7 @@ import org.bouncycastle.asn1.DERTaggedObject
 /**
  * Key attestation 扩展解析（任务 5.1）。
  * OID 1.3.6.1.4.1.11129.2.1.17；KeyDescription ASN.1（AOSP keymaster attestation record）。
- * AuthorizationList 记录 tag 空间：703 keySize / 724 rootOfTrust / 725 osVersion /
- * 726 osPatchLevel / 727 attestationApplicationId / 736 vendorPatchLevel / 737 bootPatchLevel。
+ * https://source.android.com/docs/security/features/keystore/attestation
  */
 object KeyDescriptionParser {
 
@@ -77,19 +78,17 @@ object KeyDescriptionParser {
         i++
         val softwareEnforced = ASN1Sequence.getInstance(seq.getObjectAt(i++))
         val teeEnforced = ASN1Sequence.getInstance(seq.getObjectAt(i))
-        val holder = mutableMapOf<Int, org.bouncycastle.asn1.ASN1TaggedObject>()
-
-        fun scan(list: ASN1Sequence, into: MutableMap<Int, org.bouncycastle.asn1.ASN1TaggedObject>) {
-            for (el in list) {
-                val tagged = el as? org.bouncycastle.asn1.ASN1TaggedObject ?: continue
-                into[tagged.tagNo] = tagged
-            }
+        fun fields(list: ASN1Sequence) = list.filterIsInstance<org.bouncycastle.asn1.ASN1TaggedObject>()
+            .associateBy { it.tagNo }
+        val software = fields(softwareEnforced)
+        val holder = if (attestationSecurityLevel == SecurityLevel.SOFTWARE) software else fields(teeEnforced)
+        val rot = holder[704]?.let { runCatching { parseRootOfTrust(ASN1Sequence.getInstance(it, true)) }.getOrNull() }
+        val app = software[709]?.let {
+            runCatching {
+                val encoded = ASN1OctetString.getInstance(it, true).octets
+                parseApplicationId(ASN1Sequence.getInstance(encoded))
+            }.getOrNull()
         }
-        scan(softwareEnforced, holder)
-        scan(teeEnforced, holder)
-
-        val rot = holder[724]?.let { runCatching { parseRootOfRootGuard(it) }.getOrNull() }
-        val app = holder[727]?.let { runCatching { parseApplicationId(ASN1Sequence.getInstance(it, true)) }.getOrNull() }
 
         return KeyDescription(
             attestationVersion = attestationVersion,
@@ -97,11 +96,11 @@ object KeyDescriptionParser {
             keymasterVersion = keymasterVersion,
             attestationChallenge = challenge,
             rootOfTrust = rot,
-            osVersion = taggedInt(holder, 725),
-            osPatchLevel = taggedInt(holder, 726),
-            vendorPatchLevel = taggedInt(holder, 736),
-            bootPatchLevel = taggedInt(holder, 737),
-            keySize = taggedInt(holder, 703),
+            osVersion = taggedInt(holder, 705),
+            osPatchLevel = taggedInt(holder, 706),
+            vendorPatchLevel = taggedInt(holder, 718),
+            bootPatchLevel = taggedInt(holder, 719),
+            keySize = taggedInt(holder, 3),
             attestationApplicationId = app,
         )
     }
@@ -111,30 +110,24 @@ object KeyDescriptionParser {
      * 2026-11-06 Pixel 8/Android 16 实测：旧解析按 ENUMERATED 读 deviceLocked 直接崩溃。
      * 逐字段防御式解析：任一字段形态不符 → 整体返回 null（不崩、不采信），绝不抛出。
      */
-    private fun parseRootOfRootGuard(tagged: org.bouncycastle.asn1.ASN1TaggedObject): RootOfTrust? =
-        parseRootOfTrust(ASN1Sequence.getInstance(tagged, true))
-
-    private fun parseRootOfTrust(seq: ASN1Sequence): RootOfTrust? = runCatching {
-        val lockedObj = seq.getObjectAt(1)
-        val deviceLocked = when (lockedObj) {
-            is org.bouncycastle.asn1.ASN1Boolean -> lockedObj.isTrue
-            else -> ASN1Enumerated.getInstance(lockedObj).intValueExact() != 0 // 兼容旧合成向量
-        }
-        RootOfTrust(
+    private fun parseRootOfTrust(seq: ASN1Sequence): RootOfTrust {
+        require(seq.size() in 3..4)
+        val deviceLocked = org.bouncycastle.asn1.ASN1Boolean.getInstance(seq.getObjectAt(1)).isTrue
+        return RootOfTrust(
             verifiedBootKey = ASN1OctetString.getInstance(seq.getObjectAt(0)).octets,
             deviceLocked = deviceLocked,
             verifiedBootState = VerifiedBootState.entries[ASN1Enumerated.getInstance(seq.getObjectAt(2)).intValueExact()],
-            verifiedBootHash = ASN1OctetString.getInstance(seq.getObjectAt(3)).octets,
+            verifiedBootHash = if (seq.size() == 3) byteArrayOf() else ASN1OctetString.getInstance(seq.getObjectAt(3)).octets,
         )
-    }.getOrNull()
+    }
 
     /** tagged 字段防御读取：形态不符返回 null（真实厂商链形态多样）。 */
     internal fun taggedInt(holder: Map<Int, org.bouncycastle.asn1.ASN1TaggedObject>, tag: Int): Int? =
-        holder[tag]?.let { t -> runCatching { ASN1Integer.getInstance(t, true).value.toInt() }.getOrNull() }
+        holder[tag]?.let { t -> runCatching { ASN1Integer.getInstance(t, true).intValueExact() }.getOrNull() }
 
     private fun parseApplicationId(seq: ASN1Sequence): ApplicationId {
-        val packageInfos = ASN1Sequence.getInstance(seq.getObjectAt(0))
-        val sigDigests = ASN1Sequence.getInstance(seq.getObjectAt(1))
+        val packageInfos = ASN1Set.getInstance(seq.getObjectAt(0))
+        val sigDigests = ASN1Set.getInstance(seq.getObjectAt(1))
         val names = buildList {
             for (el in packageInfos) {
                 val info = ASN1Sequence.getInstance(el)
@@ -171,17 +164,18 @@ object KeyDescriptionParser {
         v.add(ASN1Enumerated(securityLevel.ordinal)) // keymasterSecurityLevel
         v.add(DEROctetString(challenge))
         v.add(DEROctetString(byteArrayOf()))         // uniqueId
-        v.add(DERSequence())             // softwareEnforced: empty
+        val software = ASN1EncodableVector()
 
         val tee = ASN1EncodableVector()
-        tee.add(DERTaggedObject(703, ASN1Integer(256)))
+        val fields = if (securityLevel == SecurityLevel.SOFTWARE) software else tee
+        fields.add(DERTaggedObject(3, ASN1Integer(256)))
         val rot = ASN1EncodableVector()
         rot.add(DEROctetString("vbkey".toByteArray()))
         rot.add(if (deviceLocked) org.bouncycastle.asn1.ASN1Boolean.TRUE else org.bouncycastle.asn1.ASN1Boolean.FALSE)
         rot.add(ASN1Enumerated(bootState.ordinal))
         rot.add(DEROctetString("vbhash".toByteArray()))
-        tee.add(DERTaggedObject(724, DERSequence(rot)))
-        osPatchLevel?.let { tee.add(DERTaggedObject(726, ASN1Integer(it.toLong()))) }
+        fields.add(DERTaggedObject(704, DERSequence(rot)))
+        osPatchLevel?.let { fields.add(DERTaggedObject(706, ASN1Integer(it.toLong()))) }
         if (packageName != null) {
             val pkg = ASN1EncodableVector()
             val pkgInfo = ASN1EncodableVector()
@@ -191,10 +185,11 @@ object KeyDescriptionParser {
             val sigs = ASN1EncodableVector()
             sigs.add(DEROctetString(byteArrayOf(1, 2, 3)))
             val appId = ASN1EncodableVector()
-            appId.add(DERSequence(pkg))
-            appId.add(DERSequence(sigs))
-            tee.add(DERTaggedObject(727, DERSequence(appId)))
+            appId.add(DERSet(pkg))
+            appId.add(DERSet(sigs))
+            software.add(DERTaggedObject(709, DEROctetString(DERSequence(appId).encoded)))
         }
+        v.add(DERSequence(software))
         v.add(DERSequence(tee))
         return DERSequence(v).encoded
     }

@@ -6,17 +6,12 @@ import com.detectany.core.nativeplatform.NativePlatform
 object GuardJni {
     init { NativePlatform.ensureLoaded() }
 
-    /** 还原预期 APK 签名摘要（XOR 分散常量，发布装配时替换）。 */
-    external fun assembleExpectedSignature(): ByteArray
-
-    /** 还原预期 classes.dex CRC32。 */
-    external fun assembleExpectedDexCrc(): Long
+    /** 还原构建基准，32 字节签名摘要和 4 字节 DEX 聚合 CRC。 */
+    external fun decodeBaseline(encoded: ByteArray): ByteArray?
 
     /** 常数时间比较（抗时序侧信道）。 */
     external fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean
 
     /** 调试器探针：0 无 / 1 有 / -1 不可判定。 */
     external fun debuggerProbe(): Int
-    external fun signatureIsPlaceholder(): Boolean
-    external fun crcIsPlaceholder(): Boolean
 }

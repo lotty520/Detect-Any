@@ -13,6 +13,18 @@ import kotlin.test.assertTrue
 class BehaviorLogicTest {
 
     @Test
+    fun legacyOptionHasNoFallback() {
+        fun configured(vararg options: Long) = BehaviorCollector(
+            options.map { SupercallSpec("ksu_prctl", magic1 = it) },
+        ).legacyPrctlOption
+        assertEquals(0xdeadbeefL, configured(0xdeadbeefL))
+        assertEquals(0x8abc1234L, configured(0x8abc1234L))
+        assertEquals(null, configured())
+        assertEquals(null, configured(1L))
+        assertEquals(null, configured(0xdeadbeefL, 0xdeadbeefL))
+    }
+
+    @Test
     fun parsesPpidWithSpacedComm() {
         // comm 可含空格与括号 —— 必须取最后一个 ')' 之后；字段序：state ppid pgrp...
         val stat = "4728 (Some Process) S 731 4728 710 0 -1 1077952832"

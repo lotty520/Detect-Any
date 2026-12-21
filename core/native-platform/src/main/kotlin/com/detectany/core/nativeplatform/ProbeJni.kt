@@ -49,7 +49,7 @@ object ProbeJni {
     /** linker 权威加载列表："name\tload_bias"。 */
     external fun solist(): Array<String>
 
-    /** RWX 自探针：1 maps 可信 / 0 maps 被篡改 / -1 分配失败。 */
+    /** RWX 自探针：1 maps 可信 / 0 maps 被篡改 / -1 不可判定。 */
     external fun rwxSelfProbe(): Int
 
     /** /proc/self 小文件 native 读取（cmdline/maps 等，JVM 层 hook 失效）。null = 不可用。 */

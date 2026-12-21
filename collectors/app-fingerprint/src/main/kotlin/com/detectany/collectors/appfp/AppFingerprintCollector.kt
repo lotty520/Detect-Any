@@ -131,13 +131,14 @@ object AppFingerprintMatcher {
         certSha256Hex: String?,
         presentStrings: Set<String>,
     ): Finding? {
+        val verifiedGrade = if (entry.confidence == Confidence.C) Confidence.C else Confidence.B
         // 证书钉住优先：命中包名后证书必须匹配；不匹配 → 排除误报（同名包非官方重打包）
         if (entry.certPins.isNotEmpty()) {
             if (certSha256Hex != null && entry.certPins.any { it.equals(certSha256Hex, ignoreCase = true) }) {
                 return Finding(
                     ruleId = entry.id,
                     collector = CollectorId.C5_APP_FINGERPRINT,
-                    confidence = Confidence.B,
+                    confidence = verifiedGrade,
                     category = entry.category,
                     framework = entry.framework,
                     detail = "Manager package hit (cert-pinned): $packageName",
@@ -150,13 +151,13 @@ object AppFingerprintMatcher {
         // 2026-11-06 语义修正：any 命中（containsAll 曾致整条漏检）。
         // 2026-11-10 准确性双向修正：内容未命中不再 return null（官方 manager 全压缩
         // 构建时整条漏检 = FN 洞），降级 C——精确域名式包名的撞名风险极低
-        // （撞名者本身即仿冒），接受为 C 级 weight-only；内容命中保持 B。
+        // （撞名者本身即仿冒），接受为 C 级 weight-only；内容命中最高 B，受条目等级限制。
         if (entry.dexStrings.isNotEmpty()) {
             if (entry.dexStrings.any { it in presentStrings }) {
                 return Finding(
                     ruleId = entry.id,
                     collector = CollectorId.C5_APP_FINGERPRINT,
-                    confidence = Confidence.B,
+                    confidence = verifiedGrade,
                     category = entry.category,
                     framework = entry.framework,
                     detail = "Package + content fingerprint double hit: $packageName (any probe present: ${entry.dexStrings.joinToString("+")})",
