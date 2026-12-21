@@ -5,6 +5,13 @@
 > **FP 核准**：探针/特征库改动须过 `scripts/fp_certify.sh`（机型基线在 `scripts/baselines/`）——方法论见 [FP_CERTIFICATION.md](FP_CERTIFICATION.md)。
 > **TP 核准**：对抗组设备须过 `scripts/tp_certify.sh`（检出面 profile 在 `scripts/tp-profiles/`，P8 范例已入库）——mustHit 缺失 = 检出面退化告警。
 
+## 2026-12-21 v0.5.0 发布候选核验
+
+- versionCode 8，沿用 v0.4.3 的 Debug 证书。主包 SHA-256 `7ef329c05e60c08226f6b91b64e2c84e40f545cf29c913ff8e93159dd4b5942e`，测试包 `56adaa7d93024c0d74e4f15c9b3da4380ffcf2eed964cda69ae507aa94964b85`。DEX 核对热更新公钥与 Latest 索引地址均已装配。签名库工具回放 v20 成功。
+- 全模块主机测试 444 项、矩阵测试 20 项、核准脚本 38 项通过。Lint 0 错误、37 警告，两个 APK 均通过 16 KB 对齐检查。
+- Redmi 13C 5G（API 35）用上述两包运行 `scripts/fp_certify.sh`，12:32:44 退出 0。L1 全过，L2 仅 C4 PLATFORM_LIMIT，36 分、未定性、8 条发现，无 A 级或基线外发现。
+- 干净模拟器（API 35，arm64）先安装从 GitHub 取回并核对 SHA-256 的 v0.4.3，再用 `adb install -r -t` 覆盖升级。界面显示特征库 v20，重启测试进程可从磁盘恢复。正常启动 L2 为 78 分 / 9 条，测试进程为 92 分 / 10 条，仅 C4 PLATFORM_LIMIT，与各自基线一致。设备测试 29 项通过、0 失败，专用 APatch 对照和 scrcpy 虚拟屏因条件未满足跳过。
+
 ## 2026-12-21 APatch 运行态诊断（APD-FR-001 至 004、APD-NFR-001/002）
 
 Debug 主包 SHA-256 `340a12df49e18e8866c113c14a630e130fbad9f112a45d88721bc06f3fa9218a`，测试包 `a2fffab622504a0adffcf165c424d64b0a5016b2ffcdd4964e6f5b904c3eed96`。评分口径 2026-12-21，规则 v1，内置库 v19。核对 BuildConfig 的公钥和更新地址均为空。双 ABI 构建和 16 KB 对齐通过，主机 444 项通过，Lint 0 错误、37 警告。矩阵测试 20 项、核准脚本测试 38 项通过。
