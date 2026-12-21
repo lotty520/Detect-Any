@@ -41,10 +41,15 @@ class InstrumentProbeCollector(
 
     override fun collect(input: ScanInput): CollectorResult = try {
         val findings = mutableListOf<Finding>()
-        findings += scanMapsForStrings()
+        // A failed read must not suppress later probes. Only reuse a successful
+        // snapshot within this call, including when the same collector runs concurrently.
+        var snapshot: List<String>? = null
+        fun maps(): List<String> = snapshot ?: runCatching { mapsLines() }.getOrDefault(emptyList())
+            .also { if (it.isNotEmpty()) snapshot = it }
+        findings += scanMapsForStrings(maps())
         findings += scanThreadNames()
-        findings += scanRwxPages()
-        findings += scanExternalExecMappings()
+        findings += scanRwxPages(maps())
+        findings += scanExternalExecMappings(maps())
         findings += scanGlibThreads()
         findings += probeDbusPorts()
         CollectorResult(
@@ -74,8 +79,7 @@ class InstrumentProbeCollector(
         "libdobby" to "modmenu",
     )
 
-    private fun scanMapsForStrings(): List<Finding> {
-        val maps = runCatching { mapsLines() }.getOrDefault(emptyList())
+    private fun scanMapsForStrings(maps: List<String>): List<Finding> {
         return MAPS_KEYWORDS.mapNotNull { (keyword, framework) ->
             if (maps.any { it.contains(keyword, ignoreCase = true) }) {
                 Finding(
@@ -121,8 +125,8 @@ class InstrumentProbeCollector(
     // 实测（frida-gadget 17.26.2 驻留进程）：RWX 呈**离散小簇**（5 处 4-28KB，共 ~92KB）；
     // 干净进程（app/Chrome 对照）0 处。旧判据（连续≥4 页）有 trailing 段 bug 且对离散簇盲。
 
-    private fun scanRwxPages(): List<Finding> {
-        val cov = C9Analyzer.anonRwxCoverage(runCatching { mapsLines() }.getOrDefault(emptyList()))
+    private fun scanRwxPages(maps: List<String>): List<Finding> {
+        val cov = C9Analyzer.anonRwxCoverage(maps)
         return if (cov.hit) {
             listOf(
                 Finding(
@@ -143,8 +147,8 @@ class InstrumentProbeCollector(
     //（实测 avc denied execute shell_data_file）；这些位置的 .so 可执行映射 = 注入
     //（gadget/LD_PRELOAD 落点），达成必经 root 改标签——本身就是异常态。so 名字任意。
 
-    private fun scanExternalExecMappings(): List<Finding> {
-        val path = C9Analyzer.externalExecMapping(runCatching { mapsLines() }.getOrDefault(emptyList()))
+    private fun scanExternalExecMappings(maps: List<String>): List<Finding> {
+        val path = C9Analyzer.externalExecMapping(maps)
         return if (path != null) {
             listOf(
                 Finding(
@@ -190,7 +194,6 @@ class InstrumentProbeCollector(
     // 2026-12-14 起才真正生效的。
     // 2026-12-16：只用假服务验证过的判据（整行 REJECTED）对真实 frida-server 全漏——16.5.7 起控制
     // 端点讲 HTTP，D-Bus 走 /ws 的 WebSocket。判据改为两段：握手回 HTTP 400 → 追加 /ws 升级确认。
-    // 设备侧实证见 docs/DETECTION_ACCURACY.md。
 
     private fun probeDbusPorts(): List<Finding> {
         val ports = runCatching { dbusPorts() }.getOrDefault(emptyList())

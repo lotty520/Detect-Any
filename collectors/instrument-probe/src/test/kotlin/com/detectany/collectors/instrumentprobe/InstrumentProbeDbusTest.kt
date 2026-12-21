@@ -14,7 +14,7 @@ import kotlin.test.assertTrue
  * C9 frida 控制端点探测（2026-12-15 审计返修，2026-12-16 按真实 frida-server 的传输改判据）。app 补上
  * INTERNET 之前 Socket() 构造即 EACCES，这段探测在设备上从未真正执行过；2026-12-16 之前只用假服务
  * 验证过「回 REJECTED」这一种形态，对真实 frida-server 全漏。这里在本机回环上起假服务端，固定握手
- * 脚本、确认步骤与应答判定。设备侧真阳性 / 误报验证另见 docs/DETECTION_ACCURACY.md。
+ * 脚本、确认步骤与应答判定。设备验证方法见 site/accuracy.md。
  */
 class InstrumentProbeDbusTest {
 

@@ -13,7 +13,7 @@ import com.detectany.core.nativeplatform.ProbeJni
  * （ART class_loaders_ 链表计数为 native 深遍历项，独立迭代中——本采集器不含，见任务 8.2 回归项。）
  */
 class MemoryMapCollector(
-    private val mapsReader: () -> List<String> = { java.io.File("/proc/self/maps").readLines() },
+    private val mapsReader: (() -> List<String>)? = null,
     private val smapsReader: () -> List<String> = { java.io.File("/proc/self/smaps").readLines() },
     private val fdNames: () -> List<String> = { ProbeJni.fdNames().toList() },
     private val solist: () -> List<String> = { ProbeJni.solist().toList() },
@@ -29,11 +29,8 @@ class MemoryMapCollector(
         // 反转后：晚于 solist 加载的库不在 solist 里（不参与判定）；在 solist 里的库
         // 加载时刻必然早于 maps 读取（真抹除时 maps 仍然缺失，检测能力不变）。
         val solistSnapshot = solist()
-        val lines = mapsReader()
-        val maps = MapsParser.parse(lines)
-        check(maps.isNotEmpty() && maps.size == lines.size && maps.all { it.start < it.end }) {
-            "invalid maps snapshot"
-        }
+        val maps = mapsReader?.let { MapsParser.checked(it()) }
+            ?: MapsParser.parseSnapshot(java.io.File("/proc/self/maps").readBytes())
         // 时延优化：smaps 体积大（数 MB），仅当 maps 有可疑路径才解析
         val mapsSuspicious = maps.any { m ->
             val p = m.path ?: return@any false
@@ -65,6 +62,43 @@ data class MapEntry(val start: Long, val end: Long, val perms: String, val path:
 }
 
 object MapsParser {
+    // Match da_maps::kFields. Offsets address the source bytes, never UTF-16 indices.
+    private const val STRIDE = 5
+
+    internal fun checked(lines: List<String>): List<MapEntry> {
+        val maps = parse(lines)
+        check(maps.isNotEmpty() && maps.size == lines.size && maps.all { it.start < it.end }) {
+            "invalid maps snapshot"
+        }
+        return maps
+    }
+
+    /** C6 only. A failed fast path reuses the same snapshot, never a second proc read. */
+    fun parseSnapshot(bytes: ByteArray): List<MapEntry> {
+        val fields = try {
+            ProbeJni.parseMaps(bytes)
+        } catch (_: UnsatisfiedLinkError) {
+            null
+        }
+        return decodeSnapshot(bytes, fields)
+    }
+
+    internal fun decodeSnapshot(bytes: ByteArray, fields: LongArray?): List<MapEntry> {
+        if (fields == null) return checked(bytes.inputStream().bufferedReader().use { it.readLines() })
+        check(fields.isNotEmpty() && fields.size % STRIDE == 0) { "invalid maps layout" }
+        return List(fields.size / STRIDE) { i ->
+            val offset = i * STRIDE
+            val permissionsAt = fields[offset + 2].toInt()
+            val start = fields[offset + 3].toInt()
+            val size = fields[offset + 4].toInt()
+            if (permissionsAt == -1) {
+                return@List parse(listOf(String(bytes, start, size, Charsets.UTF_8))).single()
+            }
+            val perms = String(bytes, permissionsAt, 4, Charsets.US_ASCII)
+            val path = if (size == 0) null else String(bytes, start, size, Charsets.UTF_8)
+            MapEntry(fields[offset], fields[offset + 1], perms, path)
+        }
+    }
 
     fun parse(lines: List<String>): List<MapEntry> = lines.mapNotNull { line ->
         val addr = line.substringBefore(' ').trim()

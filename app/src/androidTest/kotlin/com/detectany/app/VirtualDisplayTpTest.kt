@@ -20,8 +20,7 @@ import org.junit.runner.RunWith
 /**
  * 虚拟显示器 TP 设备侧验证（change virtual-display-detect · 任务 3.1 TP 方向）。
  *
- * 前置：宿主机 `scrcpy --new-display=<WxH>[/<dpi>]` 会话存活（取证与流程见
- * docs/calibration/virtual-displays.md）。无会话时 Assume 跳过——不破坏常规
+ * 前置：宿主机 `scrcpy --new-display=<WxH>[/<dpi>]` 会话存活。无会话时 Assume 跳过——不破坏常规
  * connectedDebugAndroidTest 的干净断言。
  *
  * 在 app 进程内证明三点：

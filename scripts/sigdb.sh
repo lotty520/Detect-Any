@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 特征库热更新工具（tools/sigdb 的包装器）——签名信封 / 生成索引 / 发布到 GitHub Release 资产。
-# 流程与地址约定见 docs/RUNBOOK.md「特征热更新运营」。
+# Keep private signing keys outside the repository.
 #
 # 用法：
 #   scripts/sigdb.sh gen-key --out <pem>              生成 ed25519 密钥对；打印 DA_SIGNATURE_PUBKEY_B64 用的公钥

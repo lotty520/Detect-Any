@@ -1,8 +1,5 @@
 # Essay: Why a Clean Huawei Scored 58, and a Clean Xiaomi Scored 98
 
-> Mirror of [docs/essays/oem-fp-forensics.md](https://github.com/lotty520/Detect-Any/blob/main/docs/essays/oem-fp-forensics.md) (source of truth).
-
-
 *False-positive forensics from building [Detect-Any](https://github.com/lotty520/Detect-Any), an open-source Android environment integrity detector — and the certification system the incidents forced us to build.*
 
 ---
@@ -16,8 +13,8 @@ Both phones were fine. Both verdicts were wrong. This is the story of what those
 Detect-Any assigns every signal one of three confidence grades:
 
 - **A — physical invariant.** Impossible to forge from userspace in a legitimate environment: prologue byte comparison (memory vs disk), triple-path syscall diff, verified-boot contradiction. A single A-grade hit is a conclusive verdict.
-- **B — behavioral.** Supercall magic numbers, D-Bus protocol handshakes, sensor rhythm. Two B-grade hits from independent domains are required to conclude.
-- **C — static trace.** Paths, packages, properties, fstypes. Weight only — never conclusive alone.
+- **B — behavioral.** Supercall magic numbers, D-Bus protocol handshakes, sensor rhythm. A B-grade pair requires distinct rule IDs and independent domains.
+- **C — static trace.** Paths, packages, properties, fstypes. One trace contributes weight. The current policy also defines a specific three-subsystem combination.
 
 The design principle is asymmetric on purpose: **false negatives are recoverable; false positives destroy trust.** A missed cheat tool costs you one adversarial test later. A false "this phone is hacked" verdict shown to one ordinary user costs you the product.
 
@@ -76,15 +73,7 @@ The fix has three parts:
 
 ## What we built afterward: the FP certification system
 
-Both incidents were found by *accident* (first scan on a new vendor). That's not a QA strategy. [FP_CERTIFICATION.md](https://github.com/lotty520/Detect-Any/blob/main/docs/FP_CERTIFICATION.md) turns "clean device scans clean" from a manual ritual into a three-layer, partially automated pipeline:
-
-**L1 — Input-source verification (static).** Every probe's trigger is a pure function of OS-level inputs: package lists, system properties, mountinfo, accessibility settings. On a clean device, we prove each input *absent*, item by item (`fp_certify.sh` automates this). Absent input on a clean device = structurally impossible false positive — a stronger claim than "we ran it and nothing fired."
-
-**L2 — Clean-matrix scan (dynamic).** A device × legal-state matrix — ADB debugging on, no SIM, accessibility enabled, **factory OEM overlays**, **GPU runtime loads**, dark mode, large fonts... Each cell must scan to zero A-grade, zero *unexpected* B-grade findings, `Inconclusive` verdict, and a score within the per-model baseline. Any finding outside the model's recorded baseline fails certification; a baseline entry that *disappears* triggers a review of whether its grading is still correct.
-
-**L3 — Grading audit (semantic).** Every A- or B-grade signal must answer, in writing: *why can this signal not physically occur in a legitimate environment?* If the answer invokes luck, hope, or "it didn't fire on my phone" — it's a C.
-
-Since 2026-11-13, this certification is mandatory for every probe/signature/grading change: clean emulator verification **plus** a full-matrix clean-device run per model, PASS required before commit.
+Both incidents surfaced on the first scan of a new vendor's device. We now check the inputs behind a finding, repeat the scan across clean devices and review the evidence grade. The [verification procedure](accuracy.md) explains how to reproduce those checks.
 
 ## Transferable lessons
 
@@ -99,4 +88,4 @@ False negatives are recoverable. False positives destroy trust. We'd rather miss
 
 ---
 
-*Detect-Any is Apache-2.0, minSdk 24, 142 evidence-graded checks, honest per-item accuracy ledger ([DETECTION_ACCURACY.md](https://github.com/lotty520/Detect-Any/blob/main/docs/DETECTION_ACCURACY.md)). If you run a deep-hiding stack (susfs + manager uninstall, Shamiko, …), try the [Deep-Hiding Challenge](https://github.com/lotty520/Detect-Any/issues/1) — reported misses and catches both make the tool better.*
+See the [current grading rules](detection.md) and [how to report a result](challenge.md).

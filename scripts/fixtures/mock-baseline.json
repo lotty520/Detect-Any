@@ -1,0 +1,7 @@
+{
+  "model": "Mock Device",
+  "testHarness": ["automation.instrumented(B)"],
+  "expected": ["screenshare.adb_enabled(C)", "mount.overlay.(C)"],
+  "maxScore": 40,
+  "conclusive": false
+}

@@ -3,7 +3,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/adb" "$tmp/run"; rmdir "$tmp"' EXIT
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/scripts/baselines" "$tmp/scripts/tp-profiles"
+cp scripts/{fp_certify.sh,tp_certify.sh,tp_certify.py,tp_plan.json,certify_scan.sh,validate_scan.awk} "$tmp/scripts/"
+cp scripts/fixtures/mock-baseline.json "$tmp/scripts/baselines/Mock Device.json"
+cp scripts/fixtures/mock-serial.json "$tmp/scripts/tp-profiles/"
+cd "$tmp"
 export PATH="$tmp:$PATH" tmp
 cat > "$tmp/adb" <<'MOCK'
 #!/usr/bin/env bash
@@ -50,12 +55,11 @@ done
 export rows result sample model
 for kind in fp tp; do
   for sample in stale failure old wrong duplicate short missing repeat conflict count blocked timeout unknown complete limited fail limited_fail new limited_new; do
-    model=23124RN87C
+    model="Mock Device"
     serial=offline
     result='score=36 conclusive=false findings=3 automation.instrumented(B);screenshare.adb_enabled(C);mount.overlay.test(C)[test detail]'
     if [ "$kind" = tp ]; then
-      serial=39011FDJH00G5G
-      model='Pixel 8'
+      serial=mock-serial
       result='score=84 conclusive=true findings=5 prop.verified_boot_lie(A);app.sukisu(B);app.apatch(B);prop.zygisk_denylists(B);app.hma(C)'
     fi
     case "$sample" in

@@ -1,32 +1,39 @@
-# Accuracy Discipline
+# Accuracy and testing
 
-> **False negatives are recoverable; false positives destroy trust.**
-> A missed cheat tool costs one adversarial test later. A false "this phone is hacked" verdict shown to one ordinary user costs the product.
+A false positive is a finding that incorrectly flags a legitimate condition. A false negative is a missed condition that was independently confirmed to be present. Testing both cases helps distinguish an unreliable signal from a missing observation.
 
-This page summarizes how Detect-Any enforces that principle. The forensic story behind it: [Why a Clean Huawei Scored 58, and a Clean Xiaomi 98](essay-oem-fp-forensics.md).
+## Establish a clean baseline
 
-## The three-layer FP certification
+Before committing a change to a probe, signature or evidence grade, test a clean emulator and each clean device in the verification matrix. Use the same scan tier, app build settings and device state for comparisons.
 
-Every probe / signature / grading change must pass before commit (methodology in [FP_CERTIFICATION.md](https://github.com/lotty520/Detect-Any/blob/main/docs/FP_CERTIFICATION.md), 2026-11-13 onward):
+1. Record a baseline before the change. Include Android version, device model, scan coverage and relevant settings. Keep device identifiers and raw reports private.
+2. Run L2 Full on a clean emulator after the change. No new finding should come from the changed probe. Existing emulator indicators should remain stable, with no new root, hook or instrumentation findings and no score increase.
+3. Repeat on physical devices. Include legitimate variations such as vendor overlays, accessibility services, USB debugging and missing SIM cards. Inspect the source of any unexpected observation before assigning a grade.
 
-1. **L1 — Input-source verification (static).** Each probe's trigger is a pure function of OS-level inputs. On a clean device we prove each input absent, item by item, automatically (`fp_certify.sh`). Absent input = structurally impossible false positive — stronger than "we ran it and nothing fired."
-2. **L2 — Clean-matrix scan (dynamic).** A device × legal-state matrix — ADB on, no SIM, accessibility enabled, factory OEM overlays, GPU runtime loads, external displays… Each cell must scan to zero A-grade, zero unexpected B-grade findings, and a score within the per-model baseline.
-3. **L3 — Grading audit (semantic).** Every A/B-grade signal must answer in writing: *why can this signal not physically occur in a legitimate environment?* If the answer invokes luck or "it didn't fire on my phone" — it's a C.
+## Run the physical-device checks
 
-## Honest boundaries — what we do NOT promise
+Build both APKs and set the local shell variable `SERIAL` to the selected test device. The certification script installs both APKs on that device.
 
-Full document: [CAPABILITY_BOUNDARIES.md](https://github.com/lotty520/Detect-Any/blob/main/docs/CAPABILITY_BOUNDARIES.md). Highlights:
+```bash
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+bash scripts/fp_certify.sh "$SERIAL"
+```
 
-- **KPM (Kernel Patch Module)** — not detectable from userspace
-- **High-end cloud phones with real-peripheral passthrough** — client-side reduced to single-point signals; virtual-peripheral shapes are detectable via C-signal resonance
-- **Legitimate virtual displays** (DeX / Chromecast / secondary screens) — classification whitelist stays **empty** until a ≥2-vendor clean-device matrix validates each shape; unmatched displays are C-grade weight-only by design
-- **RAT form-factors** (accessibility + hidden icon + non-system) — package-visibility wall; that battle belongs to AV engines and server-side risk
+The script checks selected inputs, runs an instrumented L2 scan and compares findings with a local baseline. For a new device, run with `--new`, review each observation and create the local file described by the script. Use the layout shown in `scripts/fixtures/mock-baseline.json`. The mock file illustrates the format only.
 
-Every item's current verification status (dual / TP-side / FP-side / unreachable / curated) is tracked in the per-item ledger: [DETECTION_ACCURACY.md](https://github.com/lotty520/Detect-Any/blob/main/docs/DETECTION_ACCURACY.md).
+| Exit | Interpretation | Next step |
+| --- | --- | --- |
+| 0 | Passed the configured checks | Review coverage and any baseline drift |
+| 1 | Failed a threshold or finding check | Investigate and repeat after fixing the cause |
+| 2 | No established baseline or profile | Review the device state before defining expectations |
+| 3 | Invalid run or environment error | Resolve the error and repeat |
 
-## Verification infrastructure
+Require an inconclusive clean verdict, zero A findings, no unexpected findings and a score within the approved limit. Treat missing expected findings as a reason to review the baseline. A platform limitation on C4 leaves endpoint coverage unresolved.
 
-- Clean-emulator protocol: mandatory per probe change (AGENTS.md)
-- Adversarial Pixel 8 (APatch + susfs deep hiding): deep-hiding penetration verified — verified-boot contradiction (A) + zygisk residue (B)
-- Real-device E2E for virtual-display detection: composite-B finding confirmed in the verdict evidence vector on Android 16 hardware
-- 16KB page-size alignment enforced as a build gate; lint NewApi=0 enforced
+## Verify positive cases
+
+Use an authorized test device with a known configuration. Verify the target state independently, run the scan, remove the condition and check that the device returns to baseline. Track installation and active behavior separately. Keep a missing device or unavailable observation marked as unverified.
+
+For repeatable checks, place a local profile named after the serial or model in `scripts/tp-profiles/`. Use `scripts/fixtures/mock-serial.json` as a format example. Run `bash scripts/tp_certify.sh "$SERIAL"` to check the configured findings, score and verdict. Offline fixtures test the validation code and do not count as device evidence.
+
+Read [how two stock phones exposed false positives](essay-oem-fp-forensics.md) or [report an observation](challenge.md).

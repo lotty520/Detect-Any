@@ -12,6 +12,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check public documentation and offline fixtures
+        run: |
+          python3 -B scripts/check_public_docs.py
+          python3 -B scripts/test_tp_matrix.py
+          bash scripts/test_certify_scan.sh
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -25,7 +31,6 @@ jobs:
         run: ./gradlew :app:assembleDebug
 
       - name: Host unit tests (all modules)
-        # 显式枚举模块（与不带冒号的 `./gradlew test` 等价，2026-12-15 实测；⚠️ 带冒号的 `:test` 只匹配根项目且该任务不存在，会报错）
         run: ./gradlew $(grep -o 'include(":[^"]*")' settings.gradle.kts | sed 's/include("://;s/")//' | sed 's/$/:test/' | tr '\n' ' ')
 
       - name: Android Lint (NewApi = 0 enforced)

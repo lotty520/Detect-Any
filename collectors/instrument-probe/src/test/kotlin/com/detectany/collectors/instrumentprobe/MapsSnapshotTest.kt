@@ -1,0 +1,60 @@
+package com.detectany.collectors.instrumentprobe
+
+import com.detectany.core.model.CollectorResult
+import com.detectany.core.model.ScanInput
+import com.detectany.core.model.ScanTier
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class MapsSnapshotTest {
+    private val input = ScanInput(ScanTier.L2, 35, 35, null, null)
+    private val clean = listOf("1000-2000 r--p 0 00:00 0")
+    private val sample = listOf("1000-5000 rwxp 0 00:00 0", "6000-7000 r-xp 0 00:00 0 /sdcard/frida-agent.so")
+    private val expected = listOf("frida.maps.frida-agent", "frida.rwx.anon_clusters", "frida.external_mapping")
+
+    private fun collector(read: () -> List<String>) = InstrumentProbeCollector(
+        mapsLines = read, threadComms = { emptyList() }, dbusPorts = { emptyList() },
+    )
+
+    private fun InstrumentProbeCollector.ids(): List<String> {
+        val result = collect(input)
+        assertEquals(CollectorResult.Status.OK, result.status)
+        return result.findings.map { it.ruleId }
+    }
+
+    @Test fun readOncePerRoundInOriginalOrder() {
+        var calls = 0
+        val probe = collector { if (++calls == 1) sample else clean }
+        assertEquals(expected, probe.ids())
+        assertEquals(1, calls)
+        assertEquals(emptyList(), probe.ids())
+        assertEquals(2, calls)
+    }
+
+    @Test fun transientFailureIsNotCached() {
+        for (throws in listOf(false, true)) {
+            var calls = 0
+            val probe = collector {
+                if (++calls > 1) sample else if (throws) throw java.io.IOException() else emptyList()
+            }
+            assertEquals(expected.drop(1), probe.ids())
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test fun concurrentRoundsNeverShareAList() {
+        val barrier = CyclicBarrier(2)
+        val probe = collector {
+            barrier.await(3, TimeUnit.SECONDS)
+            if (Thread.currentThread().name == "sample") sample else clean
+        }
+        fun start(name: String) = FutureTask { probe.ids() }.also { Thread(it, name).start() }
+        val first = start("sample")
+        val second = start("clean")
+        assertEquals(expected, first.get(5, TimeUnit.SECONDS))
+        assertEquals(emptyList(), second.get(5, TimeUnit.SECONDS))
+    }
+}

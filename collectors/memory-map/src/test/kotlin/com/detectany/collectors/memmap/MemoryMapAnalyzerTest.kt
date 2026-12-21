@@ -69,6 +69,37 @@ class MemoryMapAnalyzerTest {
     }
 
     @Test
+    fun decodeOffsetsAreBytesAndFallbackChecksEveryLine() {
+        val row = "1000-2000 r-xp 0 00:00 0 /data/目录.so"
+        val bytes = "$row\n".toByteArray()
+        val path = row.indexOf('/').toLong()
+        val fields = longArrayOf(0x1000, 0x2000, 10, path, bytes.size - path - 1)
+        val expected = MapsParser.parse(listOf(row))
+        assertEquals(expected, MapsParser.decodeSnapshot(bytes, fields))
+        assertEquals(expected, MapsParser.decodeSnapshot(bytes, null))
+        kotlin.test.assertFailsWith<IllegalStateException> {
+            MapsParser.decodeSnapshot("$row\nbroken\n".toByteArray(), null)
+        }
+        kotlin.test.assertFailsWith<IllegalStateException> {
+            MapsParser.decodeSnapshot(bytes, fields.copyOf(4))
+        }
+    }
+
+    @Test
+    fun snapshotOrderAndIndependentProbeArePreserved() {
+        val calls = mutableListOf<String>()
+        val probe = MemoryMapCollector(
+            solist = { calls += "solist"; emptyList() },
+            mapsReader = { calls += "maps"; listOf("1000-2000 r-xp 0 00:00 0 /memfd:test") },
+            smapsReader = { calls += "smaps"; emptyList() },
+            fdNames = { emptyList() }, rwxProbe = { calls += "probe"; 1 },
+        )
+        val input = com.detectany.core.model.ScanInput(com.detectany.core.model.ScanTier.L2, 35, 35, null, null)
+        assertEquals(com.detectany.core.model.CollectorResult.Status.OK, probe.collect(input).status)
+        assertEquals(listOf("solist", "maps", "smaps", "probe"), calls)
+    }
+
+    @Test
     fun missingSnapshotAndUnknownVisibilityAreNotEvidence() {
         val input = com.detectany.core.model.ScanInput(com.detectany.core.model.ScanTier.L2, 35, 35, null, null)
         fun scan(lines: List<String>) = MemoryMapCollector(

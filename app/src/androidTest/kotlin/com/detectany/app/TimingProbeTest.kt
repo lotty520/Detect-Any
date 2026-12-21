@@ -19,7 +19,7 @@ import java.io.File
  *
  * 此前是「3 轮平均墙钟 < 上限」的无条件断言，设备一忙就失败，而失败说明不了任何问题：
  * 同一份包在同一台模拟器上，安静时 L2 约 1s，开机后的繁忙时段 2.6–5.9s，客体里 8 个进程
- * 抢 4 核时 3.4–7.9s（2026-12-15 实测，见 docs/REGRESSION.md「时延断言与负载」）。
+ * 抢 4 核时 3.4–7.9s（2026-12-15 实测）。
  * 墙钟在这种环境下量的是环境，不是 app，所以 L2 的门槛只在没被 CPU 饿死时生效。
  */
 @RunWith(AndroidJUnit4::class)
@@ -62,7 +62,7 @@ class TimingProbeTest {
         const val TIMING_TAG = "DetectAnyTiming"
         const val RUNS = 5
 
-        /** 模拟器宽放断言（真机 10/100ms 预算见 docs/REGRESSION.md 矩阵），约为安静时实测的 3 倍。 */
+        /** 模拟器宽放断言，约为安静时实测的 3 倍。 */
         const val L1_LIMIT_MS = 500L
         const val L2_LIMIT_MS = 3000L
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 假阳性核准（FP Certification）—— docs/FP_CERTIFICATION.md 的自动化执行器
+# False positive certification. See site/accuracy.md.
 #
 # 用法：
 #   ./scripts/fp_certify.sh <serial>          # 全流程：L1 输入源核验 → L2 全扫 → 基线 diff → PASS/FAIL
@@ -95,10 +95,12 @@ if [ -z "$BASE" ]; then
   1. Grade every finding above MANUALLY: test-harness artifacts -> testHarness;
      legitimate OEM form -> expected; anything doubtful -> treat as FP first
      (fix the probe) -- never guess things into the baseline
-  2. Create $BASE_DIR/$(echo "$MODEL" | tr ' ' '_').json:
+  2. Create "$BASE_DIR/$MODEL.json" (make the directory first if needed):
      { "model": "$MODEL", "api": $API, "recorded": "$(date '+%F')",
        "testHarness": ["automation.instrumented(B)"],
-       "expected": ["prefix(C)"], "maxScore": $((SCORE + 10)), "conclusive": false }
+       "expected": ["prefix(C)"],
+       "maxScore": $((SCORE + 10)),
+       "conclusive": false }
   3. Re-run this script -- it should PASS
 EOF
   exit 2
@@ -164,9 +166,9 @@ echo ""
 echo "=================================================================="
 if [ "$VERDICT" = "PASS" ]; then
   echo " ✓ FP CERTIFIED · $MODEL · score=$SCORE Inconclusive · $(date '+%F %T')"
-  echo "   核准记录请追加至 docs/REGRESSION.md 对应小节"
+  echo "   请在本地保留核准记录，分享前先脱敏"
   exit 0
 else
-  echo " ✗ FP CERTIFICATION FAILED · $MODEL · 不得 commit/tag（响应闭环：docs/FP_CERTIFICATION.md §二）"
+  echo " ✗ FP CERTIFICATION FAILED · $MODEL · 不得 commit/tag（核准流程见 site/accuracy.md）"
   exit 1
 fi

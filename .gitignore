@@ -45,3 +45,14 @@ google-services.json
 # Dev-session UI test screenshots (not README assets)
 gui-test-screenshots/
 .adversarial/
+
+# Local engineering notes and agent instructions
+/AGENTS.md
+/docs/
+/openspec/
+
+# Device-specific certification data
+/scripts/baselines/
+/scripts/tp-profiles/
+/scripts/tp-samples/
+__pycache__/

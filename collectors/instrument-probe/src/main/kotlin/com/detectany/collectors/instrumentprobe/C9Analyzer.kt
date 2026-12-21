@@ -2,7 +2,7 @@ package com.detectany.collectors.instrumentprobe
 
 /**
  * C9 纯分析逻辑（2026-11-16 对抗加固配套抽取，主机单测覆盖——properties 教训：可测性内建）。
- * 判据全部来自 P8 受控改名实验取证（docs/REGRESSION.md 2026-11-16 节）。
+ * 判据全部来自 P8 受控改名实验取证。
  */
 object C9Analyzer {
 

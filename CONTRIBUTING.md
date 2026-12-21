@@ -1,41 +1,26 @@
 # Contributing to Detect-Any
 
-Thanks for your interest! This project has strict accuracy discipline — the rules below exist because every false positive destroys user trust.
+Start with the [build guide](site/build.md), [collector catalog](site/detection.md) and [limitations](site/boundaries.md).
 
-## Read First
+## Report a finding
 
-- **[AGENTS.md](AGENTS.md)** — build commands, verification protocol, critical lessons. Mandatory reading before touching detection logic.
-- **[docs/DETECTION_ACCURACY.md](docs/DETECTION_ACCURACY.md)** — how every detection item is graded by evidence chain.
+Open an issue at https://github.com/lotty520/Detect-Any/issues. Include the app version, signature database version, device model, Android version, scan tier, coverage and relevant rule IDs. Describe what you expected and whether the device was modified. For a missed detection, include the component version and how you confirmed it was running.
 
-## The One Rule That Matters Most
+Remove serial numbers, account details, unrelated package names and private paths. Share a minimal example. Keep raw scans, logs and screenshots containing personal data private.
 
-> **False negatives are recoverable; false positives destroy trust.**
+## Change a detector
 
-When uncertain about a detection signal's reliability: demote to C-grade, add a control group, or don't ship it.
+1. Identify the observable condition and a legitimate case that could look similar. Add a regression test for both. Document the evidence behind the proposed grade.
+2. Use `data/signature` for known framework signatures. Bump the bundled database version when changing entries and specify version bounds where applicable. Keep private signing keys outside the repository.
+3. Implement new observation mechanisms through `Collector` in `core/model`. The engine schedules collectors in parallel. Bound reads and waits, report unavailable inputs and keep exceptions inside the collector.
+4. Check platform support through `compat/platform`. Keep Android API 24 compatibility in JVM code. Use the existing native syscall guard and preserve 16 KB alignment for both ARM architectures.
+5. Run the [verification procedure](site/accuracy.md) before committing probe, signature or grading changes. A mock response only verifies the parser. Record what you actually tested and identify missing coverage.
 
-## Adding a Detection Item
+## Prepare a pull request
 
-1. **Research first** — verify the artifact/behavior against primary sources (upstream source code beats forum posts). Record the evidence in your PR description.
-2. **Data, not code** — new framework targets go into the signature DB (`data/signature`), not new collector modules. Only genuinely new detection *domains* warrant a collector.
-3. **Grade honestly** — A requires a physical invariant argument; B requires cross-domain corroboration; everything else is C.
-4. **Clean-emulator verification is mandatory** — see the protocol in [AGENTS.md](AGENTS.md#mandatory-verification-protocol). A probe that fires on a clean device does not ship.
-5. **Positive verification when possible** — if you can obtain the actual tool (like we did with DRVCAM), install it and prove the hit, then remove it and prove the baseline returns.
-
-## Pull Request Checklist
-
-- [ ] `./gradlew test` green (host unit tests)
-- [ ] `./gradlew :app:assembleDebug` green (includes 16KB gate)
-- [ ] `./gradlew :app:lintDebug` — NewApi = 0
-- [ ] Clean-emulator scan before/after: baseline unchanged
-- [ ] If adding signature DB entries: version bumped, entries carry `since`/`until` where applicable
-- [ ] If docs are affected (they usually are): numbers updated in DETECTION_CATALOG / COVERAGE_ANALYSIS / README
-
-## Reporting a False Positive
-
-Open an issue with: device model, Android version, the exact finding `ruleId` (visible in evidence detail), and whether the device is rooted/modified. False-positive reports are treated as high-priority bugs.
-
-## Reporting a Bypass (False Negative)
-
-Describe the hiding stack (framework + versions + modules). Note that some scenarios are documented boundaries (see [CAPABILITY_BOUNDARIES.md](docs/CAPABILITY_BOUNDARIES.md)) — check there first.
-
-Running a serious hiding stack (susfs + hidden manager, Shamiko, TrickyStore, ...)? Post your setup and L2 result in the [Deep-Hiding Challenge](https://github.com/lotty520/Detect-Any/issues/1) pinned issue — reported catches and misses both feed the detection backlog.
+- [ ] Run the relevant [build and test commands](site/build.md) and report the results.
+- [ ] Include a redacted before/after comparison for each affected device class. Investigate every unexpected finding.
+- [ ] Update the English guide in `site/` when behavior changes. Keep the README concise and link to the guide.
+- [ ] Keep device profiles, baselines, measurement files and engineering notes local. Use synthetic data in test fixtures.
+- [ ] Run `python3 -B scripts/check_public_docs.py` after staging changes. This checks the Git index, including files added with force.
+- [ ] Run `mkdocs build --strict` to verify the site.

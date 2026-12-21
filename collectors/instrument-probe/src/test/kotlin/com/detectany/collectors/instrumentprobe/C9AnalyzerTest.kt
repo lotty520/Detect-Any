@@ -7,8 +7,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * C9 加固防线主机单测。fixture 取自 2026-11-16 P8 受控改名实验的真实 /proc 取证
- * （docs/REGRESSION.md 当日节）。
+ * C9 加固防线主机单测。fixture 取自 2026-11-16 P8 受控改名实验的真实 /proc 取证。
  */
 class C9AnalyzerTest {
 

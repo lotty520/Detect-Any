@@ -5,8 +5,13 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <memory>
+#include <new>
 #include <string>
 #include <vector>
+
+#include "maps_parser.h"
 
 // ---- 内部桥接声明（实现见 raw_syscalls.cpp / elf_inspect.cpp / props.cpp） ----
 long da_svc_fstatat(int dirfd, const char *path, struct stat *st, int flags);
@@ -292,6 +297,25 @@ extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(ProbeJni_solist)(JNIEnv *env, j
 
 extern "C" JNIEXPORT jint JNICALL DA_PKG(ProbeJni_rwxSelfProbe)(JNIEnv *, jobject) {
     return da_rwx_self_probe();
+}
+
+// One byte buffer in, one flat array out. No per-row JNI calls or modified UTF-8.
+extern "C" JNIEXPORT jlongArray JNICALL DA_PKG(ProbeJni_parseMaps)(JNIEnv *env, jobject, jbyteArray input) {
+    if (!input) return nullptr;
+    const size_t length = env->GetArrayLength(input);
+    if (!length || length > da_maps::kMaxBytes) return nullptr;
+    jbyte *bytes = env->GetByteArrayElements(input, nullptr);
+    if (!bytes) return nullptr;
+    const size_t rows = std::count(bytes, bytes + length, '\n');
+    const size_t count = rows * da_maps::kFields;
+    std::unique_ptr<int64_t[]> fields;
+    if (rows && rows <= da_maps::kMaxRows) fields.reset(new (std::nothrow) int64_t[count]);
+    const bool valid = fields && da_maps::parse(reinterpret_cast<const char *>(bytes), length, fields.get(), rows);
+    env->ReleaseByteArrayElements(input, bytes, JNI_ABORT);
+    if (!valid) return nullptr;
+    const auto result = env->NewLongArray(static_cast<jsize>(count));
+    if (result) env->SetLongArrayRegion(result, 0, static_cast<jsize>(count), fields.get());
+    return result;
 }
 
 // /proc/self 小文件 native 读取（cmdline/maps 等）。null = 打开/读取失败（Kotlin 侧降级 JVM 路径）。

@@ -1,0 +1,13 @@
+{
+  "model": "Mock Device",
+  "serial": "mock-serial",
+  "mustHit": [
+    "prop.verified_boot_lie(A)",
+    "app.sukisu(B)",
+    "app.apatch(B)",
+    "prop.zygisk_denylists(B)",
+    "app.hma(C)"
+  ],
+  "minScore": 50,
+  "mustConclusive": true
+}

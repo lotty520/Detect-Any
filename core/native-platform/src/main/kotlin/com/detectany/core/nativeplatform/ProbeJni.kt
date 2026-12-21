@@ -9,6 +9,9 @@ object ProbeJni {
     /** 实际加载的库架构，不能用设备优先 ABI 代替。 */
     external fun compiledAbi(): String
 
+    /** maps 批量解析，每行依次为起止地址、权限偏移、路径偏移及长度。权限偏移 -1 时后两项指向整行。非标准或超限输入返回 null。 */
+    external fun parseMaps(input: ByteArray): LongArray?
+
     /** /proc/self/fd 全量 readlink 显示名。 */
     external fun fdNames(): Array<String>
 

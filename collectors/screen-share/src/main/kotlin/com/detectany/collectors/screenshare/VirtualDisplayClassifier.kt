@@ -5,7 +5,7 @@ package com.detectany.collectors.screenshare
  * 纯 Kotlin 无 Android 依赖——主机可测；Android 采集面由 ScreenShareCollector 组装快照注入
  * （对齐 IntegrityAnalyzer/Analyzer 拆分惯例，防 propGet 内联毁 host 可测的旧教训）。
  *
- * Ground truth: docs/calibration/virtual-displays.md（2026-11-18 API35 实验室取证）。
+ * Classification is based on observed API 35 display attributes.
  * 分类顺序＝特征专属性（专属名称 > 路由巧合）：名称直命中优先于投屏路由互证，
  * 防止「cast 会话在场掩蔽并存的 shell 建屏」（design D2 / 审计 F3）。
  *

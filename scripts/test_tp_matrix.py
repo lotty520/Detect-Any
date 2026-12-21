@@ -13,10 +13,9 @@ import tp_certify
 import tp_matrix
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent
-PROFILE, = (path for path in (SCRIPTS / "tp-profiles").glob("*.json")
-            if json.loads(path.read_text()).get("model") == "Pixel 8")
-PIXEL = json.loads(PROFILE.read_text())
-HITS = PIXEL["mustHit"]
+PROFILE = SCRIPTS / "fixtures/mock-serial.json"
+MOCK_PROFILE = json.loads(PROFILE.read_text())
+HITS = MOCK_PROFILE["mustHit"]
 ROWS = ",".join(item + ":OK:NONE" for item in (
     "C1_PATH C2_MOUNT C3_PROPERTY C4_ENDPOINT C5_APP_FINGERPRINT "
     "C6_MEMORY_MAP C7_CODE_INTEGRITY C8_BEHAVIOR C9_INSTRUMENTATION "
@@ -25,7 +24,7 @@ ROWS = ",".join(item + ":OK:NONE" for item in (
 ADB = """#!/bin/bash
 set -eu
 case "$*" in
-    *ro.product.model*) echo "Pixel 8" ;;
+    *ro.product.model*) echo "Mock Device" ;;
     *ro.build.version.sdk*) echo 36 ;;
     *ro.product.cpu.abi*) echo arm64-v8a ;;
     *"am instrument"*)
@@ -42,12 +41,16 @@ esac
 class PlanTest(unittest.TestCase):
     def test_catalog(self):
         rows = tp_certify.plan()["targets"]
-        regression = (SCRIPTS.parent / "docs/REGRESSION.md").read_text()
-        catalog = regression.split("## 矩阵规格")[1].split("**机型要求**")[0]
-        expected = [line.split("|")[2].strip() for line in catalog.splitlines()
-                    if line.startswith("| ") and line.split("|")[1].strip().isdigit()]
-        self.assertEqual([row["name"] for row in rows.values()], expected)
-        self.assertEqual(len(rows), 13)
+        expected = [
+            ("magisk", "Magisk"), ("ksu", "KernelSU"),
+            ("ksunext", "KernelSU-Next"), ("sukisu", "SukiSU-Ultra"),
+            ("apatch", "APatch"), ("zygisknext", "ZygiskNext"),
+            ("rezygisk", "ReZygisk"), ("lsposed", "LSPosed"),
+            ("lspatch", "LSPatch"), ("trickystore", "TrickyStore"),
+            ("susfs", "susfs"), ("shamiko", "Shamiko"), ("pif", "PIF fork"),
+        ]
+        actual = [(key, row["name"]) for key, row in rows.items()]
+        self.assertEqual(actual, expected)
 
     def test_bad_plan(self):
         plan = tp_certify.plan()
@@ -188,11 +191,11 @@ class DeviceTest(unittest.TestCase):
             result = self.scan(HITS, score, verdict)
             self.assertEqual(result.returncode, code, result.stderr)
             self.assertEqual(result.stdout.count("[HIT]"), 5)
-        self.profile.write_text(json.dumps(dict(PIXEL, mustConclusive=False)))
+        self.profile.write_text(json.dumps(dict(MOCK_PROFILE, mustConclusive=False)))
         self.assertEqual(self.scan(HITS, 50, "false").returncode, 0)
         self.profile.unlink()
         self.assertEqual(self.scan(HITS).returncode, 2)
-        (self.profile.parent / "pixel 8.json").write_text(PROFILE.read_text())
+        (self.profile.parent / "mock device.json").write_text(PROFILE.read_text())
         self.assertEqual(self.scan(HITS).returncode, 0)
 
     def test_invalid_profile(self):
@@ -202,7 +205,7 @@ class DeviceTest(unittest.TestCase):
             "minScore": [True, -1, 101, 50.0], "mustConclusive": [1, "true"],
             "mustHit": [[], HITS * 2, ["x(B)", "x(A)"], ["(A)"], ["x(D)"]],
         }.items():
-            values.extend(json.dumps({**PIXEL, key: v}) for v in invalid)
+            values.extend(json.dumps({**MOCK_PROFILE, key: v}) for v in invalid)
         for data in values:
             self.profile.write_text(data)
             result = self.scan(HITS)
@@ -224,8 +227,8 @@ class DeviceTest(unittest.TestCase):
     def test_layout(self):
         for label, data in (
             ("original", PROFILE.read_text()),
-            ("compact", json.dumps(PIXEL, separators=(",", ":"))),
-            ("reordered", json.dumps(dict(reversed(PIXEL.items())), indent=4)),
+            ("compact", json.dumps(MOCK_PROFILE, separators=(",", ":"))),
+            ("reordered", json.dumps(dict(reversed(MOCK_PROFILE.items())), indent=4)),
         ):
             with self.subTest(layout=label):
                 self.profile.write_text(data)
@@ -234,7 +237,7 @@ class DeviceTest(unittest.TestCase):
                                   result.stdout.count("[MISS]")), (1, 1, 4))
 
     def test_exact(self):
-        self.profile.write_text(json.dumps(dict(PIXEL, mustHit=["app.ksu(B)"]),
+        self.profile.write_text(json.dumps(dict(MOCK_PROFILE, mustHit=["app.ksu(B)"]),
                                            indent=2))
         for hits in (["app.ksunext(B)"], ["app.ksu(C)"],
                      ["app.ksunext(B)", "app.ksu(C)"] * 2):
@@ -244,15 +247,40 @@ class DeviceTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout.count("[HIT]")), (0, 1))
 
 
-SAMPLE = SCRIPTS / "tp-samples/pixel8-20261221.json"
 FACT = dict(version="13250", proof="E-001", enabled=None, available=True)
 COMBO = dict(id="susfs-shamiko", proof="E-003", susfs="2.3.0",
              shamiko="1.2.5-414", full=True)
 
 
-def fixture(index, miss=False):
-    row = tp_certify.load(SAMPLE)
-    row.update(run=f"{index:032x}", cases={"sukisu.install": dict(FACT)})
+def mock_scan(index: int = 100) -> dict:
+    """Simulate the device input branch in memory for matrix tests only."""
+    cases = {
+        "sukisu.install": dict(FACT),
+        "apatch.install": dict(FACT, proof="E-002"),
+    }
+    for number, target in enumerate(
+        ("apatch", "zygisknext", "lsposed", "trickystore"), start=3
+    ):
+        cases[f"{target}.runtime"] = dict(
+            FACT, proof=f"E-{number:03}", enabled=True,
+            available=False if number in (4, 5) else None,
+        )
+    return dict(
+        schema=1, plan=tp_certify.fingerprint(tp_certify.plan()),
+        run=f"{index:032x}", date="2025-01-01", source="device",
+        method="instrumented-L2-v2", model=MOCK_PROFILE["model"],
+        api=36, abi="arm64-v8a", apk="b" * 64, testApk="c" * 64,
+        policy="2025-01-01", rules=1, db=19, coverage="C4_PLATFORM_LIMIT",
+        score=84, conclusive=True, count=10, hits=sorted(HITS),
+        checks=dict(items=dict.fromkeys(HITS, True), minScore=50,
+                    mustConclusive=True),
+        cases=cases, combination=None, exit=0,
+    )
+
+
+def fixture(index: int, miss: bool = False) -> dict:
+    row = mock_scan(index)
+    row["cases"] = {"sukisu.install": dict(FACT)}
     if miss:
         row["hits"].remove("app.sukisu(B)")
         row["checks"]["items"]["app.sukisu(B)"] = False
@@ -262,8 +290,7 @@ def fixture(index, miss=False):
 
 class MatrixTest(unittest.TestCase):
     def test_runtime_evidence_is_separate_from_detection(self):
-        rows = [tp_certify.load(SAMPLE), tp_certify.load(
-            SCRIPTS / "tp-samples/pixel8-20261221-02.json")]
+        rows = [mock_scan(1), mock_scan(2)]
         report = tp_matrix.render(rows)
         self.assertIn("独立确认运行 4 项（APatch、ZygiskNext、LSPosed、TrickyStore）", report)
         self.assertIn("runtime 实测覆盖 0/13", report)
@@ -295,7 +322,7 @@ class MatrixTest(unittest.TestCase):
         self.assertIn("LSPosed | 待验证 | 已命中", tp_matrix.render([row]))
 
     def test_evidence_admission(self):
-        sample = tp_certify.load(SAMPLE)
+        sample = mock_scan()
         self.assertIn("实测覆盖 2/13", tp_matrix.render([sample]))
         for key in ("db", "policy", "rules", "version", "proof", "available"):
             row = fixture(1)
@@ -344,7 +371,7 @@ class MatrixTest(unittest.TestCase):
 
         hit, miss, ordinary = record(1, True), record(2), record(3)
         ordinary["apatchDiagnostic"].update(context="ordinary", channelProof=None)
-        rows = [hit, miss, ordinary, tp_certify.load(SAMPLE)]
+        rows = [hit, miss, ordinary, mock_scan()]
         report = tp_matrix.render(rows)
         self.assertEqual(report, tp_matrix.render([miss, *reversed(rows)]))
         self.assertIn("runtime authorized-control arm64-v8a · apatch.runtime · 13250 命中率 1/2", report)
@@ -420,9 +447,11 @@ class MatrixTest(unittest.TestCase):
                     cwd=root, capture_output=True, text=True, timeout=5, env={"PATH": ""})
             path = root / "privateMarker.json"
             path.write_text(json.dumps(dict(fixture(1), source="synthetic")))
-            first = replay(path, SAMPLE)
+            sample = root / "mock-scan.json"
+            sample.write_text(json.dumps(mock_scan()))
+            first = replay(path, sample)
             self.assertEqual(first.returncode, 0, first.stderr)
-            self.assertEqual(first.stdout, replay(SAMPLE, path).stdout)
+            self.assertEqual(first.stdout, replay(sample, path).stdout)
             self.assertEqual(first.stdout.count("单机通过 1/1"), 1)
             secret = "SCAN-REPORT privateMarker /private/path " + PROFILE.stem
             for changes in (dict(serial=secret), dict(hits=["automation.unknown.privateMarker(C)"]),
@@ -430,7 +459,7 @@ class MatrixTest(unittest.TestCase):
                             dict(cases={"sukisu.install": dict(FACT, proof=secret)}),
                             dict(cases={"sukisu.install": dict(FACT, version="v1.x")})):
                 path.write_text(json.dumps(dict(fixture(1), **changes)))
-                result = replay(SAMPLE, path)
+                result = replay(sample, path)
                 self.assertEqual((result.returncode, result.stdout), (3, ""))
                 for marker in (PROFILE.stem, "privateMarker", "SCAN-REPORT", "/private/"):
                     self.assertNotIn(marker, result.stderr + first.stdout + first.stderr)

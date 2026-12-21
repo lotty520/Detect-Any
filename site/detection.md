@@ -1,41 +1,43 @@
-# Detection Coverage
+# Detection coverage and scoring
 
-145 detection items across 13 collectors, every item graded by evidence strength. Full catalog (中文, source of truth): [DETECTION_CATALOG.md](https://github.com/lotty520/Detect-Any/blob/main/docs/DETECTION_CATALOG.md).
+Each collector inspects one part of the device environment. The engine runs the selected collectors in parallel, evaluates rules and builds a report with findings, scores and coverage.
 
-## Covered targets
+## Collector catalog
 
-| Category | Frameworks / Tools |
-|---|---|
-| Kernel root | KernelSU, KernelSU-Next, SukiSU-Ultra, APatch |
-| Userspace root | Magisk (+ Magisk Delta) |
-| Zygisk injection | ZygiskNext, ReZygisk, NeoZygisk, NyaZygisk |
-| Hook frameworks | LSPosed, Vector, TrustMeAlready |
-| Repackaging | LSPatch (signature pinning, A-grade) |
-| Attestation spoofing | TrickyStore, PIF (+ forks) |
-| Hiding stacks | susfs (verified-boot contradiction), Shamiko |
-| Dynamic instrumentation | Frida — all variants incl. hluda/Florida renamed builds (rename-immune defenses) |
-| Virtual displays | scrcpy `--new-display` shell-created displays (5-class classifier, composite-B with ADB posture) |
-| Emulators / VMs | QEMU family, 4-dimension cross (props / hardware / sensors / GL) |
-| Multi-open & containers | X8 Sandbox, VPhoneOS, F1 VM, Virtual Master, Parallel Space, VMOS, OEM clone profiles |
-| Cloud phones | cross-subsystem C-signal resonance (sensor rhythm, battery cross-layer, SIM absence) |
-| Device spoofing | appenv, Device ID Changer, VirtualNet, fake GPS/camera tools |
-| Remote control / screen | scrcpy, ADB sessions, remote desktop (AnyDesk/TeamViewer/AirDroid/Vysor), overlays, screen recording |
-| Risk postures | VPN/proxy (3 layers), SIM anomalies, geo inconsistency, speed-hack clock drift, automation services |
+L1 Quick runs C1 and C3. L2 Full runs C1 through C12. L3 Deep adds C13. Individual checks depend on the Android version, hardware and permissions.
 
-## The grading model
+| ID | Area | Examples of observations |
+| --- | --- | --- |
+| C1 | Filesystem | Known paths and inconsistent file access results |
+| C2 | Mounts | Overlay mounts and their backing directories |
+| C3 | Properties | Boot state, build fields and framework properties |
+| C4 | Endpoints | Visible local sockets associated with known tools |
+| C5 | Applications | Visible package signatures and APK contents |
+| C6 | Process memory | Loaded libraries and differences between memory maps and the loader's view |
+| C7 | Code integrity | Function entry bytes and imported function addresses |
+| C8 | Runtime behavior | Differences between operating system interfaces and security policy observations |
+| C9 | Instrumentation | Local service responses, thread names and executable mappings |
+| C10 | Virtual environments | Emulator properties, sensors, graphics and container traces |
+| C11 | Device settings and behavior | VPN, proxy, accessibility, SIM state and clock differences |
+| C12 | Screen sharing | Debugging state, virtual displays, overlays and remote desktop indicators |
+| C13 | Key attestation | Certificate chain, revocation information and consistency of attested fields |
 
-| Grade | Meaning | Verdict power |
-|---|---|---|
-| **A** | Physical invariant — prologue byte comparison (memory vs disk), triple-path syscall diff, verified-boot contradiction, maps-tamper self-probe | single hit conclusive |
-| **B** | Behavioral — supercall magic numbers (source-audited), D-Bus protocol handshake, sensor rhythm, mount forensics, composite signals (e.g. shell-owned virtual display × ADB posture) | two hits from independent domains |
-| **C** | Static trace — paths, sockets, packages, properties | weight only, never conclusive |
+## How the verdict works
 
-New framework targets are **signature-DB entries, not code** — the DB is ed25519-signed, versioned, and hot-updatable (v19 current).
+| Grade | Base weight | Example | Effect |
+| --- | ---: | --- | --- |
+| A | 40 | A verified-boot contradiction | One A finding is conclusive |
+| B | 15 | A recognized instrumentation protocol response | Two B findings must have distinct rule IDs and distinct evidence domains |
+| C | 5 | A residual path or a configuration setting | An individual trace only contributes weight |
 
-## Architecture
+A domain is the attributed framework when available, otherwise the finding category. Two B findings about the same framework cannot establish an independent pair. The one C-only rule requires designated indicators in **all three** subsystems associated with a virtual device — SIM absence, battery anomalies and absent sensors. Three battery traces alone cannot satisfy it.
 
-```
-Collector (C1-C13, parallel) → DetectionEngine → RulesEngine → ScoreModel → ScanReport
-```
+The engine counts duplicate evidence once per scan and applies each matching rule's weight once. It groups the weights by domain and uses square roots to reduce the effect of repeated signals in one domain. The default score range is **0–49** for an inconclusive result and **50–100** for a conclusive result. The verdict determines the range.
 
-21 Gradle modules; every detection flow implements the same `Collector` SPI — total scan time equals the slowest collector, not the sum. Native layer (~1,400 lines C/C++): raw-syscall guard, ELF parser, prologue/GOT verification — all syscall paths whitelisted against seccomp (Android 8+ SIGSYS discipline).
+## Compare two scans
+
+Read coverage before comparing scores. A complete scan covers the scheduled collectors. A limited scan has a known gap. Retry an incomplete scan before drawing conclusions.
+
+The app compares adjacent scans with the same scope and complete coverage. It also allows the same platform restriction on C4 in both scans when neither has C4 findings. JSON reports include coverage from schema version 2 onward.
+
+See [threat model and limits](boundaries.md) for situations where evidence can be misleading or unavailable.

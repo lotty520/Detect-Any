@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Release hygiene gate — enforces the release-hygiene capability contract
-# (openspec/specs/release-hygiene after archive; see change repo-visibility-campaign)
 #
 # Usage:
 #   ./scripts/check_release_hygiene.sh                # repo resolved from origin remote

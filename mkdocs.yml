@@ -1,5 +1,5 @@
 site_name: Detect-Any
-site_description: Industrial-grade Android environment integrity detection — 145 evidence-graded checks, open source (Apache-2.0)
+site_description: Open-source Android environment integrity checks, evidence grading and verification guides.
 site_url: https://lotty520.github.io/Detect-Any/
 repo_url: https://github.com/lotty520/Detect-Any
 repo_name: lotty520/Detect-Any
@@ -42,6 +42,8 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Detection Coverage: detection.md
-  - Accuracy Discipline: accuracy.md
+  - Threat Model and Limits: boundaries.md
+  - Accuracy and Testing: accuracy.md
+  - Build and Contribute: build.md
   - "Essay: OEM FP Forensics": essay-oem-fp-forensics.md
   - Deep-Hiding Challenge: challenge.md

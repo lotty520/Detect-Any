@@ -294,7 +294,7 @@ class ScreenShareCollector(
         }
     }
 
-    // ---- 虚拟显示器检测（change virtual-display-detect；真值 docs/calibration/virtual-displays.md） ----
+    // ---- 虚拟显示器检测 ----
 
     /**
      * C12 第四防线：枚举非默认 Display 并按建屏者分类。
