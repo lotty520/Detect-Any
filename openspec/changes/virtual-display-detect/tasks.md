@@ -11,7 +11,7 @@
 
 - [x] 2.1 `collectors/screen-share` 新增 DisplayCollector 面：`DisplayManager.getDisplays()` 枚举 + 自身 displayId（ProbeCap 双路径，D5）+ `OVERLAY_DISPLAY_DEVICES` + MediaRouter 路由快照，全部进采集结果（不判级）。验证：干净模拟器（默认屏）枚举结果 = 仅 DEFAULT_DISPLAY，零 finding
 - [x] 2.2 分类器实现（D2 逐屏特征匹配），类别与判定链写入 `Finding.raw`/`detail`（模型已支持，无需改 core/model）；**采集面注入式设计**（Display 枚举经构造注入，对齐 propGet directRead 教训——保 host 可测）；复用 `Category.SCREEN_SHARE`，分类特征表落 `data/signature`（或 calibration 载体，依 1.1 真值定）并 bump 版本。验证：host 单测覆盖五类各 ≥1 用例（注入伪造 Display 数据面，含多虚拟屏并存用例）+ unknown 兜底
-- [x] 2.3 复合 B 级 finding：C12 内 `shell-owned 屏 + ADB 姿态同 scan 共现` → 产出一条 B 级「shell 建屏远程操控」复合 finding（不新增定性机制，走 ScoreModel 既有同域 B+C 共振）；其余类别单信号 C 级 weight-only。验证：单测含「legit-cast-oem 不产 B」「cast 在场不掩蔽并存的 shell 屏」反例
+- [x] 2.3 复合 B 级 finding：C12 内 `shell-owned 屏 + ADB 姿态同 scan 共现` → 产出一条 B 级「shell 建屏远程操控」复合 finding。其余类别单信号 C 级 weight-only。验证：单测含「legit-cast-oem 不产 B」「cast 在场不掩蔽并存的 shell 屏」反例；2026-12-21 评分策略调整后，该 finding 保留权重但与 ADB 姿态 C 共现不再单独定性，见 `scoring-consistency`。
 
 ## 3. 验证与文档
 

@@ -30,6 +30,12 @@ Detect-Any scans Android devices for 25+ root frameworks, injection layers, spoo
 
 Views: **Scan** (risk gauge, verdict badge, delta vs previous scan) · **Threats** (findings grouped by framework with drill-down evidence) · **Capabilities** (12 detection domains with per-probe status and timing) · **Settings** (report export, signature update import).
 
+### Understanding coverage
+
+Each result shows the scope of that scan. L1 schedules two collectors, L2 schedules twelve and L3 adds hardware attestation. A complete scan covers the scheduled collectors. A limited scan can still contain findings. An incomplete scan warrants a retry. The Capabilities tab shows which checks were affected.
+
+A missing result cannot establish that a risk disappeared. Only adjacent scans with the same scope and complete coverage show changes. The one exception is an identical platform restriction on C4 in both scans with no C4 findings. The exported JSON includes coverage starting with schema version 2.
+
 ## Covered Targets
 
 | Category | Frameworks / Tools |
@@ -80,7 +86,7 @@ Views: **Scan** (risk gauge, verdict badge, delta vs previous scan) · **Threats
 | Behavioral probes | B | Supercall magic numbers (source-audited per framework), D-Bus protocol handshake, sensor rhythm, mount forensics |
 | Static traces | C | Signature DB artifacts: paths, sockets, packages, properties, kernel fstypes |
 
-**A** alone triggers a conclusive verdict · **B** requires two hits from independent domains (or cloud-phone C-resonance: ≥3 cross-subsystem signals) · **C** adds weight but never triggers alone.
+**A** alone triggers a conclusive verdict · **B** requires two different rule IDs from independent evidence domains · cloud-phone C-resonance requires one specified C-level signal from each of SIM, battery, and sensors · **C** otherwise adds weight but never triggers alone. Same-round duplicate evidence is scored once; historical reports keep their original score.
 
 ### Hardware Attestation (L3)
 

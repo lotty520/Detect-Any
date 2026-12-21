@@ -8,6 +8,7 @@ import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.ScanTier
 import com.detectany.core.engine.DetectionEngine
+import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.rules.BundledRuleSet
 import com.detectany.core.rules.RulesEngine
 import com.detectany.data.signature.BundledSignatureDb
@@ -16,6 +17,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
 import kotlin.test.Test
+import kotlinx.serialization.json.*
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -44,6 +46,9 @@ class ReportTest {
         val report = engineReport()
         val model = ReportPresenter.present(report)
         val engineFindings = report.collectorResults.flatMap { it.findings }
+        assertEquals(report.coverage, model.coverage)
+        assertEquals(report.tier.name, model.tier)
+        assertNull(model.emptyState)
         // 逐项一致：数量、ruleId、采集器、置信、原始观测键
         assertEquals(engineFindings.size, model.findings.size)
         engineFindings.zip(model.findings).forEach { (f, v) ->
@@ -56,6 +61,24 @@ class ReportTest {
         assertEquals(report.verdict.evidenceVector.size, model.findings.map { it.ruleId }.distinct().size)
         // 证据级别标签
         assertTrue(model.findings.any { it.confidenceLabel == "MED" && it.ruleId == "behavior.ksu_supercall" })
+    }
+
+    @Test
+    fun emptyStatesPreserveExecutionStatus() {
+        for ((status, state) in CollectorResult.Status.entries.zip(ScanCoverage.State.entries)) {
+            val probe = object : Collector {
+                override val id = CollectorId.C6_MEMORY_MAP
+                override fun collect(input: ScanInput) = CollectorResult(id, status)
+            }
+            val engine = DetectionEngine(listOf(probe), RulesEngine(BundledRuleSet.ruleSet))
+            val report = engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+            engine.shutdown()
+            val view = ReportPresenter.present(report)
+            assertEquals(state, view.emptyState)
+            assertEquals(status.name, view.coverage.collectors.single().status.name)
+            assertEquals(report.coverage.collectors, view.coverage.collectors)
+            assertEquals(report.verdict.conclusive, view.conclusive)
+        }
     }
 
     @Test
@@ -74,6 +97,45 @@ class ReportTest {
         )
         assertEquals(2, back.findings.size)
         assertEquals(42L, back.exportedAtMs)
+    }
+
+    @Test
+    fun coverageExportIsMinimalAndLegacyIsUnknown() {
+        val gated = object : Collector {
+            override val id = CollectorId.C4_ENDPOINT
+            override fun collect(input: ScanInput) = CollectorResult(id, CollectorResult.Status.DEGRADED,
+                meta = mapOf("unixGate" to "BLOCKED", "error" to "/private/secret"))
+        }
+        val broken = object : Collector {
+            override val id = CollectorId.C9_INSTRUMENTATION
+            override fun collect(input: ScanInput): CollectorResult = error("/private/secret")
+        }
+        val engine = DetectionEngine(listOf(gated, broken, FixedCollector()), RulesEngine(BundledRuleSet.ruleSet))
+        val report = engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+        engine.shutdown()
+        val json = ReportExporter.export(report)
+        assertTrue("/private/secret" !in json && "unixGate" !in json)
+        val obj = Json.parseToJsonElement(json).jsonObject
+        assertEquals(2, obj.getValue("schemaVersion").jsonPrimitive.int)
+        val coverage = obj.getValue("coverage").jsonObject
+        assertEquals(setOf("state", "planValid", "collectors"), coverage.keys)
+        assertEquals("INCOMPLETE", coverage.getValue("state").jsonPrimitive.content)
+        val rows = coverage.getValue("collectors").jsonArray
+        assertEquals(report.coverage.collectors.size, rows.size)
+        rows.zip(report.coverage.collectors).forEach { (item, row) ->
+            val fields = item.jsonObject
+            assertEquals(setOf("id", "status", "reason"), fields.keys)
+            assertEquals(row.id.name, fields.getValue("id").jsonPrimitive.content)
+            assertEquals(row.status.name, fields.getValue("status").jsonPrimitive.content)
+            assertEquals(row.reason.name, fields.getValue("reason").jsonPrimitive.content)
+        }
+        val legacy = obj - "coverage" - "schemaVersion"
+        for (sample in listOf(legacy, legacy + ("schemaVersion" to JsonPrimitive(1)))) {
+            val old = Json.decodeFromJsonElement(ReportExporter.ExportedReport.serializer(), JsonObject(sample))
+            assertEquals(1, old.schemaVersion)
+            assertNull(old.coverage)
+            assertEquals(report.verdict.riskScore, old.riskScore)
+        }
     }
 
     @Test

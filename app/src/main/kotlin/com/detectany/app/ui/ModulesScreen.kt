@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -31,7 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.detectany.app.R
-import com.detectany.core.model.CollectorId
+import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.model.CollectorResult
 
 /**
@@ -43,36 +42,33 @@ fun ModulesScreen(controller: ScanController) {
     val report = controller.rawReport
     if (report == null) {
         EmptyPage(
-            stringResource(R.string.modules_empty_title),
+            stringResource(controller.emptyTitle(R.string.modules_empty_title)),
             stringResource(R.string.modules_empty_hint),
         )
         return
     }
-    val results = report.collectorResults
+    val rows = report.coverage.collectors
+    val results = report.collectorResults.associateBy { it.collector }
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(
                 stringResource(
                     R.string.modules_summary,
-                    CapabilityDomain.entries.size,
-                    results.count { it.status == CollectorResult.Status.OK },
-                    results.count { it.status == CollectorResult.Status.DEGRADED },
-                    results.count { it.status == CollectorResult.Status.BLOCKED },
+                    rows.size,
+                    rows.count { it.status == ScanCoverage.Status.OK },
+                    rows.count { it.status == ScanCoverage.Status.DEGRADED },
+                    rows.count { it.status >= ScanCoverage.Status.BLOCKED },
                 ),
                 style = MaterialTheme.typography.labelLarge,
             )
-            Spacer(Modifier.weight(1f))
             Text(
-                stringResource(R.string.modules_total_ms, report.elapsedMs),
+                "${report.tier} · ${stringResource(R.string.modules_total_ms, report.elapsedMs)}",
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!report.coverage.planValid) Text(stringResource(R.string.status_invalid), color = severityColors().critical)
         }
 
         LazyColumn(
@@ -80,21 +76,23 @@ fun ModulesScreen(controller: ScanController) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(CapabilityDomain.entries.toList()) { domain ->
-                DomainCard(domain, results)
+            items(CapabilityDomain.entries.filter { domain -> rows.any { it.id in domain.members } }, key = { it.name }) { domain ->
+                val members = rows.filter { it.id in domain.members }
+                DomainCard(domain, members, members.map { row ->
+                    results[row.id]?.takeUnless { row.status == ScanCoverage.Status.INVALID }
+                        ?: CollectorResult(row.id, CollectorResult.Status.BLOCKED)
+                })
             }
         }
     }
 }
 
 @Composable
-private fun DomainCard(domain: CapabilityDomain, results: List<CollectorResult>) {
+private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, members: List<CollectorResult>) {
     var expanded by remember { mutableStateOf(false) }
     val sev = severityColors()
-    val members = results.filter { it.collector in domain.members }
-    if (members.isEmpty()) return
     val totalMs = members.sumOf { it.meta["elapsedMs"]?.toLongOrNull() ?: 0L }
-    val worstStatus = members.minByOrNull { it.status.ordinal }?.status ?: CollectorResult.Status.BLOCKED
+    val worstStatus = rows.maxOf { it.status }
     val hitCount = members.sumOf { it.findings.size }
 
     Card(
@@ -133,7 +131,7 @@ private fun DomainCard(domain: CapabilityDomain, results: List<CollectorResult>)
                 )
             }
             if (expanded) {
-                members.forEach { r ->
+                members.zip(rows).forEach { (r, row) ->
                     Row(
                         Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -152,9 +150,9 @@ private fun DomainCard(domain: CapabilityDomain, results: List<CollectorResult>)
                         Text(
                             if (r.findings.isEmpty()) stringResource(R.string.modules_none) else "${r.findings.size}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (r.findings.isEmpty()) sev.clean else sev.critical,
+                            color = if (r.findings.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else sev.critical,
                         )
-                        StatusChip(r.status.name)
+                        StatusChip(row.status.name)
                     }
                     r.meta.filterKeys { it !in setOf("elapsedMs", "error") }.entries.take(3).forEach { (k, v) ->
                         val humanKey = when (k) {

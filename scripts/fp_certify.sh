@@ -75,28 +75,9 @@ echo "--- L2 干净全扫 ---"
 $A install -r -t "$APK" >/dev/null 2>&1 || { echo "ENV-ERROR: 主包安装失败（设备侧确认弹窗？）"; exit 3; }
 $A install -r -t "$TESTAPK" >/dev/null 2>&1 || { echo "ENV-ERROR: 测试包安装失败"; exit 3; }
 
-REPORT=""
-# macOS 无 GNU timeout——可用则套 300s 超时，否则裸跑（重试循环兜底 GreezeManager 类查杀/挂起）
-TO="$(command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true)"
-for attempt in 1 2; do
-  $A shell am force-stop $PKG 2>/dev/null
-  $A logcat -c 2>/dev/null
-  if [ -n "$TO" ]; then
-    "$TO" 300 $A shell am instrument -w -e class com.detectany.app.ReportUiSmokeTest#orchestratorFullScanRunsCleanOnEmulator \
-      $PKG.test/androidx.test.runner.AndroidJUnitRunner >/dev/null 2>&1
-  else
-    $A shell am instrument -w -e class com.detectany.app.ReportUiSmokeTest#orchestratorFullScanRunsCleanOnEmulator \
-      $PKG.test/androidx.test.runner.AndroidJUnitRunner >/dev/null 2>&1
-  fi
-  REPORT=$($A logcat -d 2>/dev/null | grep "SCAN-REPORT" | tail -1 | sed 's/^.*SCAN-REPORT: //' | tr -d '\r')
-  [ -n "$REPORT" ] && break
-  echo "  (第 $attempt 次扫描未出报告——重试)"
-done
-[ -n "$REPORT" ] || { echo "ENV-ERROR: 扫描报告未生成"; exit 3; }
-
-SCORE=$(echo "$REPORT" | grep -oE 'score=[0-9]+' | cut -d= -f2)
-CONCL=$(echo "$REPORT" | grep -oE 'conclusive=(true|false)' | cut -d= -f2)
-FINDINGS=$(echo "$REPORT" | sed 's/.*findings=[0-9]* //' | sed 's/\[[^]]*\]//g')  # 去取证 detail
+source scripts/certify_scan.sh || exit 3
+REPORT=$(certify_l2_scan "${SERIAL}" "${PKG}") || exit 3
+read -r SCORE CONCL FINDINGS <<< "${REPORT}"
 echo "  score=$SCORE conclusive=$CONCL findings=$(echo "$FINDINGS" | tr ';' '\n' | grep -c . || true)"
 echo "$FINDINGS" | tr ';' '\n' | sed 's/^ *//' | grep -v '^$' | sed 's/^/    /'
 

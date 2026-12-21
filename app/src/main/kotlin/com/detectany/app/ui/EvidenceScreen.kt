@@ -59,12 +59,12 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
     val m = controller.reportModel
     if (m == null) {
         EmptyPage(
-            stringResource(R.string.threats_empty_title),
+            stringResource(controller.emptyTitle(R.string.threats_empty_title)),
             stringResource(R.string.threats_empty_hint),
         )
         return
     }
-    var filterConfidence by remember { mutableStateOf<String?>(null) }
+    var filterConfidence by remember(m) { mutableStateOf<String?>(null) }
 
     val filtered = remember(m, filterConfidence) {
         if (filterConfidence == null) m.findings
@@ -73,6 +73,8 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
     val groups = remember(filtered) { groupByThreat(filtered) }
 
     Column(Modifier.fillMaxSize()) {
+        CoverageNotice(m, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        if (m.findings.isEmpty()) return@Column
         FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -104,7 +106,7 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
                 shape = MaterialTheme.shapes.small,
             )
             Text(
-                stringResource(R.string.threats_count, groups.size, m.findings.size),
+                stringResource(R.string.threats_count, groups.size, filtered.size),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 12.dp),
@@ -116,6 +118,7 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (filtered.isEmpty()) item { Text(stringResource(R.string.filter_empty)) }
             items(groups, key = { it.key }) { g -> ThreatCard(g) }
         }
     }

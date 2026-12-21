@@ -11,6 +11,7 @@ import com.detectany.collectors.memmap.MemoryMapCollector
 import com.detectany.collectors.props.PropertyCollector
 import com.detectany.core.engine.DetectionEngine
 import com.detectany.core.model.Collector
+import com.detectany.core.model.CollectorId
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.ScanTier
 import com.detectany.core.rules.BundledRuleSet
@@ -26,6 +27,24 @@ import java.io.File
  * APP 装配层：特征数据驱动装配全部采集器（specs/signal-collection：新框架只改数据）。
  */
 class ScanOrchestrator(context: Context) {
+
+    internal companion object {
+        // 与注册列表独立，漏装采集器时仍保留预期分母。
+        private val quick = setOf(CollectorId.C1_PATH, CollectorId.C3_PROPERTY)
+        private val full = setOf(
+            CollectorId.C1_PATH, CollectorId.C2_MOUNT, CollectorId.C3_PROPERTY,
+            CollectorId.C4_ENDPOINT, CollectorId.C5_APP_FINGERPRINT, CollectorId.C6_MEMORY_MAP,
+            CollectorId.C7_CODE_INTEGRITY, CollectorId.C8_BEHAVIOR, CollectorId.C9_INSTRUMENTATION,
+            CollectorId.C10_VIRTUAL_ENV, CollectorId.C11_BEHAVIORAL, CollectorId.C12_SCREEN_SHARE,
+        )
+        private val deep = full + CollectorId.C13_ATTESTATION
+
+        fun expectedCollectors(tier: ScanTier) = when (tier) {
+            ScanTier.L1 -> quick
+            ScanTier.L2 -> full
+            ScanTier.L3 -> deep
+        }
+    }
 
     private val appContext = context.applicationContext
 
@@ -147,6 +166,7 @@ class ScanOrchestrator(context: Context) {
         collectors = buildCollectors(),
         rules = RulesEngine(BundledRuleSet.ruleSet),
         attestationCollector = attestationCollector,
+        expectedCollectors = ::expectedCollectors,
     )
 
     /**

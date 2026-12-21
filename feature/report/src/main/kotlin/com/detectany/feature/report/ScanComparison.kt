@@ -1,0 +1,44 @@
+package com.detectany.feature.report
+
+import com.detectany.core.engine.ScanCoverage
+import com.detectany.core.model.CollectorId
+
+/** 不可比时没有分差或变化列表，避免被当成“无变化”。 */
+sealed interface ScanComparison {
+    enum class Unavailable : ScanComparison { DIFFERENT_SCOPE, PARTIAL_SCAN, UNKNOWN_SOURCE }
+
+    data class Delta(
+        val scoreDiff: Int,
+        val newThreats: List<String>,
+        val goneThreats: List<String>,
+    ) : ScanComparison
+
+    companion object {
+        fun compare(previous: ReportModel, current: ReportModel): ScanComparison {
+            val before = previous.coverage.collectors
+            val after = current.coverage.collectors
+            if (previous.tier != current.tier || before.map { it.id } != after.map { it.id }) {
+                return Unavailable.DIFFERENT_SCOPE
+            }
+            val complete = previous.coverage.state == ScanCoverage.State.COMPLETE &&
+                current.coverage.state == ScanCoverage.State.COMPLETE
+            if (!complete && !(previous.onlyPlatformLimit() && current.onlyPlatformLimit())) {
+                return Unavailable.PARTIAL_SCAN
+            }
+
+            val sources = after.filter { it.status == ScanCoverage.Status.OK }.map { it.id.name }.toSet()
+            if (previous.findings.any { it.collector !in sources } || current.findings.any { it.collector !in sources }) {
+                return Unavailable.UNKNOWN_SOURCE
+            }
+            val old = previous.findings.mapNotNull { it.framework }.toSet()
+            val now = current.findings.mapNotNull { it.framework }.toSet()
+            return Delta(current.riskScore - previous.riskScore, (now - old).toList(), (old - now).toList())
+        }
+
+        private fun ReportModel.onlyPlatformLimit() = coverage.state == ScanCoverage.State.LIMITED &&
+            coverage.collectors.all {
+                it.status == ScanCoverage.Status.OK ||
+                    (it.id == CollectorId.C4_ENDPOINT && it.reason == ScanCoverage.Reason.PLATFORM_LIMIT)
+            }
+    }
+}

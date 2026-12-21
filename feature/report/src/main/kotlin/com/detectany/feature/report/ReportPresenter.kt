@@ -1,6 +1,7 @@
 package com.detectany.feature.report
 
 import com.detectany.core.engine.DetectionEngine
+import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.Json
  * Presenter 直译保证（无二次加工），单测断言全量一致性。
  */
 data class ReportModel(
+    val coverage: ScanCoverage,
     val tier: String,
     val riskScore: Int,
     val conclusive: Boolean,
@@ -22,6 +24,8 @@ data class ReportModel(
     val degradedCollectors: List<String>,
     val elapsedMs: Long,
 ) {
+    val emptyState: ScanCoverage.State? get() = coverage.state.takeIf { findings.isEmpty() }
+
     data class FindingView(
         val ruleId: String,
         val collector: String,
@@ -38,6 +42,7 @@ data class ReportModel(
 object ReportPresenter {
 
     fun present(report: DetectionEngine.ScanReport): ReportModel = ReportModel(
+        coverage = report.coverage,
         tier = report.tier.name,
         riskScore = report.verdict.riskScore,
         conclusive = report.verdict.conclusive,
@@ -94,6 +99,12 @@ object Redactor {
 object ReportExporter {
 
     @Serializable
+    data class Coverage(val state: String, val planValid: Boolean, val collectors: List<Entry>) {
+        @Serializable
+        data class Entry(val id: String, val status: String, val reason: String)
+    }
+
+    @Serializable
     data class ExportedReport(
         val exportedAtMs: Long,
         val appVersion: String,
@@ -107,6 +118,7 @@ object ReportExporter {
         val findings: List<ExportedFinding>,
         val degradedCollectors: List<String>,
         val elapsedMs: Long,
+        val coverage: Coverage? = null, // v1 缺少覆盖信息，不能推断完整
     ) {
         @Serializable
         data class ExportedFinding(
@@ -129,6 +141,10 @@ object ReportExporter {
         val model = ExportedReport(
             exportedAtMs = nowMs,
             appVersion = appVersion,
+            schemaVersion = 2,
+            coverage = report.coverage.run {
+                Coverage(state.name, planValid, collectors.map { Coverage.Entry(it.id.name, it.status.name, it.reason.name) })
+            },
             tier = report.tier.name,
             riskScore = report.verdict.riskScore,
             conclusive = report.verdict.conclusive,

@@ -299,7 +299,7 @@ class ScreenShareCollector(
     /**
      * C12 第四防线：枚举非默认 Display 并按建屏者分类。
      * 单信号全 C；唯一 B 是复合——自身位于 shell-owned 屏 + ADB 姿态共现（就地合成一条，
-     * 定性走 ScoreModel 既有同域 B+C 共振，不新增定性机制）。
+     * 作为一条 B 级证据参与权重和跨域双 B 规则；单独加 ADB 姿态 C 不足以定性。
      */
     private fun checkVirtualDisplays(): List<Finding> = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager

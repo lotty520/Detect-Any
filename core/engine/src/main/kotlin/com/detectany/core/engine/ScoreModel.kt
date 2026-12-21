@@ -20,7 +20,7 @@ data class ScanVerdict(
 /**
  * 评分模型（任务 4.4，对齐 design.md D4 判定权限）：
  * - 强（A）：单条即可定性（conclusive）
- * - 中（B）：同框架（或同 category 的 hook/zygisk 域）两条 B、或一 B 一 C 共振才定性
+ * - 中（B）：两个不同 ruleId 且证据域不同的 B 才能共振定性
  * - 弱（C）：仅加权，永不定性
  * - anti_detect_present 权重高于普通 root
  */
@@ -35,26 +35,37 @@ class ScoreModel(
      * 注意：no_telephony 与 sim.all_absent 已在采集器侧用 FEATURE_TELEPHONY 门控，
      * WiFi 平板场景（无电话+无传感器）最多凑 2 项，不触发。
      */
-    internal val cloudPhoneSignals = setOf(
-        "sim.all_absent",
-        "battery.framework_only",
-        "battery.zero_temperature",
-        "battery.level_without_voltage",
-        "emulator.sensors_absent",
+    private val cloudPhoneSignals = mapOf(
+        "sim.all_absent" to CloudPhoneSubsystem.SIM,
+        "battery.framework_only" to CloudPhoneSubsystem.BATTERY,
+        "battery.zero_temperature" to CloudPhoneSubsystem.BATTERY,
+        "battery.level_without_voltage" to CloudPhoneSubsystem.BATTERY,
+        "emulator.sensors_absent" to CloudPhoneSubsystem.SENSORS,
+    )
+
+    private enum class CloudPhoneSubsystem { SIM, BATTERY, SENSORS }
+    private data class EvidenceDomain(val isFramework: Boolean, val value: String)
+    private data class EvidenceKey(
+        val collector: com.detectany.core.model.CollectorId,
+        val ruleId: String,
+        val confidence: Confidence,
+        val category: Finding.Category,
+        val framework: String?,
     )
 
     fun score(findings: List<Finding>, hits: List<RuleHit>): ScanVerdict {
-        val aFindings = findings.filter { it.confidence == Confidence.A }
-        val bByDomain = findings.filter { it.confidence == Confidence.B }.groupBy { it.framework ?: it.category.name }
-        val cByDomain = findings.filter { it.confidence == Confidence.C }.groupBy { it.framework ?: it.category.name }
+        // SC-FR-004：计分视图同轮按稳定五元组去重，原始发现由调用方保留用于报告。
+        val uniqueFindings = findings.distinctBy {
+            EvidenceKey(it.collector, it.ruleId, it.confidence, it.category, it.framework?.takeIf(String::isNotBlank))
+        }
 
-        val categories = findings.map { it.category }.toSet()
+        val categories = uniqueFindings.map { it.category }.toSet()
         val antiDetect = Finding.Category.ANTI_DETECT_PRESENT in categories
 
         // 框架/域得分：A=40（含 anti_detect ×1.5）、B=15、C=5 + 规则权重加成
         val domainScores = mutableMapOf<String, Int>()
-        findings.forEach { f ->
-            val domain = f.framework ?: f.category.name
+        uniqueFindings.forEach { f ->
+            val domain = f.framework?.takeIf(String::isNotBlank) ?: f.category.name
             val base = when (f.confidence) {
                 Confidence.A -> 40
                 Confidence.B -> 15
@@ -63,26 +74,30 @@ class ScoreModel(
             val multiplier = if (f.category == Finding.Category.ANTI_DETECT_PRESENT) 1.5 else 1.0
             domainScores.merge(domain, (base * multiplier).toInt(), Int::plus)
         }
-        hits.forEach { h ->
+        hits.distinctBy { it.rule.id }.forEach { h ->
             val domain = h.rule.framework ?: h.rule.category ?: "generic"
             domainScores.merge(domain, h.rule.weight, Int::plus)
         }
 
-        // 定性判定（判定权限矩阵）
-        // 2026-11-06 校准：B 共振放宽为「任意域两条 B」——B 为高伪装成本信号
-        // （内容指纹/行为探针级），跨域双 B 在干净设备上近乎不可能；原同域限制导致
-        // 真机「APatch 管理器(B) + zygiskdetect(B)」误判未达定性（rooted 设备漏定性）。
-        // B+C 共振仍要求同域（C 级噪声高，需域内佐证）。
+        // SC-FR-005：只允许单 A、不同 ID 且不同类型域的双 B，或三类指定 C 子系统齐全。
         val conclusive = run {
-            if (aFindings.isNotEmpty()) return@run true
-            val allB = findings.filter { it.confidence == Confidence.B }
-            if (allB.size >= 2) return@run true
-            bByDomain.forEach { (domain, bs) ->
-                if (bs.size == 1 && (cByDomain[domain]?.size ?: 0) >= 1) return@run true
+            if (uniqueFindings.any { it.confidence == Confidence.A }) return@run true
+            val independentB = uniqueFindings.asSequence()
+                .filter { it.confidence == Confidence.B }
+                .map { it.ruleId to evidenceDomain(it) }
+                .distinct()
+                .toList()
+            for (i in independentB.indices) {
+                for (j in i + 1 until independentB.size) {
+                    if (independentB[i].first != independentB[j].first && independentB[i].second != independentB[j].second) {
+                        return@run true
+                    }
+                }
             }
-            // C 级合围共振（云手机形态）：三个独立子系统的虚拟形态同时出现
-            if (findings.count { it.ruleId in cloudPhoneSignals } >= 3) return@run true
-            false
+            uniqueFindings.asSequence()
+                .filter { it.confidence == Confidence.C }
+                .mapNotNull { cloudPhoneSignals[it.ruleId] }
+                .toSet().size == CloudPhoneSubsystem.values().size
         }
 
         // 总分：各域得分开方和（多域共振抬升但不线性爆炸）封顶 100
@@ -95,8 +110,13 @@ class ScoreModel(
             conclusive = conclusive,
             categories = categories,
             frameworkScores = domainScores,
-            evidenceVector = findings.map { it.ruleId }.distinct(),
+            evidenceVector = uniqueFindings.map { it.ruleId }.distinct(),
             antiDetectPresent = antiDetect,
         )
     }
+
+    private fun evidenceDomain(finding: Finding): EvidenceDomain = finding.framework
+        ?.takeIf(String::isNotBlank)
+        ?.let { EvidenceDomain(isFramework = true, value = it) }
+        ?: EvidenceDomain(isFramework = false, value = finding.category.name)
 }

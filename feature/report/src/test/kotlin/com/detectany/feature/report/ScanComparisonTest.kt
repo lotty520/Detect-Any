@@ -1,0 +1,67 @@
+package com.detectany.feature.report
+
+import com.detectany.core.engine.DetectionEngine
+import com.detectany.core.model.*
+import com.detectany.core.model.CollectorId.*
+import com.detectany.core.model.CollectorResult.Status
+import com.detectany.core.rules.BundledRuleSet
+import com.detectany.core.rules.RulesEngine
+import com.detectany.feature.report.ScanComparison.Companion.compare
+import com.detectany.feature.report.ScanComparison.Unavailable
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class ScanComparisonTest {
+    private fun report(
+        statuses: Map<CollectorId, Status> = emptyMap(),
+        gate: String = "BLOCKED",
+        hits: Map<CollectorId, String> = emptyMap(),
+    ): ReportModel {
+        val probes = CollectorId.entries.take(12).map { key ->
+            object : Collector {
+                override val id = key
+                override fun collect(input: ScanInput) = CollectorResult(
+                    id, statuses[id] ?: Status.OK,
+                    listOfNotNull(hits[id]?.let { Finding("test.$id", id, Confidence.B, Finding.Category.HOOK, it, "test", emptyMap()) }),
+                    mapOf("unixGate" to gate),
+                )
+            }
+        }
+        val engine = DetectionEngine(probes, RulesEngine(BundledRuleSet.ruleSet))
+        return try {
+            ReportPresenter.present(engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null)))
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test fun blockedAndRecoveredRoundsAreNotTrends() {
+        val old = report(hits = mapOf(C9_INSTRUMENTATION to "frida")).copy(riskScore = 94)
+        val blocked = report(listOf(C6_MEMORY_MAP, C7_CODE_INTEGRITY, C9_INSTRUMENTATION)
+            .associateWith { Status.BLOCKED }).copy(riskScore = 78)
+        assertEquals<ScanComparison>(Unavailable.PARTIAL_SCAN, compare(old, blocked))
+        assertEquals<ScanComparison>(Unavailable.PARTIAL_SCAN, compare(blocked, blocked))
+        assertEquals<ScanComparison>(Unavailable.PARTIAL_SCAN, compare(blocked, old))
+        assertEquals<ScanComparison>(Unavailable.DIFFERENT_SCOPE, compare(old, old.copy(tier = "L1")))
+        val unknown = old.copy(findings = old.findings.map { it.copy(collector = "unknown") })
+        assertEquals<ScanComparison>(Unavailable.UNKNOWN_SOURCE, compare(unknown, old))
+        assertEquals<ScanComparison>(ScanComparison.Delta(0, emptyList(), emptyList()), compare(old, old))
+    }
+
+    @Test fun platformExceptionIsNarrow() {
+        val limited = mapOf(C4_ENDPOINT to Status.DEGRADED)
+        val a = report(limited)
+        assertEquals<ScanComparison>(ScanComparison.Delta(0, emptyList(), emptyList()), compare(a, a))
+        assertEquals<ScanComparison>(Unavailable.PARTIAL_SCAN, compare(a, report()))
+        assertEquals<ScanComparison>(Unavailable.PARTIAL_SCAN, compare(a, report(limited, "ALLOWED")))
+        val hit = report(limited, hits = mapOf(C4_ENDPOINT to "test"))
+        assertEquals<ScanComparison>(Unavailable.UNKNOWN_SOURCE, compare(hit, a))
+        assertEquals<ScanComparison>(Unavailable.UNKNOWN_SOURCE, compare(a, hit))
+    }
+
+    @Test fun frameworksDeduplicateAcrossSources() {
+        val a = report(hits = mapOf(C1_PATH to "kept", C2_MOUNT to "kept", C5_APP_FINGERPRINT to "old"))
+        val b = report(hits = mapOf(C2_MOUNT to "kept", C3_PROPERTY to "new"))
+        assertEquals<ScanComparison>(ScanComparison.Delta(b.riskScore - a.riskScore, listOf("new"), listOf("old")), compare(a, b))
+    }
+}

@@ -35,6 +35,42 @@ class DetectionEngineTest {
 
     private val input = ScanInput(ScanTier.L2, 35, 35, "6.1.75", "arm64-v8a")
 
+    @Test
+    fun coverageDistinguishesGatesFromFailures() {
+        fun snapshot(id: CollectorId, status: CollectorResult.Status, gate: String = "ALLOWED") =
+            ScanCoverage.summarize(setOf(id), listOf(id), listOf(CollectorResult(id, status, meta = mapOf("unixGate" to gate))))
+        val c4 = CollectorId.C4_ENDPOINT
+        assertEquals(ScanCoverage.State.COMPLETE, snapshot(c4, CollectorResult.Status.OK).state)
+        val gated = snapshot(c4, CollectorResult.Status.DEGRADED, "BLOCKED")
+        assertEquals(ScanCoverage.State.LIMITED, gated.state)
+        assertEquals(ScanCoverage.Reason.PLATFORM_LIMIT, gated.collectors.single().reason)
+        for (id in listOf(c4, CollectorId.C13_ATTESTATION)) {
+            val partial = snapshot(id, CollectorResult.Status.DEGRADED)
+            assertEquals(ScanCoverage.Reason.DEGRADED, partial.collectors.single().reason)
+        }
+        val results = listOf(CollectorResult(c4, CollectorResult.Status.DEGRADED),
+            CollectorResult(CollectorId.C6_MEMORY_MAP, CollectorResult.Status.BLOCKED))
+        val ids = results.map { it.collector }
+        assertEquals(ScanCoverage.State.INCOMPLETE, ScanCoverage.summarize(ids.toSet(), ids, results).state)
+    }
+
+    @Test
+    fun missingDuplicateUnexpectedAndSwappedResultsNeverComplete() {
+        val path = CollectorId.C1_PATH
+        val mount = CollectorId.C2_MOUNT
+        fun check(plan: Set<CollectorId>, scheduled: List<CollectorId>, returned: List<CollectorId> = scheduled): ScanCoverage {
+            val coverage = ScanCoverage.summarize(plan, scheduled, returned.map { CollectorResult(it, CollectorResult.Status.OK) })
+            assertEquals(ScanCoverage.State.INCOMPLETE, coverage.state)
+            return coverage
+        }
+        assertTrue(!check(emptySet(), emptyList()).planValid)
+        assertTrue(!check(setOf(path), listOf(path, mount)).planValid)
+        assertEquals(ScanCoverage.Status.MISSING, check(setOf(path), emptyList()).collectors.single().status)
+        assertEquals(ScanCoverage.Status.INVALID, check(setOf(path), listOf(path, path)).collectors.single().status)
+        assertTrue(check(setOf(path, mount), listOf(path, mount), listOf(mount, path))
+            .collectors.all { it.status == ScanCoverage.Status.INVALID })
+    }
+
     // ---- 4.3 规则引擎 ----
 
     @Test
@@ -89,7 +125,8 @@ class DetectionEngineTest {
                 ),
             ),
         ).scan(input)
-        assertTrue(report.verdict.conclusive)
+        assertFalse2(report.verdict.conclusive)
+        assertEquals(12, report.verdict.riskScore)
         assertTrue((report.verdict.frameworkScores["ksu"] ?: 0) > 0)
     }
 
@@ -108,7 +145,8 @@ class DetectionEngineTest {
                 ),
             ),
         ).scan(input)
-        assertTrue(report.verdict.conclusive)
+        assertFalse2(report.verdict.conclusive)
+        assertEquals(10, report.verdict.riskScore)
         assertTrue((report.verdict.frameworkScores["magisk"] ?: 0) > 0)
     }
 

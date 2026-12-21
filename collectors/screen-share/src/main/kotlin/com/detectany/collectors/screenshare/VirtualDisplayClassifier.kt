@@ -10,7 +10,7 @@ package com.detectany.collectors.screenshare
  * 防止「cast 会话在场掩蔽并存的 shell 建屏」（design D2 / 审计 F3）。
  *
  * 定级纪律（spec）：单信号全 C；唯一 B 路径是复合——自身位于 shell-owned 屏 且 ADB 姿态共现
- * （两族独立信号，均由 C12 采集，就地合成一条 B；定性复用 ScoreModel 既有同域 B+C 共振）。
+ * （两族独立信号，均由 C12 采集，就地合成一条 B；单独的 ADB 姿态 C 不提供第二条 B）。
  */
 object VirtualDisplayClassifier {
 

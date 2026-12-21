@@ -50,6 +50,7 @@ class DetectionEngine(
      * 且高于 C13 自身的 5s 预算。≤0 = 不设预算（仅测试/工具用）。
      */
     private val collectorTimeoutMs: Long = DEFAULT_COLLECTOR_TIMEOUT_MS,
+    private val expectedCollectors: ((ScanTier) -> Set<CollectorId>)? = null,
 ) {
 
     private val lock = Any()
@@ -69,6 +70,7 @@ class DetectionEngine(
         val collectorResults: List<CollectorResult>,
         val degradedCollectors: List<CollectorId>,
         val elapsedMs: Long,
+        val coverage: ScanCoverage,
         /**
          * 管道外并入评分的发现（selfguard 巡检）。报告模型 MUST 连同 collectorResults 一起
          * 呈现与导出——2026-12-14 审计修复：此前只进评分不进报告，A 级命中时页面却显示
@@ -108,7 +110,9 @@ class DetectionEngine(
         }
 
         // 并行执行全部选中采集器（单项失败不中断整体，specs：降级透明）
-        val futures = selected.associateWith { c ->
+        val scheduled = selected.map { it.id }
+        val expected = expectedCollectors?.invoke(tier) ?: scheduled.toSet()
+        val futures = selected.map { c ->
             try {
                 CompletableFuture.supplyAsync({
                     val t0 = System.nanoTime()
@@ -125,13 +129,13 @@ class DetectionEngine(
         }
 
         // 逐个等到统一截止；逾期 → BLOCKED(timeout)
-        var timedOut = false
-        val results = selected.map { c ->
-            val future = futures.getValue(c)
+        val timeouts = mutableSetOf<CollectorId>()
+        val results = selected.mapIndexed { index, c ->
+            val future = futures[index]
             try {
                 future.get(maxOf(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)
             } catch (_: TimeoutException) {
-                timedOut = true
+                timeouts += scheduled[index]
                 future.cancel(true)
                 blocked(c, "collector timeout after ${collectorTimeoutMs}ms")
             } catch (e: ExecutionException) {
@@ -140,15 +144,17 @@ class DetectionEngine(
                 blocked(c, "collector cancelled")
             }
         }
-        if (timedOut) synchronized(lock) { recyclePending = true } // 真正换池在本函数返回后的 scan 收尾处
+        if (timeouts.isNotEmpty()) synchronized(lock) { recyclePending = true } // 真正换池在本函数返回后的 scan 收尾处
 
         val findings = results.flatMap { it.findings } + extraFindings
         val hits = rules.evaluate(findings)
         val verdict = scoreModel.score(findings, hits)
+        val coverage = ScanCoverage.summarize(expected, scheduled, results, timeouts)
         val elapsed = (System.nanoTime() - start) / 1_000_000
         return ScanReport(
             tier = tier,
             verdict = verdict,
+            coverage = coverage,
             collectorResults = results,
             degradedCollectors = results.filter { it.status != CollectorResult.Status.OK }.map { it.collector },
             elapsedMs = elapsed,

@@ -30,7 +30,7 @@
 
 ### D3. 分级纪律：首发全 C，复合才 B，矩阵后议
 
-单信号（虚拟显示器本身）首发全 C。唯一 B 路径是**复合 finding**：`shell-owned` 屏与 ADB 姿态同 scan 共现（两族信号均由 C12 采集，可就地合成）→ 一条 B 级「shell 建屏远程操控」。定性不新增机制——复用 `ScoreModel` 既有共振（同域 B+C 即定性 / 任意两条 B，`ScoreModel.kt` 2026-11-06 校准注释），两族信号在 `framework ?: category` 域键下同属 SCREEN_SHARE。任何类别的单信号升级冻结至 fp_certify 矩阵 ≥2 厂商核验后另案处理。
+单信号（虚拟显示器本身）首发全 C。唯一 B 路径是**复合 finding**：`shell-owned` 屏与 ADB 姿态同 scan 共现（两族信号均由 C12 采集，可就地合成）→ 一条 B 级「shell 建屏远程操控」。该 B 作为加权证据保留；按 2026-12-21 生效的评分策略，单条 B 加 ADB 姿态 C 不定性，只有另有不同 rule ID 且不同证据域的 B 才形成双 B 定性。任何类别的单信号升级冻结至 fp_certify 矩阵 ≥2 厂商核验后另案处理。
 
 ### D4. 实验室 ground truth：模拟器 + 真实 scrcpy 会话
 

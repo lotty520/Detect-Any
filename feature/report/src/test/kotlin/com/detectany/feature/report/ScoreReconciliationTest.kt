@@ -1,0 +1,139 @@
+package com.detectany.feature.report
+
+import com.detectany.core.engine.DetectionEngine
+import com.detectany.core.engine.ScanCoverage
+import com.detectany.core.model.Collector
+import com.detectany.core.model.CollectorId.*
+import com.detectany.core.model.CollectorResult
+import com.detectany.core.model.CollectorResult.Status
+import com.detectany.core.model.Confidence.*
+import com.detectany.core.model.Finding
+import com.detectany.core.model.Finding.Category.*
+import com.detectany.core.model.ScanInput
+import com.detectany.core.model.ScanTier
+import com.detectany.core.rules.BundledRuleSet
+import com.detectany.core.rules.RulesEngine
+import kotlinx.serialization.json.Json
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** SC-FR-003。每次展示、导出只使用同一份引擎快照。 */
+class ScoreReconciliationTest {
+    private val guard = Finding("selfguard.repackaged_signature", C7_CODE_INTEGRITY, A, REPACKAGED, null, "test")
+
+    private fun scan(
+        findings: List<Finding> = emptyList(),
+        extra: List<Finding> = emptyList(),
+        status: Status = Status.OK,
+        timeout: Boolean = false,
+    ): DetectionEngine.ScanReport {
+        val release = CountDownLatch(1)
+        val probes = listOf(C5_APP_FINGERPRINT, C7_CODE_INTEGRITY, C6_MEMORY_MAP).map { key ->
+            object : Collector {
+                override val id = key
+                override fun collect(input: ScanInput): CollectorResult {
+                    if (timeout && id == C6_MEMORY_MAP) release.await(5, TimeUnit.SECONDS)
+                    return CollectorResult(id, if (id == C6_MEMORY_MAP) status else Status.OK,
+                        findings.filter { it.collector == id })
+                }
+            }
+        }
+        val engine = DetectionEngine(probes, RulesEngine(BundledRuleSet.ruleSet),
+            collectorTimeoutMs = if (timeout) 500 else 0)
+        return try {
+            engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null), extraFindings = extra)
+        } finally {
+            release.countDown()
+            engine.shutdown()
+        }
+    }
+
+    private fun reconcile(report: DetectionEngine.ScanReport): ReportModel {
+        val v = report.verdict
+        val ui = ReportPresenter.present(report)
+        val json = ReportExporter.export(report, appVersion = "fixture", nowMs = 42)
+        val out = Json.decodeFromString(ReportExporter.ExportedReport.serializer(), json)
+        assertEquals(2, out.schemaVersion)
+        assertEquals("fixture", out.appVersion)
+        assertEquals(42L, out.exportedAtMs)
+        assertEquals(report.tier.name, ui.tier)
+        assertEquals(ui.tier, out.tier)
+        assertEquals(report.elapsedMs, ui.elapsedMs)
+        assertEquals(ui.elapsedMs, out.elapsedMs)
+        assertEquals(v.riskScore, ui.riskScore)
+        assertEquals(ui.riskScore, out.riskScore)
+        assertEquals(v.conclusive, ui.conclusive)
+        assertEquals(ui.conclusive, out.conclusive)
+        assertEquals(v.categories.map { it.name }, ui.categories)
+        assertEquals(ui.categories, out.categories)
+        assertEquals(v.antiDetectPresent, ui.antiDetectPresent)
+        assertEquals(v.frameworkScores, ui.frameworkScores)
+        assertEquals(ui.frameworkScores, out.frameworkScores)
+        assertEquals(report.degradedCollectors.map { it.name }, ui.degradedCollectors)
+        assertEquals(ui.degradedCollectors, out.degradedCollectors)
+        val coverage = report.coverage
+        assertEquals(coverage, ui.coverage)
+        assertEquals(ReportExporter.Coverage(coverage.state.name, coverage.planValid, coverage.collectors.map {
+            ReportExporter.Coverage.Entry(it.id.name, it.status.name, it.reason.name)
+        }), out.coverage)
+
+        val all = report.collectorResults.flatMap { it.findings } + report.extraFindings
+        assertEquals(all.map { it.ruleId }.distinct(), v.evidenceVector)
+        assertEquals(v.evidenceVector, out.evidenceVector)
+        val labels = mapOf(A to "STRONG", B to "MED", C to "WEAK")
+        // 样本仅有无敏感内容的固定文本和空 raw，因此可以逐字段核对。
+        assertEquals(all.map {
+            ReportModel.FindingView(it.ruleId, it.collector.name, labels.getValue(it.confidence),
+                it.category.name, it.framework, it.detail, it.raw)
+        }, ui.findings)
+        assertEquals(all.map {
+            ReportExporter.ExportedReport.ExportedFinding(it.ruleId, it.collector.name, it.confidence.name,
+                it.category.name, it.framework, it.detail, it.raw)
+        }, out.findings)
+        return ui
+    }
+
+    @Test fun timeoutPreservesIndependentGuardAndSuppressesDelta() {
+        val full = scan(extra = listOf(guard))
+        val partial = scan(extra = listOf(guard), timeout = true)
+        assertEquals(ScanCoverage.State.COMPLETE, full.coverage.state)
+        assertEquals(ScanCoverage.State.INCOMPLETE, partial.coverage.state)
+        assertEquals(ScanCoverage.Reason.TIMEOUT, partial.coverage.collectors.single { it.id == C6_MEMORY_MAP }.reason)
+        assertEquals(full.verdict, partial.verdict)
+        assertEquals(mapOf("REPACKAGED" to 58), partial.verdict.frameworkScores)
+        assertEquals(50, partial.verdict.riskScore)
+        assertTrue(partial.verdict.conclusive)
+        val before = reconcile(full)
+        val after = reconcile(partial)
+        assertEquals(listOf(guard.ruleId), after.findings.map { it.ruleId })
+        assertNull(after.emptyState)
+        assertEquals<ScanComparison>(ScanComparison.Unavailable.PARTIAL_SCAN, ScanComparison.compare(before, after))
+    }
+
+    @Test fun allObservationsSurviveDistinctEvidenceVector() {
+        val manager = Finding("app.magisk", C5_APP_FINGERPRINT, B, ROOT_USERSPACE, "magisk", "test")
+        val weak = Finding("app.hma", C5_APP_FINGERPRINT, C, ANTI_DETECT_PRESENT, "hma", "test")
+        val ui = reconcile(scan(listOf(manager, manager, weak), listOf(guard)))
+        assertEquals(4, ui.findings.size)
+        assertTrue(ui.antiDetectPresent)
+        assertEquals(27, ui.frameworkScores["magisk"]) // 同一五元组只计 15 + 一次规则加分 12
+    }
+
+    @Test fun emptyScansKeepTheirOwnCoverage() {
+        for ((status, state) in listOf(
+            Status.OK to ScanCoverage.State.COMPLETE,
+            Status.DEGRADED to ScanCoverage.State.LIMITED,
+            Status.BLOCKED to ScanCoverage.State.INCOMPLETE,
+        )) {
+            val ui = reconcile(scan(status = status))
+            assertEquals(state, ui.emptyState)
+            assertEquals(0, ui.riskScore)
+            assertEquals(false, ui.conclusive)
+            assertTrue(ui.categories.isEmpty() && ui.findings.isEmpty() && ui.frameworkScores.isEmpty())
+        }
+    }
+}

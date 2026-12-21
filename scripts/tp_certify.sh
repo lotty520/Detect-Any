@@ -33,20 +33,9 @@ echo "device: $MODEL  $(date '+%F %T')"
 $A install -r -t "$APK" >/dev/null 2>&1 || { echo "ENV-ERROR: 主包安装失败"; exit 3; }
 $A install -r -t "$TESTAPK" >/dev/null 2>&1 || { echo "ENV-ERROR: 测试包安装失败"; exit 3; }
 
-REPORT=""
-for attempt in 1 2; do
-  $A shell am force-stop $PKG 2>/dev/null
-  $A logcat -c 2>/dev/null
-  $A shell am instrument -w -e class com.detectany.app.ReportUiSmokeTest#orchestratorFullScanRunsCleanOnEmulator \
-    $PKG.test/androidx.test.runner.AndroidJUnitRunner >/dev/null 2>&1
-  REPORT=$($A logcat -d 2>/dev/null | grep "SCAN-REPORT" | tail -1 | sed 's/^.*SCAN-REPORT: //' | tr -d '\r')
-  [ -n "$REPORT" ] && break
-done
-[ -n "$REPORT" ] || { echo "ENV-ERROR: 扫描报告未生成"; exit 3; }
-
-SCORE=$(echo "$REPORT" | grep -oE 'score=[0-9]+' | cut -d= -f2)
-CONCL=$(echo "$REPORT" | grep -oE 'conclusive=(true|false)' | cut -d= -f2)
-FINDINGS=$(echo "$REPORT" | sed 's/.*findings=[0-9]* //' | sed 's/\[[^]]*\]//g')
+source scripts/certify_scan.sh || exit 3
+REPORT=$(certify_l2_scan "${SERIAL}" "${PKG}") || exit 3
+read -r SCORE CONCL FINDINGS <<< "${REPORT}"
 echo "  score=$SCORE conclusive=$CONCL findings=$(echo "$FINDINGS" | tr ';' '\n' | grep -c . || true)"
 echo "$FINDINGS" | tr ';' '\n' | sed 's/^ *//' | grep -v '^$' | sed 's/^/    /'
 

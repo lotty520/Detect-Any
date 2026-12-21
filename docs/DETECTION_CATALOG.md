@@ -245,16 +245,45 @@
 
 ---
 
-## 十、评分模型（2026-11-06 校准）
+## 十、评分模型（2026-12-18 主机回放）
 
-| 规则 | 说明 |
-|---|---|
-| **A 级** | 单条命中即可定性（conclusive） |
-| **B 级** | **任意域两条 B 共振即可定性**（2026-11-06 校准，原同域限制已放宽） |
-| **B + C** | 同域一 B + 一 C 共振定性 |
-| **C 级** | 仅加权，永不单独定性 |
-| **anti_detect** | 权重 ×1.5（隐藏栈风险高于普通 root） |
-| 定性门槛 | conclusive → riskScore ≥ 50 |
+### 当前产品行为
+
+`ScoreModel.score` 把每条发现的权重累加到框架域，缺少框架时用分类名。反检测类先将单条权重乘 1.5 并向零取整。每条规则只加分一次，加到规则自身的框架、分类或 generic 域。前缀越长越优先，同长时先选框架规则，再按声明顺序选择。
+
+| 内置规则样例 | 发现基础分 | 命中规则和加分 | 最终域权重 | 总分 |
+|---|---|---|---|---:|
+| app.ksunext(B) | ksunext 15 | rule.ksunext +12 | ksunext 27 | 10 |
+| 两条不同的 path.ksu.*(C) | ksu 10 | rule.ksu +14 | ksu 24 | 8 |
+| mount.fstype_cross.fixture(B) | ROOT_KERNEL 15 | rule.susfs +16 | ROOT_KERNEL 15、susfs 16 | 14 |
+| mount.too_clean(B) | ANTI_DETECT_PRESENT 22 | rule.anti_detect +16 | ANTI_DETECT_PRESENT 38 | 12 |
+
+A/B/C 基础权重为 40/15/5。各域权重分别开方再求和，截去小数后乘 2。默认已定性限制在 50–100 分，未定性限制在 0–49 分。当前生产评分先按同轮五元组去重，定性由以下任一条件触发；规则加分本身不触发定性。
+
+- 至少一个 A，或两个不同 rule ID 且证据域不同的 B。证据域是非空白 framework；缺失或空白时使用 category。framework 域和 category 域分开比较。
+- SIM 组 `sim.all_absent`、电池组 `battery.framework_only` / `battery.zero_temperature` / `battery.level_without_voltage`、传感器组 `emulator.sensors_absent` 必须各有至少一条 C。节律 B（`emulator.sensor_constant`）不在清单内。
+
+证据向量按 ID 去重。原始报告仍保留每条观测；评分视图按 collector、ruleId、confidence、category、framework 五元组去重，空白 framework 等同缺失。不同键即使共用 ID 仍分别计基础权重，但一个 ID 不能构成独立双 B。
+
+### 固定样本对照
+
+下表用固定 L2 输入，关闭规则加分。当前生产评分与对照均按采集器、规则 ID、等级、分类、框架五元组保留第一条。生产只接受单 A、不同 ID 且不同类型证据域的双 B，或 SIM、电池、传感器三个指定子系统各至少一条清单内 C。相同 ID 的来源或等级冲突单独标出。**粗体**表示已定性。
+
+| 输入 | 2026-12-18 旧版 | 仅去重 | 当前生产 |
+|---|---:|---:|---:|
+| 同一 app.magisk(B) 两次 | **50** | 6 | 6 |
+| 同一 sim.all_absent(C) 三次 | **50** | 4 | 4 |
+| KSU 行为与管理器，同域双 B | **50** | **50** | 10 |
+| Magisk 管理器 B 和同域路径 C | **50** | **50** | 8 |
+| C5 同时发现 KSU 和 Magisk，跨域双 B | **50** | **50** | **50** |
+| 跨域 B+C，含 C12 复合 B 与 ADB C 的两条输入 | 12 | 12 | 12 |
+| 三项电池 C | **50** | **50** | 6 |
+| 无 SIM 加两项电池 C | **50** | **50** | 10 |
+| 无 SIM、电池异常、传感器缺失各一项 C | **50** | **50** | **50** |
+| 无 SIM、电池异常和传感器节律 B | 16 | 16 | 16 |
+| 无电话硬件、传感器缺失、电压缺失 | 10 | 10 | 10 |
+
+在仓库根目录运行 `./gradlew --offline :core:rules:test :core:engine:test :feature:report:test`。逐例输入、域权重和三列结果可在 `core/engine/build/test-results/test/TEST-*.xml` 的 `ScorePolicyReplayTest` 标准输出中复核。第三列调用生产 `ScoreModel`；中间列为冻结的仅去重对照。旧版报告保留其历史结论，不按当前口径重写。
 
 
 ## C9 动态插桩检测（Frida 四防线，2026-11-10 补录——此前目录缺失该域）
@@ -323,7 +352,7 @@
 
 | 检测项 | 说明 | 置信 |
 |---|---|---|
-| screenshare.virtual_display_shell_control ★ | 自身位于 **shell 建屏**（name="scrcpy"，owner uid 2000）且 ADB 姿态共现——复合信号（两族独立信号，非单信号定级）；定性走 ScoreModel 同域 B+C 共振 | **B** |
+| screenshare.virtual_display_shell_control ★ | 自身位于 **shell 建屏**（name="scrcpy"，owner uid 2000）且 ADB 姿态共现——复合信号（两族独立信号，非单信号定级）；该 B 归入 scrcpy，ADB 姿态 C 归入 REMOTE_CONTROL，仅这两条不能定性 | **B** |
 | screenshare.virtual_display_posture ★ | 自身位于非默认显示器（非 legit-cast-oem 类）——weight-only；矩阵核验前不升 | C |
 | screenshare.virtual_display_observed ★ | 存在非默认显示器（本 app 不在其上）；shell-owned 类同样适用（rename 免疫面：socket A 级在 Enforcing API35 门控不可达时的兜底向量） | C |
 

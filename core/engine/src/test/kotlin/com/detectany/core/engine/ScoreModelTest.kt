@@ -34,7 +34,7 @@ class ScoreModelTest {
     }
 
     @Test
-    fun twoBInSameFrameworkResonate() {
+    fun twoBInSameFrameworkDoNotResonate() {
         val v = model.score(
             listOf(
                 f("behavior.ksu_supercall", Confidence.B, "ksu"),
@@ -42,12 +42,13 @@ class ScoreModelTest {
             ),
             emptyList(),
         )
-        assertTrue(v.conclusive)
+        assertFalse(v.conclusive)
+        assertEquals(10, v.riskScore)
         assertTrue(v.frameworkScores.containsKey("ksu"))
     }
 
     @Test
-    fun bPlusCInSameFrameworkResonate() {
+    fun bPlusCInSameFrameworkDoesNotResonate() {
         val v = model.score(
             listOf(
                 f("app.magisk", Confidence.B, "magisk"),
@@ -55,7 +56,8 @@ class ScoreModelTest {
             ),
             emptyList(),
         )
-        assertTrue(v.conclusive)
+        assertFalse(v.conclusive)
+        assertEquals(8, v.riskScore)
     }
 
     @Test
@@ -70,7 +72,7 @@ class ScoreModelTest {
 
     @Test
     fun crossDomainTwoBsResonate() {
-        // 2026-11-06 校准：跨域双 B 也共振（真机教训：APatch B + zygiskdetect B 曾误判未定性）
+        // SC-FR-005：不同 ruleId、不同框架域的双 B 定性。
         val v = model.score(
             listOf(
                 f("behavior.ksu_supercall", Confidence.B, "ksu"),
@@ -95,6 +97,64 @@ class ScoreModelTest {
         assertTrue(v.riskScore >= 50)
     }
 
+    @Test fun sameRuleIdCannotFormIndependentBPair() {
+        val v = model.score(listOf(
+            Finding("app.ksu", CollectorId.C5_APP_FINGERPRINT, Confidence.B, Finding.Category.ROOT_KERNEL, "ksu", "one"),
+            Finding("app.ksu", CollectorId.C8_BEHAVIOR, Confidence.B, Finding.Category.ROOT_KERNEL, "other", "two"),
+        ), emptyList())
+        assertFalse(v.conclusive)
+        assertEquals(14, v.riskScore)
+        assertEquals(listOf("app.ksu"), v.evidenceVector)
+    }
+
+    @Test fun sameIdDifferentConfidenceKeepsBothWeightsButCannotResonate() {
+        val v = model.score(listOf(
+            f("app.ksu", Confidence.B, "ksu"),
+            f("app.ksu", Confidence.C, "other"),
+        ), emptyList())
+        assertFalse(v.conclusive)
+        assertEquals(12, v.riskScore)
+        assertEquals(listOf("app.ksu"), v.evidenceVector)
+    }
+
+    @Test fun blankFrameworksUseTypedCategoryDomains() {
+        val sameCategory = model.score(listOf(
+            f("fixture.one", Confidence.B, null, Finding.Category.ROOT_KERNEL),
+            f("fixture.two", Confidence.B, "  ", Finding.Category.ROOT_KERNEL),
+        ), emptyList())
+        assertFalse(sameCategory.conclusive)
+        val frameworkAndSameNamedCategory = model.score(listOf(
+            f("fixture.framework", Confidence.B, "ROOT_KERNEL", Finding.Category.HOOK),
+            f("fixture.category", Confidence.B, null, Finding.Category.ROOT_KERNEL),
+        ), emptyList())
+        assertTrue(frameworkAndSameNamedCategory.conclusive)
+    }
+
+    @Test fun duplicateFiveTupleCountsOnceButRetainsIndependentDifferentRuleBonuses() {
+        val original = f("app.magisk", Confidence.B, "magisk", Finding.Category.ROOT_USERSPACE)
+        val duplicate = original.copy(detail = "different", raw = mapOf("n" to "2"))
+        val rule = com.detectany.core.rules.RuleHit(
+            rule = com.detectany.core.rules.RuleSet.RuleDef("rule.magisk", framework = "magisk", matchRuleIdPrefixes = listOf("app.magisk"), weight = 12),
+            matchedFindingRuleIds = listOf("app.magisk"),
+        )
+        val v = model.score(listOf(original, duplicate), listOf(rule, rule))
+        assertEquals(27, v.frameworkScores["magisk"])
+        assertEquals(10, v.riskScore)
+        assertFalse(v.conclusive)
+        assertEquals(listOf("app.magisk"), v.evidenceVector)
+    }
+
+    @Test fun differentRuleIdsAddTheirOwnBonusesAndRepeatedRuleAddsOnce() {
+        fun hit(id: String, weight: Int, findingId: String) = com.detectany.core.rules.RuleHit(
+            rule = com.detectany.core.rules.RuleSet.RuleDef(id, framework = "ksu", matchRuleIdPrefixes = listOf(findingId), weight = weight),
+            matchedFindingRuleIds = listOf(findingId),
+        )
+        val input = listOf(f("path.ksu.one", Confidence.C, "ksu"), f("path.ksu.two", Confidence.C, "ksu"))
+        val v = model.score(input, listOf(hit("rule.one", 3, input[0].ruleId), hit("rule.one", 3, input[0].ruleId), hit("rule.two", 4, input[1].ruleId)))
+        assertEquals(17, v.frameworkScores["ksu"]) // 2 × C5 + rule.one 3 + rule.two 4
+        assertFalse(v.conclusive)
+    }
+
     @Test
     fun antiDetectWeightsHigherThanPlainRoot() {
         val plain = model.score(listOf(f("x", Confidence.B, "magisk")), emptyList())
@@ -113,8 +173,27 @@ class ScoreModelTest {
             f("battery.zero_temperature", Confidence.C, cat = Finding.Category.VIRTUAL_ENV),
         )
         val v = ScoreModel().score(findings, emptyList())
-        assertTrue(v.conclusive, "三子系统 C 合围应定性")
-        assertTrue(v.riskScore >= 50)
+        assertFalse(v.conclusive, "SIM + 电池仍缺传感器子系统")
+        assertEquals(10, v.riskScore)
+    }
+
+    @Test fun cloudPhoneRequiresAllThreeSubsystemsAndCConfidence() {
+        val findings = listOf(
+            f("sim.all_absent", Confidence.C, cat = Finding.Category.SIM_ANOMALY),
+            f("battery.framework_only", Confidence.C, cat = Finding.Category.VIRTUAL_ENV),
+            f("emulator.sensors_absent", Confidence.C, cat = Finding.Category.EMULATOR),
+        )
+        assertTrue(model.score(findings, emptyList()).conclusive)
+        assertFalse(model.score(findings.map { if (it.ruleId == "emulator.sensors_absent") it.copy(confidence = Confidence.B) else it }, emptyList()).conclusive)
+        assertTrue(model.score(findings, emptyList()).riskScore >= 50)
+        for (batteryId in listOf("battery.framework_only", "battery.zero_temperature", "battery.level_without_voltage")) {
+            val replaced = findings.map { if (it.category == Finding.Category.VIRTUAL_ENV) it.copy(ruleId = batteryId) else it }
+            assertTrue(model.score(replaced, emptyList()).conclusive, batteryId)
+        }
+        val prefixOnly = findings.map { if (it.ruleId == "emulator.sensors_absent") it.copy(ruleId = "emulator.sensors_absent.extra") else it }
+        assertFalse(model.score(prefixOnly, emptyList()).conclusive)
+        val duplicateBattery = listOf(findings[0], findings[1], findings[1].copy(detail = "duplicate"), findings[2])
+        assertTrue(model.score(duplicateBattery, emptyList()).conclusive)
     }
 
     @Test

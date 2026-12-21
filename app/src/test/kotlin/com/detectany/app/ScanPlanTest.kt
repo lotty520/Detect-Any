@@ -1,0 +1,40 @@
+package com.detectany.app
+
+import com.detectany.core.engine.DetectionEngine
+import com.detectany.core.engine.ScanCoverage
+import com.detectany.core.model.*
+import com.detectany.core.rules.BundledRuleSet
+import com.detectany.core.rules.RulesEngine
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ScanPlanTest {
+    @Test fun productPlanIsIndependentOfRegistrations() {
+        val ids = CollectorId.entries
+        val full = ids.take(12)
+        assertEquals(setOf(ids[0], ids[2]), ScanOrchestrator.expectedCollectors(ScanTier.L1))
+        assertEquals(full.toSet(), ScanOrchestrator.expectedCollectors(ScanTier.L2))
+        assertEquals(ids.toSet(), ScanOrchestrator.expectedCollectors(ScanTier.L3))
+        val engine = DetectionEngine(
+            full.map { key -> object : Collector {
+                override val id = key
+                override fun collect(input: ScanInput) = CollectorResult(id, CollectorResult.Status.OK)
+            } },
+            RulesEngine(BundledRuleSet.ruleSet),
+            expectedCollectors = ScanOrchestrator.Companion::expectedCollectors,
+        )
+        try {
+            for (tier in ScanTier.entries) {
+                val coverage = engine.scan(ScanInput(tier, 35, 35, null, null), tier).coverage
+                assertEquals(ScanOrchestrator.expectedCollectors(tier), coverage.collectors.map { it.id }.toSet())
+                if (tier == ScanTier.L3) {
+                    assertEquals(13, coverage.collectors.size)
+                    assertEquals(ScanCoverage.Status.MISSING, coverage.collectors.last().status)
+                    assertEquals(ScanCoverage.State.INCOMPLETE, coverage.state)
+                } else assertEquals(ScanCoverage.State.COMPLETE, coverage.state)
+            }
+        } finally {
+            engine.shutdown()
+        }
+    }
+}

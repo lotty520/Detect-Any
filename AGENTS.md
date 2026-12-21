@@ -247,7 +247,7 @@ Versioned, ed25519-signed, hot-updatable. Current: **v19**.
 ## Known Limitations (documented, not bugs)
 
 - **KPM (Kernel Patch Module)**: Not detectable from userspace
-- **Cloud phones (real-peripheral passthrough)**: 高端云手机直通真实传感器/电池时客户端仅剩单点信号；虚拟外设形态可由 C 级合围共振定性（sensor rhythm B + battery cross-layer + SIM absent，引擎规则 ≥3 即定性）；真实硬件直通仍需服务端
+- **Cloud phones (real-peripheral passthrough)**: 高端云手机直通真实传感器/电池时客户端仅剩单点信号；云手机例外要求 `sim.all_absent` C、电池指定 C、`emulator.sensors_absent` C 三组同时存在，传感器节律 B 不能替代传感器缺失；真实硬件直通仍需服务端
 - **Deep hiding (susfs + manager uninstall)**: ✅ 已穿透（v5/v6，P8 实证）——verified boot 矛盾（A）+ zygisk 残留属性（B）双信号；残余边界：自定义 resetprop 全擦除 profile 只剩行为面
 - **EasyClick custom packages**: Random package names defeat signature scanning
 - **NeoZygisk ≥10-30**: ptrace residue being neutralized

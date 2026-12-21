@@ -23,15 +23,27 @@
     <string name="stat_signals">90+ signals</string>
     <string name="browse_capabilities">Browse capabilities</string>
     <string name="hiding_stack">⚠ Hiding stack detected (anti-detection module active)</string>
-    <string name="scan_meta">%1$s · %2$dms · %3$d collector(s) degraded</string>
+    <string name="scan_meta">%1$dms</string>
     <string name="framework_hits">Framework Hits</string>
     <string name="view_findings">View %1$d findings</string>
-    <string name="clean_no_findings">✓ Clean: no findings</string>
+    <string name="clean_no_findings">No findings in this scan</string>
+    <string name="limited_empty">No findings in the checks performed. Some checks were limited.</string>
+    <string name="incomplete_empty">Scan incomplete. Risks cannot be ruled out. Try scanning again.</string>
+    <string name="coverage_complete">All scheduled checks completed</string>
+    <string name="coverage_limited">Some checks were limited. See Capabilities for details.</string>
+    <string name="coverage_incomplete">Scan incomplete. Findings shown are partial. Try scanning again.</string>
+    <string name="scan_failed">Scan failed. Try scanning again.</string>
+    <string name="filter_empty">No findings match this filter</string>
+    <string name="status_missing">Missing</string>
+    <string name="status_invalid">Invalid</string>
+    <string name="delta_scope">No comparison available. The scan scope changed.</string>
+    <string name="delta_partial">Cannot compare results because coverage was limited or incomplete.</string>
+    <string name="delta_unknown">Cannot compare results because a finding source could not be verified.</string>
     <string name="delta_vs_last">vs last</string>
     <string name="delta_no_change">no change</string>
     <string name="delta_new">New: %1$s</string>
-    <string name="delta_gone">Gone: %1$s</string>
-    <string name="delta_stable">No environment change</string>
+    <string name="delta_gone">Not detected this time: %1$s</string>
+    <string name="delta_stable">Same detected frameworks</string>
 
     <!-- Shared components -->
     <string name="risk_score">Risk Score</string>
@@ -53,7 +65,7 @@
     <!-- Capabilities screen -->
     <string name="modules_empty_title">No capability data yet</string>
     <string name="modules_empty_hint">Run a scan from the Scan tab first</string>
-    <string name="modules_summary">%1$d domains · %2$d OK · %3$d degraded · %4$d blocked</string>
+    <string name="modules_summary">%1$d collectors · %2$d OK · %3$d limited · %4$d unfinished</string>
     <string name="modules_total_ms">Total %1$dms</string>
     <string name="modules_none">none</string>
     <string name="modules_error">  Error: %1$s</string>

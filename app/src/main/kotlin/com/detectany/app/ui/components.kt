@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.detectany.app.R
+import com.detectany.core.engine.ScanCoverage
+import com.detectany.feature.report.ReportModel
 import com.detectany.app.ui.theme.LocalSeverityColors
 import com.detectany.app.ui.theme.MonoEmphasis
 import com.detectany.app.ui.theme.SeverityColors
@@ -58,9 +60,9 @@ fun scoreColor(score: Int): Color = with(severityColors()) {
  * 任何字体缩放下不裁切；caption 走正常 sp 缩放，≥12sp）。
  */
 @Composable
-fun ScoreGauge(score: Int, conclusive: Boolean, modifier: Modifier = Modifier) {
+fun ScoreGauge(score: Int, conclusive: Boolean, partial: Boolean, modifier: Modifier = Modifier) {
     val animated by animateIntAsState(score, animationSpec = tween(700), label = "score")
-    val color = scoreColor(score)
+    val color = if (partial && score < 40) severityColors().warning else scoreColor(score)
     val track = MaterialTheme.colorScheme.surfaceVariant
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -108,18 +110,18 @@ fun ScoreGauge(score: Int, conclusive: Boolean, modifier: Modifier = Modifier) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        VerdictBadge(conclusive)
+        VerdictBadge(conclusive, partial)
     }
 }
 
 /** 判定徽标（软底色样式：明暗主题均保证对比度）。 */
 @Composable
-fun VerdictBadge(conclusive: Boolean, modifier: Modifier = Modifier) {
+fun VerdictBadge(conclusive: Boolean, partial: Boolean, modifier: Modifier = Modifier) {
     val sev = severityColors()
     val (color, text) = if (conclusive) {
         sev.critical to stringResource(R.string.verdict_detected)
     } else {
-        sev.clean to stringResource(R.string.verdict_inconclusive)
+        (if (partial) sev.warning else sev.clean) to stringResource(R.string.verdict_inconclusive)
     }
     Text(
         text,
@@ -151,6 +153,27 @@ fun ConfidenceBadge(label: String, modifier: Modifier = Modifier) {
     )
 }
 
+@Composable
+internal fun CoverageNotice(model: ReportModel, modifier: Modifier = Modifier) {
+    val state = model.coverage.state
+    val label = when (model.emptyState) {
+        ScanCoverage.State.COMPLETE -> R.string.clean_no_findings
+        ScanCoverage.State.LIMITED -> R.string.limited_empty
+        ScanCoverage.State.INCOMPLETE -> R.string.incomplete_empty
+        null -> when (state) {
+            ScanCoverage.State.COMPLETE -> R.string.coverage_complete
+            ScanCoverage.State.LIMITED -> R.string.coverage_limited
+            ScanCoverage.State.INCOMPLETE -> R.string.coverage_incomplete
+        }
+    }
+    Text(
+        "${model.tier} · ${stringResource(label)}",
+        modifier = modifier,
+        style = MaterialTheme.typography.titleSmall,
+        color = if (state == ScanCoverage.State.COMPLETE) MaterialTheme.colorScheme.onSurface else severityColors().warning,
+    )
+}
+
 /** 采集器状态徽标（软底色）。 */
 @Composable
 fun StatusChip(status: String, modifier: Modifier = Modifier) {
@@ -158,6 +181,8 @@ fun StatusChip(status: String, modifier: Modifier = Modifier) {
     val (color, label) = when (status) {
         "OK" -> sev.clean to "OK"
         "DEGRADED" -> sev.warning to stringResource(R.string.status_degraded)
+        "MISSING" -> sev.critical to stringResource(R.string.status_missing)
+        "INVALID" -> sev.critical to stringResource(R.string.status_invalid)
         else -> sev.critical to stringResource(R.string.status_blocked)
     }
     Text(

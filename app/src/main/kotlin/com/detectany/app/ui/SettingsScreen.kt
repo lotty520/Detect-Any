@@ -52,6 +52,7 @@ fun SettingsScreen(controller: ScanController) {
         SettingsCard(stringResource(R.string.settings_data)) {
             OutlinedButton(
                 onClick = { feedback = controller.exportReport(context) },
+                enabled = controller.rawReport != null,
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
             ) {

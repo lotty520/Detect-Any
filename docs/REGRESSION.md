@@ -3,6 +3,69 @@
 > **FP 核准**：探针/特征库改动须过 `scripts/fp_certify.sh`（机型基线在 `scripts/baselines/`）——方法论见 [FP_CERTIFICATION.md](FP_CERTIFICATION.md)。
 > **TP 核准**：对抗组设备须过 `scripts/tp_certify.sh`（检出面 profile 在 `scripts/tp-profiles/`，P8 范例已入库）——mustHit 缺失 = 检出面退化告警。
 
+## 2026-12-18 评分一致性回放
+
+### 主机验收（SC-FR-001 至 SC-FR-003、SC-NFR-001）
+
+- 执行 `./gradlew --offline :core:rules:test :core:engine:test :feature:report:test --rerun-tasks`，规则 2、引擎 40、报告 15，共 57 项通过（含新增 15 项），0 失败、0 跳过。`openspec validate scoring-consistency --strict` 通过。
+- 15 组固定输入完成当前、去重、跨域候选三列回放，各组全部排列和重复执行结果一致。核对 `docs/DETECTION_CATALOG.md` 第十节的 11 行对照与测试 XML 一致，未发现注入的敏感标记。受控超时前后，自保护 A 的域权重均为 58，总分均为 50，已定性。未完成轮无趋势。
+- 现行代码仍允许重复条目参与定性、同域双 B、同域 B+C 和按清单条数达到云手机条件。候选在去重后要求不同 ID 且不同域的双 B，或三类指定 C 齐全。差异是测试对照，未启用生产变更。本轮没有改动 App、采集器、规则、特征库或核准基线。
+
+### 四轮真机摘要（SC-FR-003）
+
+数据来自下方「扫描完整性」同日记录。三台设备使用同一对 Debug 0.4.3（versionCode 7）主包和测试包，均为测试框架运行的 L2。每轮 11/12 OK，仅 C4_ENDPOINT 因 PLATFORM_LIMIT 降级，均符合核准样本条件。有效扫描仍可能未通过设备基线。
+
+| 时间 | 设备与场景 | 有效性 | 分数 | 定性 | 发现数 | 核准及退出码 |
+| --- | --- | --- | ---: | --- | ---: | --- |
+| 17:53 | Redmi 13C 5G，API 35 | 有效受限 | 36 | 否 | 8 | FP 通过，0 |
+| 17:57 | Pixel 4，API 33，第三方无障碍服务开启 | 有效受限 | 34 | 否 | 4 | FP 基线外 1 条，1 |
+| 18:07 | Pixel 4，API 33，卸载后 | 有效受限 | 32 | 否 | 3 | FP 通过，0 |
+| 18:11 | Pixel 8，API 36，对抗组 | 有效受限 | 84 | 是 | 10 | TP 必检项 5/5，0 |
+
+同机同覆盖的 Pixel 4 两轮少一项 C，分数降低 2 分。此差值只描述该组输入。Redmi 首次安装失败（退出 3）无 L2 报告，未进入表中。模拟器数据、正常启动的扫描和离线构造样本均分开记录。
+
+这些历史日志未逐项保留采集器、框架、分类、实际规则集及生效特征库版本，缺失字段保持未知。表中仅核对原始摘要，无法逐域复算或推断候选策略的真机得分。下次采样应同时记录构建标识、评分口径、规则集及特征库版本，保留脱敏的完整评分输入。
+
+### 变更生产口径前的复测清单
+
+- 回放单 A、单 B、重复证据、同 ID 异源或异级，核对原始观测数、入分条数与去重后的证据向量。
+- 复核 KSU 同域双 B、Magisk 同域 B+C、同采集器跨框架、C12 复合 B 加 ADB C。分开比较同域定性变化与域权重变化。
+- 区分三项电池、SIM 加两项电池、三类独立 C、节律 B 和无电话硬件。检查合法平板及无 SIM 设备的结果。
+- 重跑自保护 A 加其他采集器超时、三类空态和 v2 导出。采集不完整时禁止产生风险下降趋势。
+- 如果调整分级，须用新包重新验证干净模拟器、全矩阵干净真机和已建档对抗机，按覆盖条件分列，旧成绩不得代替新策略核准。
+
+## 2026-12-21 生效评分策略核验
+
+- 主机全量命令 `./gradlew test :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:verify16kAlignment` 通过：439 项 host 测试，0 失败、0 跳过；Debug 主包与 AndroidTest 包均构建成功；Lint 0 error；两个 APK 均通过 16KB 对齐。另以 `./gradlew --offline :core:rules:test :core:engine:test :feature:report:test --rerun-tasks` 对评分相关模块全量重跑通过。`openspec validate scoring-consistency --strict` 通过。
+- 验收构建为 Debug versionCode 7，BundledRuleSet v1、签名库 v19。`app-debug.apk` SHA-256 `d7d997c78bec0bd0cf83d6b6cf42d19602c9c82438998566a22297d44fc06097`；`app-debug-androidTest.apk` SHA-256 `1788b7bc0b1782cf5e8a6db9de6e5b944aa08b166b42825c32b1a8b6fc8a8d13`。
+- 干净模拟器 `detectany_demo`（API 35，Google APIs arm64）connected suite：29 项，0 失败，1 项因没有 scrcpy 会话按条件跳过。正常启动 L2 用时 3805 ms，78 分、已定性、9 条发现；界面提示覆盖受限。另一次测试框架 L2 为 92 分、10 条发现，11/12 OK，仅 C4 `PLATFORM_LIMIT`。正常启动的威胁页为 8 threats / 9 findings，与 2026-12-17 正常启动 78 分 / 9 条记录一致；未新增 HOOK、ROOT 或 INSTRUMENTATION 发现，评分未升。模拟器测试期间另有一轮受负载 L2 到达 10 秒截止（7 项 BLOCKED），按无效受限轮处理，不计作核准结果。
+- Pixel 4（API 33）同版 `scripts/fp_certify.sh`：L1 通过，L2 仅 C4 `PLATFORM_LIMIT`，32 分 / 3 条 / 未定性，均匹配现有 Pixel 4 基线，退出 0。Pixel 4 connected suite 中 `ScanCoverageDeviceTest.coverageAcrossPagesAndRecovery` 因设备锁屏、UIAutomator 只看到锁屏通知而失败；另有 1 项按条件跳过，其余 27 项通过。测试运行期间模拟器侧测试全部通过，真机 FP 入口不依赖 UI，已单独有效核准。
+- Redmi 13C 5G（API 35，`23124RN87C`）同版 `scripts/fp_certify.sh`：L1 通过，L2 仅 C4 `PLATFORM_LIMIT`，36 分 / 8 条 / 未定性；六条 HyperOS overlay C、`automation.instrumented(B)` 和 `screenshare.adb_enabled(C)` 全匹配已有基线，0 条 A、0 条基线外，退出 0。首次脚本执行在主包安装阶段暂报环境错误；直接安装成功后重跑完整脚本通过。
+- Pixel 8 对抗机（API 36）同版 `scripts/tp_certify.sh` 通过：L2 仅 C4 `PLATFORM_LIMIT`，84 分、已定性、10 条发现；`prop.verified_boot_lie(A)`、`app.sukisu(B)`、`app.apatch(B)`、`prop.zygisk_denylists(B)`、`app.hma(C)` 五个必检锚点全部命中，退出 0。扫描由测试框架运行，含 `automation.instrumented(B)`。与旧记录相比无锚点退化，分数相同。
+- `2607DRA18C`（Redmi Note 17 Pro / HyperOS / API 36）**本轮设备缺失，待补测**。未执行新版 FP 核准，无本轮分数或退出码。已建档的 3 台干净真机中，Pixel 4 和 `23124RN87C` 已通过，全矩阵核准尚未完成。
+
+## 2026-12-18 扫描完整性
+
+- 核准时连同设备、构建、分值、档位和命中记录覆盖状态及原因。完整和仅 C4 平台受限的 L2 样本分列。退出 3 的轮次单列，排查设备与测试包后重测，不能当作漏报或干净样本。
+- 离线回放 `/bin/bash scripts/test_certify_scan.sh` 在 Bash 3.2.57 通过 38 个用例（FP、TP 各 19）。覆盖无效样本拒绝、有效报告的原门槛及新机引导。没有改动设备基线。
+- `./gradlew test :app:assembleDebug :app:lintDebug :app:verify16kAlignment` 通过（主机测试 417 次，0 跳过、0 失败，Lint 0 错误、37 警告）。`openspec validate scan-completeness --strict` 通过。未修改探针、评分规则、权限、特征库和基线。
+- 干净模拟器 `detectany_demo`（API 35 arm64，3 GB，只读、无快照）执行 `./gradlew :app:connectedDebugAndroidTest`，28 项通过，0 失败，1 项因无 scrcpy 虚拟屏会话按条件跳过。以下为 `ScanCoverageDeviceTest.realTierPlans` 同机各一轮引擎耗时，非性能基线。
+
+| 档位 | 耗时 | 覆盖 | OK / 预期 | 受限项 |
+| --- | ---: | --- | ---: | --- |
+| L1 | 2 ms | COMPLETE | 2 / 2 | 无 |
+| L2 | 602 ms | LIMITED | 11 / 12 | C4 PLATFORM_LIMIT |
+| L3 | 1871 ms | LIMITED | 11 / 13 | C4 PLATFORM_LIMIT、C13 DEGRADED |
+
+- 同机受控 L2 从完整轮切换到 C4 受限且 C6/C7/C9 超时（测试预算 800 ms）。扫描、威胁和能力页提示未完成，导出为 INCOMPLETE 且有 3 项 TIMEOUT。恢复首轮仍不可比，再完成一轮后恢复对比。对应离线样本在两套脚本中均退出 3。
+- 用同版主包与测试包在模拟器单独执行 `certify_l2_scan`，L2 仅 C4 PLATFORM_LIMIT，92 分、已定性、10 条发现，报告校验退出 0。该结果只验证报告读取。
+- 真机沿用以上 Debug 0.4.3（versionCode 7），主包与测试包的 SHA-256 前 16 位分别为 `3ee7b29e596f32bd`、`1788b7bc0b1782cf`。
+- Redmi 13C 5G（`23124RN87C`，API 35）首次运行 `scripts/fp_certify.sh`，L1 六项通过，主包安装成功，测试包安装被系统取消（`INSTALL_FAILED_USER_RESTRICTED`）。脚本退出 3，未产生 L2 样本，不计入核准。
+- 同一台 Redmi 17:53 重跑 `scripts/fp_certify.sh`，L1 六项通过，L2 为 LIMITED（11/12 OK，仅 C4_ENDPOINT 因 PLATFORM_LIMIT 降级）。36 分（上限 46），未定性。8 条发现均符合 `scripts/baselines/23124RN87C.json`，其中 6 条 HyperOS overlay（C）、1 条 ADB 开启（C）、1 条测试框架注入（B）。0 条 A 级、0 条基线外发现，FP 核准通过，退出 0。此轮不验证 C4 受限通道。
+- Pixel 4（API 33）17:57 同版 `scripts/fp_certify.sh` 首轮 L1 六项通过，L2 为 LIMITED（11/12 OK，仅 C4_ENDPOINT 因 PLATFORM_LIMIT 降级）。34 分（上限 40），未定性。4 条发现中 `automation.instrumented(B)`、`sim.all_absent(C)`、`screenshare.adb_enabled(C)` 符合基线，另有 `automation.unknown.dispatcher.enabler.notifier(C)`，脚本按基线外 1 条退出 1。系统设置与 `dumpsys accessibility` 均确认该第三方无障碍服务已启用，与 C11 的输入一致。该记录仅说明启用状态，不能据此认定应用用途。未调整白名单或基线。
+- Pixel 4 18:07 卸载上述应用后，确认用户 0 已无该包，已启用无障碍服务列表为空。同版 `scripts/fp_certify.sh` 复测 L1 六项通过，L2 与前轮覆盖一致（11/12 OK，仅 C4_ENDPOINT 为 PLATFORM_LIMIT）。原基线外记录消失，保留测试框架、无 SIM、ADB 开启 3 条基线内发现。34 分降至 32 分（上限 40），仍未定性。0 条 A 级、0 条基线外发现，FP 核准通过，退出 0。未修改 `scripts/baselines/pixel4.json`。
+- Pixel 8（API 36）18:11 同版 `scripts/tp_certify.sh`，L2 为 LIMITED（11/12 OK，仅 C4_ENDPOINT 因 PLATFORM_LIMIT 降级）。84 分（门槛 ≥50），已定性，10 条发现。原配置 5/5 必检项及等级全部匹配，分别为 `prop.verified_boot_lie(A)`、`app.sukisu(B)`、`app.apatch(B)`、`prop.zygisk_denylists(B)`、`app.hma(C)`。TP 核准通过，退出 0。三台真机的有效轮次均属 C4 平台受限样本，未验证受限通道。
+
 ## 2026-11-17 DB v19：中系多开四族实证入库
 
 - X8 Sandbox `com.x8zs.sandbox`（APKPure + 官网 x8sb.com 双源）；内置 Xposed+GG 支持的沙箱——多开+作弊复合面

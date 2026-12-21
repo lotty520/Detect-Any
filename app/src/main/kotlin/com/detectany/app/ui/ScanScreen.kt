@@ -47,6 +47,8 @@ import com.detectany.app.R
 import com.detectany.app.ui.theme.MonoEmphasis
 import com.detectany.core.model.ScanTier
 import com.detectany.feature.report.ReportModel
+import com.detectany.feature.report.ScanComparison
+import com.detectany.core.engine.ScanCoverage
 
 /**
  * 首页：扫描主流程 + 重点结论概览。
@@ -122,10 +124,12 @@ fun ScanScreen(
             }
         }
 
-        if (m == null && !controller.scanning) {
+        if (controller.failed) {
+            Text(stringResource(R.string.scan_failed), color = severityColors().warning)
+        } else if (m == null && !controller.scanning) {
             EmptyHero(onOpenCapabilities)
         } else if (m != null) {
-            ResultHero(m, controller, onOpenEvidence)
+            ResultHero(m, controller, onOpenEvidence, onOpenCapabilities)
         }
 
         controller.statusLine?.let {
@@ -207,14 +211,26 @@ private fun StatDivider() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ResultHero(m: ReportModel, controller: ScanController, onOpenEvidence: (String?) -> Unit) {
+private fun ResultHero(
+    m: ReportModel,
+    controller: ScanController,
+    onOpenEvidence: (String?) -> Unit,
+    onOpenCapabilities: () -> Unit,
+) {
     InfoCard(elevation = 2.dp) {
         Column(
             Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            ScoreGauge(score = m.riskScore, conclusive = m.conclusive)
+            val partial = m.coverage.state != ScanCoverage.State.COMPLETE
+            ScoreGauge(score = m.riskScore, conclusive = m.conclusive, partial = partial)
+            CoverageNotice(m)
+            if (partial) {
+                androidx.compose.material3.TextButton(onClick = onOpenCapabilities) {
+                    Text(stringResource(R.string.browse_capabilities))
+                }
+            }
 
             if (m.antiDetectPresent) {
                 Text(
@@ -226,11 +242,21 @@ private fun ResultHero(m: ReportModel, controller: ScanController, onOpenEvidenc
 
             // B1: 对比上次
             controller.lastDelta?.let { d ->
-                DeltaCard(d)
+                when (d) {
+                    is ScanComparison.Delta -> DeltaCard(d, partial)
+                    is ScanComparison.Unavailable -> Text(
+                        stringResource(when (d) {
+                            ScanComparison.Unavailable.DIFFERENT_SCOPE -> R.string.delta_scope
+                            ScanComparison.Unavailable.PARTIAL_SCAN -> R.string.delta_partial
+                            ScanComparison.Unavailable.UNKNOWN_SOURCE -> R.string.delta_unknown
+                        }),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
 
             Text(
-                stringResource(R.string.scan_meta, m.tier, m.elapsedMs, m.degradedCollectors.size),
+                stringResource(R.string.scan_meta, m.elapsedMs),
                 style = MonoEmphasis.copy(fontSize = MaterialTheme.typography.bodySmall.fontSize),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -248,7 +274,7 @@ private fun ResultHero(m: ReportModel, controller: ScanController, onOpenEvidenc
                                 leadingIcon = {
                                     Text(
                                         "$score",
-                                        color = scoreColor(score),
+                                        color = if (partial && score < 40) MaterialTheme.colorScheme.onSurfaceVariant else scoreColor(score),
                                         fontFamily = FontFamily.Monospace,
                                         style = MaterialTheme.typography.labelMedium,
                                     )
@@ -271,23 +297,17 @@ private fun ResultHero(m: ReportModel, controller: ScanController, onOpenEvidenc
                 ) {
                     Text(stringResource(R.string.view_findings, m.findings.size))
                 }
-            } else {
-                Text(
-                    stringResource(R.string.clean_no_findings),
-                    color = severityColors().clean,
-                    style = MaterialTheme.typography.titleMedium,
-                )
             }
         }
     }
 }
 
 @Composable
-private fun DeltaCard(d: ScanController.ScanDelta) {
+private fun DeltaCard(d: ScanComparison.Delta, partial: Boolean) {
     val sev = severityColors()
     val color = when {
         d.scoreDiff > 0 -> sev.critical
-        d.scoreDiff < 0 -> sev.clean
+        d.scoreDiff < 0 && !partial -> sev.clean
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val arrow = when { d.scoreDiff > 0 -> "↑"; d.scoreDiff < 0 -> "↓"; else -> "→" }
@@ -319,7 +339,7 @@ private fun DeltaCard(d: ScanController.ScanDelta) {
             Text(
                 stringResource(R.string.delta_gone, d.goneThreats.joinToString(", ")),
                 style = MaterialTheme.typography.bodySmall,
-                color = sev.clean,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (d.newThreats.isEmpty() && d.goneThreats.isEmpty()) {

@@ -114,16 +114,25 @@ class ReportUiSmokeTest {
                 assertTrue("定性必须由 A 级证据支撑", report.verdict.evidenceVector.isNotEmpty())
             }
         }
-        assertTrue("8 采集器应全部执行: ${report.collectorResults.size}", report.collectorResults.size >= 7)
+        assertEquals(ScanOrchestrator.expectedCollectors(ScanTier.L2), report.collectorResults.map { it.collector }.toSet())
+        assertEquals(12, report.collectorResults.size)
         assertTrue("L2 时延预算超限: ${report.elapsedMs}ms", report.elapsedMs < 10_000) // 模拟器宽放（真机 100ms 预算在 8.3 验证）
         // 回归记录用：全量 findings + 判定一行打印（logcat System.out）；
         // mem.*/mount.* 附 detail（OEM 形态取证——HyperOS overlay FP 诊断引入）
-        val all = report.collectorResults.flatMap { it.findings }
-        println("SCAN-REPORT score=${report.verdict.riskScore} conclusive=${report.verdict.conclusive} findings=${all.size} " +
-            all.joinToString(";") {
-                if (it.ruleId.startsWith("mem.") || it.ruleId.startsWith("mount."))
-                    "${it.ruleId}(${it.confidence})[${it.detail.take(90)}]"
-                else "${it.ruleId}(${it.confidence})"
-            })
+        val runId = InstrumentationRegistry.getArguments().getString("scanRun") ?: "manual"
+        require(runId.matches(Regex("[A-Za-z0-9_-]{1,48}")))
+        val coverage = report.coverage
+        val rows = coverage.collectors.joinToString(",") { "${it.id.name}:${it.status.name}:${it.reason.name}" }
+        val all = report.collectorResults.flatMap { it.findings } + report.extraFindings
+        val findings = all.joinToString(";") {
+            val key = "${it.ruleId}(${it.confidence})"
+            if (it.ruleId.startsWith("mem.") || it.ruleId.startsWith("mount.")) {
+                val detail = it.detail.take(90).map { c -> if (c in "[];\r\n") ' ' else c }.joinToString("")
+                "$key[$detail]"
+            } else key
+        }
+        println("SCAN-REPORT v=2 run=$runId tier=${report.tier} state=${coverage.state} valid=${coverage.planValid} " +
+            "rows=$rows score=${report.verdict.riskScore} conclusive=${report.verdict.conclusive} " +
+            "findings=${all.size} $findings END=$runId")
     }
 }

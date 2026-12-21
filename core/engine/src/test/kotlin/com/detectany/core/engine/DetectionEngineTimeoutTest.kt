@@ -166,6 +166,8 @@ class DetectionEngineTimeoutTest {
             // t≈150：L1 只有 C1，t≈450 正常结束（预算内）——正好跨过 L2 的换池时刻
             val l1 = callers.submit<DetectionEngine.ScanReport> { engine.scan(input, ScanTier.L1) }
 
+            assertEquals(ScanCoverage.State.INCOMPLETE, l2.get().coverage.state)
+            assertEquals(ScanCoverage.State.COMPLETE, l1.get().coverage.state)
             val hung = l2.get().collectorResults.first { it.collector == CollectorId.C2_MOUNT }
             assertEquals(CollectorResult.Status.BLOCKED, hung.status)
             assertTrue(hung.meta["error"].orEmpty().contains("timeout"), hung.meta.toString())
@@ -174,6 +176,49 @@ class DetectionEngineTimeoutTest {
         } finally {
             release.set(true)
             callers.shutdownNow()
+            engine.shutdown()
+        }
+    }
+
+    @Test
+    fun mixedFailureDoesNotChangeEvidenceOrLeakIntoNextScan() {
+        val calls = AtomicInteger()
+        val release = AtomicBoolean(false)
+        val finished = java.util.concurrent.CountDownLatch(1)
+        val hung = object : Collector {
+            override val id = CollectorId.C9_INSTRUMENTATION
+            override fun collect(input: ScanInput): CollectorResult {
+                if (calls.incrementAndGet() == 1) {
+                    hang(id, release)
+                    finished.countDown()
+                }
+                return CollectorResult(id, CollectorResult.Status.OK)
+            }
+        }
+        val failing = object : Collector {
+            override val id = CollectorId.C6_MEMORY_MAP
+            override fun collect(input: ScanInput): CollectorResult {
+                if (!release.get()) error("collector timeout after 300ms")
+                return CollectorResult(id, CollectorResult.Status.OK)
+            }
+        }
+        val extra = Finding("selfguard.test", CollectorId.C7_CODE_INTEGRITY, Confidence.A,
+            Finding.Category.REPACKAGED, null, "test", emptyMap())
+        val engine = DetectionEngine(listOf(failing, hung), rules, collectorTimeoutMs = 300)
+        try {
+            val first = engine.scan(input, extraFindings = listOf(extra))
+            release.set(true)
+            assertTrue(finished.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            val second = engine.scan(input, extraFindings = listOf(extra))
+            assertEquals(2, calls.get())
+            assertEquals(ScanCoverage.State.INCOMPLETE, first.coverage.state)
+            assertEquals(listOf(ScanCoverage.Reason.BLOCKED, ScanCoverage.Reason.TIMEOUT),
+                first.coverage.collectors.map { it.reason })
+            assertEquals(ScanCoverage.State.COMPLETE, second.coverage.state)
+            assertEquals(first.verdict, second.verdict)
+            assertTrue(first.verdict.conclusive)
+        } finally {
+            release.set(true)
             engine.shutdown()
         }
     }

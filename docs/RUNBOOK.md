@@ -1,5 +1,19 @@
 # Detect-Any 使用与运维手册
 
+## 导出报告版本
+
+新读取器先按版本分支。旧格式可能省略默认版本号，缺少覆盖摘要时一律按未知处理，不参与对比或核准。严格拒绝额外字段的旧读取器需要升级。v2 保留原分数、发现、脱敏及 `degradedCollectors`（实际返回的非 OK 项）语义。下面是同一档位的新旧字段节选。
+
+```json
+{"schemaVersion":1,"tier":"L1","degradedCollectors":["C3_PROPERTY"]}
+```
+
+```json
+{"schemaVersion":2,"tier":"L1","degradedCollectors":["C3_PROPERTY"],"coverage":{"state":"INCOMPLETE","planValid":true,"collectors":[{"id":"C1_PATH","status":"OK","reason":"NONE"},{"id":"C3_PROPERTY","status":"BLOCKED","reason":"TIMEOUT"}]}}
+```
+
+`planValid` 表示计划非空且没有额外项目，逐项缺失、无效或阻塞仍会导致 INCOMPLETE。覆盖摘要仅输出固定标识、状态及原因码，不输出采集元数据。
+
 ## 构建
 
 ```bash
