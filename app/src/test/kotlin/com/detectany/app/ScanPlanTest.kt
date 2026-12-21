@@ -27,6 +27,16 @@ class ScanPlanTest {
             for (tier in ScanTier.entries) {
                 val coverage = engine.scan(ScanInput(tier, 35, 35, null, null), tier).coverage
                 assertEquals(ScanOrchestrator.expectedCollectors(tier), coverage.collectors.map { it.id }.toSet())
+                if (tier == ScanTier.L2) {
+                    val c8 = CollectorResult(CollectorId.C8_BEHAVIOR, CollectorResult.Status.OK,
+                        meta = mapOf("apd.outcome" to "private-marker", "apatchRet" to "private-marker"))
+                    val report = DetectionEngine.ScanReport(tier,
+                        com.detectany.core.engine.ScoreModel().score(emptyList(), emptyList()),
+                        listOf(c8), emptyList(), 0, coverage)
+                    val exported = com.detectany.feature.report.ReportExporter.export(report)
+                    org.junit.Assert.assertFalse(exported.contains("private-marker"))
+                    org.junit.Assert.assertFalse(exported.contains("apd.outcome"))
+                }
                 if (tier == ScanTier.L3) {
                     assertEquals(13, coverage.collectors.size)
                     assertEquals(ScanCoverage.Status.MISSING, coverage.collectors.last().status)

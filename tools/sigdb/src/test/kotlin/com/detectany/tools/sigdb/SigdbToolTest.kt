@@ -174,6 +174,12 @@ class SigdbToolTest {
     fun invalidPayloadsAreRefusedBeforeAnythingIsWritten() {
         val f = fixture()
 
+        val entry = """{"family":"apatch_supercall","framework":"apatch","superkey":"fixture","helloCmdHex":"1","helloMagicHex":"2"}"""
+        for (entries in listOf(entry.replace("\"2\"", "\"0\""), entry.replace("\"1\"", "\"xx\""), "$entry,$entry")) {
+            val bad = """{"version":${base + 1},"supercalls":[$entries]}"""
+            assertEquals(SigdbTool.EXIT_FAILURE, sign(f, bad).first)
+        }
+
         // 未知 category：设备侧映射会抛，工具在签名前就拒绝
         val badCategory = """{"version": ${base + 1}, "paths": [{"id": "x", "path": "/x", "confidence": "C", "category": "NOPE"}]}"""
         assertEquals(SigdbTool.EXIT_FAILURE, sign(f, badCategory).first)

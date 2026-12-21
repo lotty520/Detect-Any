@@ -145,13 +145,19 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
     return 0;
 }
 
-// ---- APatch supercall 探针：syscall(45, key, ver_and_cmd) + 计时 ----
+// 裸 svc 不设置 libc errno，取本次内核返回的错误号。
+static constexpr int apatch_errno(long ret) {
+    return ret < 0 && ret >= -4095L ? static_cast<int>(-ret) : 0;
+}
+static_assert(apatch_errno(-1) == 1 && apatch_errno(-4095) == 4095 &&
+              apatch_errno(-4096) == 0 && apatch_errno(0) == 0 &&
+              apatch_errno(42) == 0 && apatch_errno(0x11581158L) == 0, "raw errno");
+
 int da_apatch_probe(const char *key, long ver_and_cmd, long *ret, int *err, long *elapsed_ns) {
-    errno = 0;
     const long t0 = now_ns();
     *ret = da_apatch_supercall(key, ver_and_cmd, 0, 0);
     *elapsed_ns = now_ns() - t0;
-    *err = errno;
+    *err = apatch_errno(*ret);
     return 0;
 }
 

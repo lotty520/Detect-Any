@@ -1,7 +1,13 @@
 package com.detectany.collectors.behavior
 
+import com.detectany.core.model.CollectorResult
+import com.detectany.core.model.SupercallSpec
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** 任务 3.8 主机侧验证：/proc/self/stat 的 ppid 解析（ptrace 残留比对的前置逻辑）。 */
 class BehaviorLogicTest {
@@ -16,10 +22,75 @@ class BehaviorLogicTest {
 
     @Test
     fun apatchHelloCmdLayout() {
-        // ver_and_cmd = (0x1158 << 16) | 0x1000 —— 与 KernelPatch scdefs 布局一致
-        val cmd = BehaviorCollector.APATCH_HELLO_CMD
-        assertEquals(0x1158L shl 16 or 0x1000L, cmd)
-        assertEquals(0x11581000L, cmd)
+        val spec = SupercallSpec("apatch_supercall", superkey = "fixture",
+            helloCmd = (0x1158L shl 16) or 0x1000L, helloMagic = 0x11581158L)
+        var calls = 0
+        val round = BehaviorProbes()
+        val hit = round.apatchSupercall(spec, "arm64-v8a", { true }) { key, cmd ->
+            calls++
+            assertEquals("fixture", key)
+            assertEquals(0x11581000L, cmd)
+            longArrayOf(0x11581158L, 0, 1)
+        }.single()
+        assertEquals("behavior.apatch_supercall", hit.ruleId)
+        assertEquals("B", hit.confidence.name)
+        assertEquals("MATCH", round.meta["apd.outcome"])
+        assertTrue(BehaviorProbes().apatchSupercall(spec.copy(helloMagic = 99), "arm64-v8a", { true }) { _, _ ->
+            calls++
+            longArrayOf(0x11581158L, 0, 0)
+        }.isEmpty())
+        assertEquals(2, calls)
+    }
+
+    private val config = SupercallSpec("apatch_supercall", superkey = "fixture", helloCmd = 42, helloMagic = 7)
+
+    @Test
+    fun gatesUseProcessAbiAndNeverInvoke() {
+        assertEquals("unknown", BehaviorProbes.processAbi("arm64-v8a", false))
+        assertEquals("armeabi-v7a", BehaviorProbes.processAbi("armeabi-v7a", false))
+        fun checkGate(abi: String, spec: SupercallSpec?, outcome: String, reason: String) {
+            val round = BehaviorProbes()
+            round.apatchSupercall(spec, abi, { false }) { _, _ -> error("unexpected call") }
+            assertEquals(outcome, round.meta["apd.outcome"])
+            assertEquals(reason, round.meta["apd.reason"])
+            assertTrue("apatchRet" !in round.meta)
+        }
+        checkGate("armeabi-v7a", config, "UNSUPPORTED", "ABI")
+        checkGate("unknown", config, "UNKNOWN", "NO_RESULT")
+        checkGate("arm64-v8a", null, "NOT_RUN", "CONFIG")
+        checkGate("arm64-v8a", config.copy(helloMagic = 0), "NOT_RUN", "CONFIG")
+        checkGate("arm64-v8a", config, "NOT_RUN", "GATED")
+    }
+
+    @Test
+    fun lateRoundCannotOverwriteAnotherResult() {
+        val collector = BehaviorCollector()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val late = FutureTask {
+            collector.collectRound {
+                val result = apatchSupercall(config, "arm64-v8a", { true }) { _, _ -> longArrayOf(7, 0, 0) }
+                started.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                result
+            }
+        }
+        Thread(late).start()
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        val failed = collector.collectRound {
+            apatchSupercall(config, "arm64-v8a", { true }) { _, _ -> longArrayOf(-38, 38, 5) }
+        }
+        release.countDown()
+        assertEquals("MATCH", late.get(5, TimeUnit.SECONDS).meta["apd.outcome"])
+        assertEquals("NO_MATCH", failed.meta["apd.outcome"])
+        assertEquals("38", failed.meta["apatchErrno"])
+        assertTrue(failed.findings.isEmpty())
+        val blocked = collector.collectRound {
+            apatchSupercall(config, "arm64-v8a", { true }) { _, _ -> error("sensitive") }
+        }
+        assertEquals(CollectorResult.Status.BLOCKED, blocked.status)
+        assertTrue("apd.outcome" !in blocked.meta && "sensitive" !in blocked.meta.values)
+        assertTrue(collector.collectRound { emptyList() }.meta.isEmpty())
     }
 
     @Test

@@ -55,13 +55,16 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 | OEM 双开/应用分身（clone user） | virtual.clone_user 误伤合法单开 | ✅ P8 实造 CLONE 实证（TP）；C 级 weight-only 不参与定性 |
 | **外接显示器/投屏激活（Chromecast/DeX/副屏）** | screenshare.virtual_display_posture/observed 误伤合法虚拟屏 | ⏳ **virtual-display-detect 起步**（2026-11-19）：legit-cast-oem 白名单置空 + 全部未匹配落 unknown C 级不参与定性；矩阵核验（≥2 厂商）前禁 B |
 
-**设备矩阵要求**（对齐 REGRESSION「机型要求」）：
-- Pixel 系 ≥1（纯净 AOSP 形态基准）
-- 重度定制 OEM ≥2（小米/HyperOS、华为/EMUI——两次 FP 教训来源）
-- 三星/vivo/OPO ≥1（如可得）
-- 模拟器各 API 级（24/28/33/35）
-- Android 7.x arm32 ≥1
-- **干净要求**：零 root/自动化包（`fp_certify.sh` L1 自动核验）；对抗组设备不参与 FP 核准（属 TP 侧）
+### 常规真机基线（2026-12-21 起）
+
+| 设备 | 职责 | 通过条件 |
+|---|---|---|
+| Pixel 8 | 对抗组真阳性（TP） | 既有五项 ID 和等级全部命中，分数 ≥50 且已定性 |
+| Redmi 13C 5G（`23124RN87C`） | 干净组误报（FP） | L1 通过，L2 无 A 级、无基线外发现，分数 ≤46 且未定性 |
+
+两台可先后连接，使用同版主包和测试包，各自脚本退出 0 才通过。脚本参数是 ADB 序列号，`23124RN87C` 是机型名。Pixel 8 不参加干净组核准。两机任一缺席记待验，不能以其他机型或旧结果替代。
+
+干净模拟器单独验证。Pixel 4、Redmi Note 17 Pro（`2607DRA18C`）及其他机型保留为扩展回归，缺席不阻塞常规核准。档案目录只用于匹配已连接的设备。跨厂商、旧 API 和 arm32 兼容性仍按专项证据判断。
 
 ### L3 分级审计（语义正确性）
 
@@ -79,10 +82,10 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 
 | 触发 | 范围 |
 |---|---|
-| 特征库 bump（DB version 变更） | 全矩阵机型各一次 |
-| 任何探针改动（collect 逻辑/分级/判据） | 全矩阵 + 受影响探针的 L1 专项 |
-| 发版 tag 前 | 全矩阵 + connected 套件 |
-| FP 线上/实测事件 | 单机型即时 → 修复后全矩阵复跑 |
+| 特征库版本变更 | 双机基线 + 干净模拟器 |
+| 任何探针改动（collect 逻辑/分级/判据） | 双机基线 + 干净模拟器 + 受影响探针的 L1 专项 |
+| 发版 tag 前 | 双机基线 + connected 套件 |
+| FP 线上/实测事件 | 先排查受影响机型，修复后复跑双机基线及对应专项 |
 
 ### L2 样本有效性（FP、TP 共用）
 
@@ -103,7 +106,7 @@ FP 核准 = 三层证据全部成立。任何一层不成立即核准失败。
 2. 根因分析（diag 测试取证，如 diagSolistVsMaps 先例）
 3. 修复（判据重构/降级/白名单——附实证：包路径+分区标志、mountinfo upperdir、竞态实证）
 4. 机型基线更新（新形态入 expected）
-5. **全矩阵复跑**（防修 A 坏 B）
+5. 复跑双机基线及对应专项，保留受影响机型的复验结果或待验说明
 6. AGENTS Critical Lessons 表补录
 
 **先排除测试者自己的残留（2026-12-16 教训）**：`23124RN87C` 的干净态核准有一轮报 `frida.dbus.port27042`(B)、52 分定性，来源不是探针，
@@ -119,15 +122,83 @@ PASS 记录（score/conclusive/findings/时间）追加到 `docs/REGRESSION.md` 
 
 ## 三、TP 正确性方法（已有配置用 `scripts/tp_certify.sh` 核准）
 
+### 单机核准与配置迁移
+
+TP 入口使用 Bash 3.2 和 Python 3.9+ 标准库。FP 入口仍使用原有依赖。先离线预检，接入设备后再核准。
+
+```bash
+for profile in scripts/tp-profiles/*.json; do
+  /bin/bash scripts/tp_certify.sh --check "${profile}" || break
+done
+```
+
+预检一次指定一个文件（仓库目前只有一个）。在线核准按序列号、原机型名、小写机型名依次选择第一个文件，核对 `model` 和可选的 `serial`。要求 JSON 对象无重复键、`mustHit` 是非空数组，同一 ID 只能声明一次，`minScore` 是 0–100 的整数，`mustConclusive` 是布尔值，false 表示不要求定性。保留 setup、recorded 和 notes 等说明字段。
+
+旧档案若用 `app.ksu(B)` 指代 KernelSU-Next，请按设备实际配置改成 `app.ksunext(B)`。同时列两项表示两项都必须命中。完整 ID 和等级精确匹配，重复观测只抵一项。Pixel 8 原五项配置无需修改。
+
+退出 0 表示全部门槛通过，1 表示有效报告未达门槛，2 表示有效报告无配置（含 `--new` 引导），3 表示解释器、配置、设备或扫描异常。无效报告优先退出 3。新机引导只列计划内的观测，已有配置只显示必检项和汇总。未列入公开清单的必检项用配置序号和等级表示。
+
 FP 核准只证明「不冤枉好人」；「抓得到坏人」由 TP 侧保证，方法：
 
-1. **对抗组设备**（REGRESSION 13 目标矩阵）：susfs+Shamiko 全开 ≥1 台常备，每特征库发版跑检出率（验收口径：组合风险分捕获 ≥85%）
+1. **对抗组设备** 使用 Pixel 8 完成常规 TP。13 目标矩阵另行记录专项覆盖。susfs + Shamiko 全开组合须有独立证明才可计算风险捕获率，目标 ≥85%，无样本时标为不可计算。
 2. **官方 APK 正向验证**（DRVCAM 先例，2026-11-10）：官方样本装入干净设备 → 全链路命中（queries→C5→rule→ThreatMeta）→ 卸载 → **基线回落**（回落失败=有残留误报，双赢了 FP+TP 验证）
 3. **构造性 TP 测试**：`automationInstrumentedProbeFiresUnderTestHarness` 模式——测试环境本身即真阳性场景，断言必中
 4. 签名库条目 DEX 探针：每条目的探针字符串必须在**官方发布 APK** 中实测存在（防 Luckin-Coffee 式同名误报 + 防压缩构建漏检）
 5. **真实 frida-server 只在可丢弃环境里跑**（2026-12-16 教训）：它以 root 运行时会把 frida-agent 注入 system_server——P8 上 16.5.7 让 system_server 两次 SIGSEGV。端口 / 协议类探针的真阳性必须拿真实二进制验证（假服务只能固定判据的实现），所以这类验证放模拟器或专用机；要在用户设备上跑，先说明可能导致软重启并取得同意
 
 ---
+
+### 目标与案例计划
+
+`scripts/tp_plan.json` v1 以目标短名和层次组成案例 ID，例如 `sukisu.install`。13 行与 REGRESSION「矩阵规格」一致。每行的 baseline 是历史版本索引，history 中 A 指 DETECTION_ACCURACY，R 指 REGRESSION。没有可独立归因的判据时，pending 写明缺口。不适用须提供 na 理由和 reference 依据。
+
+| 层次 | 独立核实条件 | 预设观测 |
+|---|---|---|
+| install | 确认目标版本及对应管理器或模块已安装 | 指定包指纹或路径 |
+| runtime | 确认目标已启用、在运行且具备该判据适用的环境 | 指定运行信号 |
+| hidden | 满足运行条件，另有 susfs 与 Shamiko 同时全开的组合记录 | 该组合中仍可检出的指定信号 |
+
+每个可判案例的 expect 列出全部需要的完整 ID 与等级，channels 列出依赖的采集器。maxApi 限定可验证上界。应提前核实具体形态，例如 ZygiskNext 的 zygiskd 端点。C4 受限时依赖该通道的案例无效。hidden 的 combo 引用独立组合门槛（至少 50 分且已定性）。单机五项、单个案例和组合分开统计。
+
+### 采集与离线复核
+
+在已配置的设备上，设置 SERIAL 为设备标识、OUT 为不存在的本地 JSON 文件。运行 `caffeinate -i /bin/bash scripts/tp_certify.sh "${SERIAL}" --record "${OUT}"`（macOS）。只核准时省略 `--record` 及文件名。脚本安装已有的 Debug 主包和测试包，调用一次 L2，只有完全没有本轮日志时才重试一次。不会安装目标工具或更改权限。新文件只含脱敏字段，发布前仍需人工核对机型与证据。
+
+1. 保留采集的随机 run、日期、设备、两份 APK 的 SHA-256、method、coverage 和观测。plan 是按键排序后的计划 JSON 摘要，重放时须匹配，计划更新后用原版本回放旧样本。checks 是单机条件和逐项结果，hits 只留计划及五项固定锚点中的命中，count 是过滤前的总数。扫描无效时 coverage 为 INVALID，分数、定性和逐项结果为空。连接或安装失败无扫描样本。
+2. 根据构建与生效配置补齐 policy（评分口径日期 YYYY-MM-DD）、rules 和 db（规则与生效库的正整数版本）。不要用打包版本推测已热更新设备的生效库。未知填 null。source 仅 device 进入实测，history、synthetic、negative 分别留作历史、构造和阴性对照。旧脚本摘要保留在历史文档，不能改标为当前格式的有效报告。
+3. 按预先确定的场景补充 cases，参见 `scripts/tp-samples/pixel8-20261221.json`。version 取具体版本或数字构建号，proof 用 `E-001` 这样的编号指向可复核的独立证据。enabled 指已确认运行，安装态可空。available 表示该形态所需通道可用，false 计无效。缺版本、引用、可用性或运行确认时留 null，计待验证。没有设备或没有案例时默认待验证。共用信号不能替代在场证明。
+4. combination 默认 null。验证全开组合时填写 id 为 `susfs-shamiko`、susfs 和 shamiko 各自版本、full 布尔值与独立配置的 proof 引用。全开状态必须另行核实。证据编号只做定位，工具不验证证明内容或来源真伪。
+
+以下命令不需要设备或网络，测试通过临时目录里的模拟 adb 运行。
+
+```bash
+python3 -B scripts/tp_matrix.py scripts/tp-samples/*.json
+python3 -B scripts/test_tp_matrix.py
+/bin/bash scripts/test_certify_scan.sh
+openspec validate tp-validation-matrix --strict
+```
+
+表头三列列出各层曾出现的状态，分组明细才是同口径结果。按两份构建、评分策略、规则、库、设备与单机配置、覆盖和组合分组，版本不明的轮次隔离。目标按场景、案例、版本细分。run 相同的记录只计一轮，同一案例完全重复时合并，冲突或未知字段退出 3。单机分母只含退出 0 或 1 的实测轮次。目标覆盖按有有效案例的不同目标数除以 13，命中目标数按至少命中过一次去重。案例命中率只计全部预设项命中的轮次除以有效轮次。无效、待验证和不适用均不进入该分母。
+
+“独立确认运行”列出组内至少一轮有具体版本、独立证据引用且 enabled 为真的 runtime 目标，跨轮去重。逐轮明细同时展示设备运行事实与探针判定。守护进程在运行时仍可能有平台门控、子探针适用条件不明或缺少独立判据。只有可判定的案例进入运行态实测覆盖。
+
+组合捕获只看已独立确认的有效组合轮次是否达到分数和定性要求，按未取整比例比较 85%。分母为空显示不可计算。该门槛只适用于对应组合，不能从安装态或单机通过率外推。
+
+
+### APatch 诊断回放（APD-FR-004）
+
+使用配套的新主包和测试包。将 SERIAL 设为目标设备的 ADB 标识，OUT 指向一个新的 JSON 文件，逐轮执行以下命令。普通 `--record` 仍写 schema 1。
+
+```bash
+caffeinate -i /bin/bash scripts/tp_certify.sh "${SERIAL}" --record-diagnostics "${OUT}"
+python3 -B scripts/tp_matrix.py "${OUT}"
+```
+
+诊断模式仅在设备测试内请求一次附加摘要，与原 L2 报告共用一轮扫描和同一份日志快照。主报告无效仍退出 3。摘要缺失、重复、截断或与发现冲突时诊断不可用，单机核准沿用原结果。UNKNOWN 需看 MISSING、INVALID、NO_RESULT 或 SCAN_INVALID 原因，不能计为漏报。不要从历史记录补造诊断。优先用新读者回放，回滚工具前先停用新选项。
+
+`python3 -B scripts/tp_matrix.py scripts/tp-samples/*.json` 可同时读取两种样本。schema 1 显示诊断未知并沿用原统计。schema 2 新增 `apatchDiagnostic`，显示进程架构、结果、原因、可选错误号、环境和通道证据引用。不要用设备优先架构替代进程架构。
+
+新记录的 context 默认 unknown。依据独立环境记录填写 ordinary（普通应用）或 authorized-control（已有授权的专用对照）。channelProof 用 E-编号指向独立的通道可用证据。不可从返回值、管理员进程或安装指纹推断授权。原有 cases 仍须独立补齐。只有实际版本、在场、启用、环境和通道均核实的运行案例才按 MATCH 或 NO_MATCH 分别计入命中和未命中。缺可信诊断或证明时待验证，未执行、不支持或明确不可用时无效。各环境和实际进程架构分开统计，诊断不改变单机、安装或组合门槛。
 
 ## 四、边界与后续
 

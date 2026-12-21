@@ -31,9 +31,29 @@ object BundledSignatureDb {
         deviceBaselines = db.deviceBaselines.map { SignatureEntries.DeviceBaselineEntry(it.model, it.mountCountMin ?: 0, it.stDev) },
     )
 
-    /** supercall 规格 → 采集器视图（hex 字符串转 Long）。 */
-    fun toSupercallSpecs(db: SignatureDb = this.db): List<com.detectany.core.model.SupercallSpec> =
-        db.supercalls.map { e ->
+    private val positiveHex = Regex("[0-9a-fA-F]{1,16}")
+
+    private fun parsePositive(value: String?): Long? =
+        value?.takeIf(positiveHex::matches)?.toLongOrNull(16)?.takeIf { it > 0 }
+
+    /** APD-FR-001：设备局部跳过损坏的 APatch 族，签发前则拒绝显式错误。 */
+    fun toSupercallSpecs(
+        db: SignatureDb = this.db,
+        strict: Boolean = false,
+    ): List<com.detectany.core.model.SupercallSpec> {
+        val apatchCount = db.supercalls.count { it.family == "apatch_supercall" }
+        return db.supercalls.mapNotNull { e ->
+            if (e.family == "apatch_supercall") {
+                val cmd = parsePositive(e.helloCmdHex)
+                val magic = parsePositive(e.helloMagicHex)
+                if (apatchCount != 1 || e.superkey.isNullOrBlank() || cmd == null || magic == null) {
+                    require(!strict) { "APatch 配置重复或字段无效" }
+                    return@mapNotNull null
+                }
+                return@mapNotNull com.detectany.core.model.SupercallSpec(
+                    family = e.family, superkey = e.superkey, helloCmd = cmd, helloMagic = magic,
+                )
+            }
             com.detectany.core.model.SupercallSpec(
                 family = e.family,
                 magic1 = e.magic1Hex?.let { java.lang.Long.parseUnsignedLong(it, 16) },
@@ -42,6 +62,7 @@ object BundledSignatureDb {
                 helloCmd = e.helloCmdHex?.let { java.lang.Long.parseUnsignedLong(it, 16) },
             )
         }
+    }
 
     internal fun confidence(tag: String): Confidence = when (tag.uppercase()) {
         "A" -> Confidence.A

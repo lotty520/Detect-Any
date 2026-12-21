@@ -109,7 +109,12 @@ enum class Confidence { A(40), B(15), C(5) }
 
 **Every new detection probe or modification to an existing probe MUST pass a clean emulator verification before commit.** No exceptions.
 
-**FP 核准（2026-11-13 起）**：探针/特征库/分级改动，除模拟器验证外还必须在**全矩阵干净真机**上各跑一次 `scripts/fp_certify.sh <serial>`（L1 输入源核验 + L2 全扫 + 机型基线 diff），**PASS 才可 commit**。新机型无基线时走 `--new` 引导人工定级。方法论与门槛：`docs/FP_CERTIFICATION.md`。
+**常规真机基线（2026-12-21 起）** 固定为两台。探针、特征库或分级改动除干净模拟器验证外，必须用同版主包和测试包完成以下两项，均退出 0 才可提交。
+
+- **Pixel 8** 用 `scripts/tp_certify.sh <serial>` 做真阳性（TP）核准，检查五项必检、分数和定性。
+- **Redmi 13C 5G**（机型 `23124RN87C`）用 `scripts/fp_certify.sh <serial>` 做干净设备误报（FP）核准，检查 L1 输入源和 L2 机型基线。
+
+Pixel 4、`2607DRA18C` 等保留为扩展回归设备，缺席不阻塞常规提交。新 A/B 级信号仍须满足多厂商专项验证要求。详见 `docs/FP_CERTIFICATION.md`。
 
 ### Procedure
 

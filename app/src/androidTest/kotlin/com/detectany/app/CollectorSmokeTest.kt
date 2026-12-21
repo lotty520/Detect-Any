@@ -131,13 +131,30 @@ class CollectorSmokeTest {
         android.os.Build.PRODUCT.contains("emulator")
 
     @Test
+    fun c8ApatchDedicatedPositiveControl() {
+        // 仅在已独立确认通道可用的专用对照上显式选跑。常规干净测试仍断言零发现。
+        org.junit.Assume.assumeTrue(
+            androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("apatchPositiveControl") == "1"
+        )
+        val r = run(BehaviorCollector(com.detectany.data.signature.BundledSignatureDb.toSupercallSpecs()))
+        assertEquals(CollectorResult.Status.OK, r.status)
+        assertEquals("MATCH", r.meta["apd.outcome"])
+        assertEquals(1, r.findings.count { it.ruleId == "behavior.apatch_supercall" &&
+            it.confidence == com.detectany.core.model.Confidence.B })
+    }
+
+    @Test
     fun c8BehaviorProbeCleanNoFalsePositive() {
-        val r = run(BehaviorCollector())
+        val r = run(BehaviorCollector(com.detectany.data.signature.BundledSignatureDb.toSupercallSpecs()))
         assertEquals(CollectorResult.Status.OK, r.status)
         // 原厂内核：KSU reboot 探针不得产生 fd；APatch HELLO 不返回 magic；SELinux 对照生效
         assertEquals("行为探针在原厂内核不得误报(meta=${r.meta}): ${r.findings.map { it.ruleId to it.detail }}", 0, r.findings.size)
         assertTrue(r.meta.containsKey("ksuRet"))
-        assertTrue(r.meta.containsKey("apatchRet"))
+        if (android.os.Process.is64Bit()) {
+            assertTrue(r.meta.containsKey("apatchRet"))
+        } else {
+            assertEquals("UNSUPPORTED", r.meta["apd.outcome"])
+        }
         assertTrue(r.meta.containsKey("nativebridgeError"))
     }
 }

@@ -6,6 +6,9 @@ package com.detectany.core.nativeplatform
 object ProbeJni {
     init { NativePlatform.ensureLoaded() }
 
+    /** 实际加载的库架构，不能用设备优先 ABI 代替。 */
+    external fun compiledAbi(): String
+
     /** /proc/self/fd 全量 readlink 显示名。 */
     external fun fdNames(): Array<String>
 

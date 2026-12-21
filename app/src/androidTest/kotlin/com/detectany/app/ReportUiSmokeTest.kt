@@ -134,5 +134,7 @@ class ReportUiSmokeTest {
         println("SCAN-REPORT v=2 run=$runId tier=${report.tier} state=${coverage.state} valid=${coverage.planValid} " +
             "rows=$rows score=${report.verdict.riskScore} conclusive=${report.verdict.conclusive} " +
             "findings=${all.size} $findings END=$runId")
+        val diagnostic = InstrumentationRegistry.getArguments().getString("apatchDiagnostic") == "1"
+        apatchDiagnostic(diagnostic, runId, report.collectorResults)?.let { println(it) }
     }
 }

@@ -10,4 +10,5 @@ data class SupercallSpec(
     val magic2: Long? = null,
     val superkey: String? = null,
     val helloCmd: Long? = null,
+    val helloMagic: Long? = null,
 )

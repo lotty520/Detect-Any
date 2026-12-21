@@ -103,7 +103,7 @@
 | **Magisk** | 包名 + mount + 属性 + st_dev + SELinux + /debug_ramdisk | ✅ **多路** | — |
 | **KernelSU** | supercall + 包名 + ksud + /proc/modules + 基线 | ✅ **多路** | — |
 | **KSU-Next/SukiSU** | 包名 + spoofed 内容指纹 | ✅ | — |
-| **APatch** | supercall + 包名 + /data/adb/ap | ✅ | — |
+| **APatch** | 管理器指纹、路径、受授权限制的 supercall | 安装态已验证，运行态待验证 | 2026-12-21 Pixel 8 已确认守护进程运行。两轮历史记录无 HELLO 命中，两轮新诊断均为 NO_MATCH，通道可用性未核实，见 REGRESSION E-003、E-007 |
 | **隐藏栈 susfs** | fstype 交叉 + 三路 diff + too-clean（机型命中时）；另有 fs.susfs，但 API 29+ 平台禁读 `/proc/filesystems`（见 DETECTION_ACCURACY 第三节） | ⬜ **降权** | v2.x 用户态 umount 一致化 |
 | **Shamiko** | too-clean + anti_detect | ⬜ **间接** | 无直接特征 |
 | **KPM** | — | ⛔ | **物理不可检测**（内核态，唯一边界）|

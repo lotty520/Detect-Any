@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "combination": {
+    "id": "susfs-shamiko",
+    "minScore": 50,
+    "mustConclusive": true
+  },
+  "targets": {
+    "magisk": {
+      "name": "Magisk",
+      "baseline": "v31.1",
+      "history": "A§二，尚无真实 Magisk 挂载验证",
+      "install": { "expect": ["app.magisk(B)"], "channels": ["C5"] },
+      "runtime": { "expect": ["prop.magisk_version(B)"], "channels": ["C3"] },
+      "hidden": { "expect": ["prop.magisk_version(B)"], "channels": ["C3"], "combo": "susfs-shamiko" }
+    },
+    "ksu": {
+      "name": "KernelSU",
+      "baseline": "v3.3.1",
+      "history": "A§一、二，仅构造路径，缺真实运行证据",
+      "install": { "expect": ["app.ksu(B)"], "channels": ["C5"] },
+      "runtime": { "expect": ["behavior.ksu_supercall(B)"], "channels": ["C8"] },
+      "hidden": { "expect": ["behavior.ksu_supercall(B)"], "channels": ["C8"], "combo": "susfs-shamiko" }
+    },
+    "ksunext": {
+      "name": "KernelSU-Next",
+      "baseline": "v3.4.2",
+      "history": "R§矩阵规格，仅版本索引，缺独立样本",
+      "install": { "expect": ["app.ksunext(B)"], "channels": ["C5"] },
+      "runtime": { "pending": "缺可单独归因的 L2 运行判据" },
+      "hidden": { "pending": "缺可单独归因的 L2 运行判据", "combo": "susfs-shamiko" }
+    },
+    "sukisu": {
+      "name": "SukiSU-Ultra",
+      "baseline": "v4.3.0-r1",
+      "history": "A§一、R§评分核验，P8 管理器命中，缺目标版本和启用证据",
+      "install": { "expect": ["app.sukisu(B)"], "channels": ["C5"] },
+      "runtime": { "pending": "缺可单独归因的 L2 运行判据" },
+      "hidden": { "pending": "缺可单独归因的 L2 运行判据", "combo": "susfs-shamiko" }
+    },
+    "apatch": {
+      "name": "APatch",
+      "baseline": "11282",
+      "history": "A§一、二，P8 管理器命中，缺版本和运行通道实证",
+      "install": { "expect": ["app.apatch(B)"], "channels": ["C5"] },
+      "runtime": { "expect": ["behavior.apatch_supercall(B)"], "channels": ["C8"] },
+      "hidden": { "expect": ["behavior.apatch_supercall(B)"], "channels": ["C8"], "combo": "susfs-shamiko" }
+    },
+    "zygisknext": {
+      "name": "ZygiskNext",
+      "baseline": "v1.5.2",
+      "history": "A§一，构造路径及共享属性不能证明模块启用",
+      "install": { "expect": ["path.zygisk.module_dir(C)"], "channels": ["C1"] },
+      "runtime": { "expect": ["sock.zygiskd(C)"], "channels": ["C4"] },
+      "hidden": { "expect": ["sock.zygiskd(C)"], "channels": ["C4"], "combo": "susfs-shamiko" }
+    },
+    "rezygisk": {
+      "name": "ReZygisk",
+      "baseline": "v1.0.x",
+      "history": "R§矩阵规格，缺独立版本和运行记录",
+      "install": { "expect": ["path.rezygisk.module_dir(C)"], "channels": ["C1"] },
+      "runtime": { "pending": "缺可单独归因的 L2 运行判据" },
+      "hidden": { "pending": "缺可单独归因的 L2 运行判据", "combo": "susfs-shamiko" }
+    },
+    "lsposed": {
+      "name": "LSPosed",
+      "baseline": "1.9.2",
+      "history": "A§一、二，仅构造路径，真注入待验",
+      "install": { "expect": ["app.lsposed_manager(C)"], "channels": ["C5"] },
+      "runtime": { "expect": ["sock.lsposed(C)"], "channels": ["C4"] },
+      "hidden": { "expect": ["sock.lsposed(C)"], "channels": ["C4"], "combo": "susfs-shamiko" }
+    },
+    "lspatch": {
+      "name": "LSPatch",
+      "baseline": "存量",
+      "history": "R§矩阵规格，缺独立安装和运行记录",
+      "install": { "expect": ["app.lspatch(B)"], "channels": ["C5"] },
+      "runtime": { "pending": "缺可单独归因的 L2 运行判据" },
+      "hidden": { "pending": "缺可单独归因的 L2 运行判据", "combo": "susfs-shamiko" }
+    },
+    "trickystore": {
+      "name": "TrickyStore",
+      "baseline": "1.4.1",
+      "history": "A§一、二，仅构造路径，L3 不属于 L2 样本",
+      "install": { "expect": ["path.trickystore.dir(C)"], "channels": ["C1"] },
+      "runtime": { "pending": "缺可单独归因的 L2 运行判据" },
+      "hidden": { "pending": "缺可单独归因的 L2 运行判据", "combo": "susfs-shamiko" }
+    },
+    "susfs": {
+      "name": "susfs",
+      "baseline": "v2.3.0",
+      "history": "A§三，API 29 起受限，P8 共享信号不足以归因",
+      "install": { "pending": "缺独立安装判据" },
+      "runtime": { "expect": ["fs.susfs(B)"], "channels": ["C2"], "maxApi": 28 },
+      "hidden": { "expect": ["fs.susfs(B)"], "channels": ["C2"], "maxApi": 28, "combo": "susfs-shamiko" }
+    },
+    "shamiko": {
+      "name": "Shamiko",
+      "baseline": "v1.2.5-414",
+      "history": "R§机型要求，缺全开组合独立配置证明",
+      "install": { "expect": ["path.shamiko.module_dir(C)"], "channels": ["C1"] },
+      "runtime": { "pending": "缺可单独归因的 L2 运行判据" },
+      "hidden": { "pending": "缺可单独归因的 L2 运行判据", "combo": "susfs-shamiko" }
+    },
+    "pif": {
+      "name": "PIF fork",
+      "baseline": "持续更新",
+      "history": "A§一、R§华为，仅构造路径和阴性对照",
+      "install": { "expect": ["path.pif.module_dir(C)"], "channels": ["C1"] },
+      "runtime": { "pending": "缺可单独归因的 L2 运行判据" },
+      "hidden": { "pending": "缺可单独归因的 L2 运行判据", "combo": "susfs-shamiko" }
+    }
+  }
+}

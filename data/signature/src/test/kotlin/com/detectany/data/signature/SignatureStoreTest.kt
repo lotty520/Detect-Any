@@ -10,6 +10,27 @@ import kotlin.test.assertTrue
 
 /** 任务 4.1/4.2 验证：schema 装载 + ed25519 验签 + 增量合并 + 拒绝路径。 */
 class SignatureStoreTest {
+    @Test
+    fun apatchMappingIsLocalToTheActiveSnapshot() {
+        val db = BundledSignatureDb.db
+        val original = db.supercalls.single { it.family == "apatch_supercall" }
+        val others = db.supercalls - original
+        fun mapped(vararg entries: SignatureDb.SupercallEntry) =
+            BundledSignatureDb.toSupercallSpecs(db.copy(supercalls = others + entries))
+        val active = mapped(original).single { it.family == original.family }
+        assertEquals(0x11581000L, active.helloCmd)
+        assertEquals(0x11581158L, active.helloMagic)
+        assertEquals(42L, mapped(original.copy(helloMagicHex = "2a")).last().helloMagic)
+        val remaining = mapped()
+        assertTrue(remaining.any { it.family == "ksu_reboot" })
+        assertEquals(remaining, mapped(original, original))
+        assertEquals(remaining, mapped(original.copy(superkey = " ")))
+        for (value in listOf(null, "", "0", "-1", "+1", "zz", "0x10", "8000000000000000", "00000000000000001")) {
+            assertEquals(remaining, mapped(original.copy(helloMagicHex = value)))
+            assertEquals(remaining, mapped(original.copy(helloCmdHex = value)))
+        }
+    }
+
 
     /** 动态基线（2026-11-11 根治：测试版本常量相对内置库计算，DB 升版零同步成本） */
     private val base: Long get() = BundledSignatureDb.db.version

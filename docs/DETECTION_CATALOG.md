@@ -168,7 +168,7 @@
 | 检测项 | 说明 | 置信 | 备注 |
 |---|---|---|---|
 | behavior.ksu_supercall | reboot(0xDEADBEEF,0xCAFEBABE) → anon_inode:[ksu_driver] | B | fork 隔离 + SIGSYS handler |
-| behavior.apatch_supercall | syscall(45, superkey, 0x1158 布局) HELLO 返回 0x11581158 | B | 无 key 时计时降级 |
+| behavior.apatch_supercall | arm64 上 HELLO 返回 0x11581158 | B | 受调用方授权限制。其余返回值不产出发现，生产采集未启用计时判定 |
 | behavior.legacy_prctl | prctl(0xDEADBEEF) 原厂返回 -EINVAL 被改 | C | 旧版 KSU 存量 |
 | behavior.selinux_label.* | 写探测 label：EPERM=域存在 / EINVAL=不存在 | B | PayPal 向量 |
 | behavior.nativebridge_sticky | NativeBridgeError()=true（粘滞标志） | B | ZN/ReZygisk 向量 |
@@ -176,6 +176,8 @@
 | behavior.triple_diff | 同一路径三路调用结果不一致 | **A** | 物理不变量 |
 
 ### supercall 特征库（3 族）
+
+APatch 按实际进程架构门控。测试诊断用 MATCH、NO_MATCH、UNSUPPORTED、NOT_RUN 和 UNKNOWN 分别表示匹配、已执行未匹配、架构不支持、明确跳过和无可信结果。只有匹配产生原有 B 级发现。错误号由本轮裸返回值推导，普通错误不能证明授权状态。诊断不单独计分。
 
 | family | magic/superkey | 框架 |
 |---|---|---|

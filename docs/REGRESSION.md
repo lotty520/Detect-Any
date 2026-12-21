@@ -1,7 +1,83 @@
 # 回归矩阵与实测记录
 
+> **现行真机基线（2026-12-21 起）** 仅含 Pixel 8（TP）与 Redmi 13C 5G（`23124RN87C`，FP）。两台按各自档案核准，干净模拟器另验。历史记录中的全矩阵、缺席及待补测结论保留当时口径。Pixel 4 和 `2607DRA18C` 转为扩展回归，缺席不再阻塞常规提交。
+
 > **FP 核准**：探针/特征库改动须过 `scripts/fp_certify.sh`（机型基线在 `scripts/baselines/`）——方法论见 [FP_CERTIFICATION.md](FP_CERTIFICATION.md)。
 > **TP 核准**：对抗组设备须过 `scripts/tp_certify.sh`（检出面 profile 在 `scripts/tp-profiles/`，P8 范例已入库）——mustHit 缺失 = 检出面退化告警。
+
+## 2026-12-21 APatch 运行态诊断（APD-FR-001 至 004、APD-NFR-001/002）
+
+Debug 主包 SHA-256 `340a12df49e18e8866c113c14a630e130fbad9f112a45d88721bc06f3fa9218a`，测试包 `a2fffab622504a0adffcf165c424d64b0a5016b2ffcdd4964e6f5b904c3eed96`。评分口径 2026-12-21，规则 v1，内置库 v19。核对 BuildConfig 的公钥和更新地址均为空。双 ABI 构建和 16 KB 对齐通过，主机 444 项通过，Lint 0 错误、37 警告。矩阵测试 20 项、核准脚本测试 38 项通过。
+
+**Pixel 8（API 36）**　在原权限下执行两次 `caffeinate -i /bin/bash scripts/tp_certify.sh "${SERIAL}" --record-diagnostics "${OUT}"`，各写一个新文件。schema 2 样本位于 `scripts/tp-samples/`。两个 run 不同，均为 11/12 OK，仅 C4 PLATFORM_LIMIT，C8 OK。相对首轮核准，必检项、发现数、评分和定性均未变。
+
+| 样本 | 写入时间（UTC+8） | 进程 ABI | 当轮结果 / 原因 / errno | C8 APatch 发现 | 分数 / 定性 / 发现数 | 必检 / 退出码 |
+|---|---|---|---|---|---|---|
+| pixel8-20261221-apd-01.json | 12:20:05 | arm64-v8a | NO_MATCH / NATIVE_ERROR / 2 | 无 | 84 / 是 / 10 | 5/5 / 0 |
+| pixel8-20261221-apd-02.json | 12:20:20 | arm64-v8a | NO_MATCH / NATIVE_ERROR / 2 | 无 | 84 / 是 / 10 | 5/5 / 0 |
+
+**E-007**　12:19:48 只读核对 APatch 版本为 11142，root 进程 `apd` 已运行 58 分 20 秒。12:22:09 再核对时已运行 1 小时 42 秒，覆盖两轮。另复核安装版本与 E-001、E-002 一致。普通应用环境记为 ordinary，未改变授权，未独立证实通道可用，`available` 与 `channelProof` 留空。该错误号不能说明是否授权。
+
+`python3 -B scripts/tp_matrix.py scripts/tp-samples/*.json` 按构建分组。新增组单机通过 2/2，APatch 安装态命中 2/2，运行态两轮均待验证，命中率不可计算。历史组仍为诊断未知。未提供已有授权的专用阳性对照，真实 MATCH 未验证。
+
+
+**干净模拟器**　`detectany_demo`（API 35，arm64，3 GB，只读、无快照）安装上列两包。启动时系统界面曾提示无响应，选择等待后恢复。正常启动按界面节点点击 Start Scan 和 Threats，L2 用时 2940 ms，覆盖受限，78 分、已定性、8 个威胁 / 9 条发现。两次设备套件中的 L2 均为 92 分、已定性、10 条发现，仅 C4 PLATFORM_LIMIT，C8 OK。测试进程多出预期的 `automation.instrumented(B)`。两种模式与各自既有基线一致，均无新增 ROOT、HOOK 或 INSTRUMENTATION。
+
+通过 `adb -s emulator-5554 shell am instrument -w com.detectany.app.test/androidx.test.runner.AndroidJUnitRunner` 定向运行整套测试。首轮 shell 退出 0 但 JUnit 有 1 项失败。加 `-r` 原包复跑退出 0，31 项中 29 通过、0 失败、2 按条件跳过（专用 APatch 阳性对照、scrcpy 虚拟屏）。首轮的 `ScanCoverageDeviceTest.coverageAcrossPagesAndRecovery` 第 162 行等待超时，单独复跑两次一过一失败，失败时后续节点快照都能看到预期文案。该 UI 测试仍不稳定，未调整断言或等待时间。
+
+**Redmi 13C 5G（23124RN87C，API 35）**　与 Pixel 8 使用相同的主包和测试包，两个 SHA-256 均与上文一致。首次核准在安装测试包时退出 3，未产生 L2 结果。单独重试安装成功后，12:29:33–12:29:41（UTC+8）完整重跑 `caffeinate -i /bin/bash scripts/fp_certify.sh "${SERIAL}"`，退出 0。L1 六项全过，L2 为 11/12 OK，仅 C4 PLATFORM_LIMIT，C8 OK。36 分、未定性、8 条发现，与原基线一致。含 6 条 `mount.overlay.*(C)`、1 条 `screenshare.adb_enabled(C)` 和测试框架的 1 条 `automation.instrumented(B)`。无 A 级、无基线外发现、无 APatch 行为误报，未修改机型档案。
+
+## 2026-12-21 真阳性矩阵首轮核准
+
+两轮均使用下方「生效评分策略核验」中 SHA-256 相同的 Debug 主包与测试包。评分口径取 2026-12-21，规则 v1。用 `apkanalyzer dex code --class com.detectany.app.BuildConfig` 核对主包，公钥和更新地址均为空。按 `ScanOrchestrator.kt` 和 `SignatureStore.kt` 的加载路径，验签器为空时无法应用磁盘或在线更新，本轮生效库为内置 v19。
+
+| 样本（scripts/tp-samples/） | 设备 | L2 覆盖 | 分数 / 定性 | 发现 | 必检 | 退出码 |
+|---|---|---|---|---:|---:|---:|
+| pixel8-20261221.json | Pixel 8，API 36，arm64-v8a | 11/12 OK，仅 C4 PLATFORM_LIMIT | 84 / 是 | 10 | 5/5 | 0 |
+| pixel8-20261221-02.json | 同一设备，修正新机引导兼容性后复跑 | 11/12 OK，仅 C4 PLATFORM_LIMIT | 84 / 是 | 10 | 5/5 | 0 |
+
+运行 `caffeinate -i /bin/bash scripts/tp_certify.sh "${SERIAL}" --record "${OUT}"`，两次分别指定新文件。两轮都满足至少 50 分且已定性，精确命中 `prop.verified_boot_lie(A)`、`app.sukisu(B)`、`app.apatch(B)`、`prop.zygisk_denylists(B)`、`app.hma(C)`。这是测试框架下的 L2，单机通过 2/2。
+
+**安装态独立证据**　两轮之间只读核对目标的 `pm list packages --show-versioncode` 和 `dumpsys package`。下表仅列相关管理器。用数字 versionCode 分组，系统报告的最后更新时间均早于两轮。C5 两轮均可用。
+
+| 引用 | 目标与系统包名 | versionName | versionCode | 最后更新（设备时间） | 安装态 |
+|---|---|---|---:|---|---|
+| E-001 | SukiSU-Ultra · `com.sukisu.ultra` | v3.1.8 | 13250 | 2026-11-10 05:54:53 | 2/2 |
+| E-002 | APatch · `me.bmax.apatch` | 166daa0 | 11142 | 2026-11-10 05:44:37 | 2/2 |
+
+`python3 -B scripts/tp_matrix.py scripts/tp-samples/*.json` 回放得到安装态实测 2/13、命中目标 2/13。此两版均不同于「矩阵规格」的历史基线，未覆盖 SukiSU-Ultra v4.3.0-r1 和 APatch 11282。其余 11 个目标本轮未核准安装态。旧记录与构造样本的逐项目来源和缺口见 `scripts/tp_plan.json` 的 history。干净设备的 FP 核准另计，`2607DRA18C` 仍缺席。
+
+### Pixel 8 运行态复核（TP-FR-002、TP-FR-003）
+
+两份原始样本在 11:43:18 和 11:47:05 写入。11:52:53 和 11:53:23（均为 UTC+8）通过设备已有授权只读核对进程名、运行时长、可执行文件或已加载的模块文件，以及模块版本与停用标记。第一次核对时四个进程已持续运行 31 分 25 秒至 31 分 34 秒，第二次时长均递增约 30 秒。由此推断同一批进程覆盖两轮扫描。三个模块的版本文件修改时间均早于进程启动，未见停用或移除标记。仅补录原轮次的独立证据，未新增扫描。守护进程在运行不能证明对特定应用的注入或隐藏策略已生效。
+
+| 引用 | 目标与版本 | 独立运行证据 | 两轮 L2 的运行态判定 |
+|---|---|---|---|
+| E-003 | APatch 11142 | `su -v` 返回 `11142:APatch`，root 进程 `apd` 的执行文件与守护进程一致 | C8 完成，两次均未出现 `behavior.apatch_supercall(B)`。报告不提供该子探针的授权状态，通道可用性留空，待验证 |
+| E-004 | Zygisk Next 1.3.4（746） | `zn-daemon` 执行该模块的 `zygiskd64` | 依赖 C4，两轮均因平台限制无效 |
+| E-005 | LSPosed 1.9.2（7291） | `lspd` 加载该模块的 `daemon.apk` | 依赖 C4，两轮均因平台限制无效 |
+| E-006 | Tricky Store 1.4.1（245） | `TrickyStore` 加载该模块的 `service.apk` 和 `libtricky_store.so` | 计划尚无可单独归因的 L2 运行判据，待验证 |
+
+SukiSU-Ultra 仅核实管理器版本，未独立确认内核实现或运行状态。未观察到相应名称的服务不足以证明未启用。没有 susfs 和 Shamiko 同时全开的独立证明，组合捕获率不可计算，无法判定 85% 是否达标。
+
+两轮合计独立确认 4 个目标在运行，运行态可判覆盖 0/13，命中率不可计算。已记录的 5 个运行态案例每轮 2 项无效、3 项待验证，均未判漏报。新增独立运行证据与探针结果分列的回归测试后，`python3 -B scripts/test_tp_matrix.py` 通过 16/16。
+
+**工具回归**　旧脚本用配置副本回放时，紧凑格式把实际 1/5 判为通过，还把 `app.ksunext(B)` 当作 `app.ksu(B)`。新脚本对原始、紧凑、换序配置都报 1 项命中、4 项缺失、退出 1，近似名称和错级均不命中。Bash 3.2 下 `/bin/bash scripts/test_certify_scan.sh` 通过 38/38，`openspec validate tp-validation-matrix --strict` 通过。新增测试覆盖同轮去重、冲突、分组、无效和缺证据、组合 17/20 与 16/20、乱序离线重放及隐私过滤。未改探针、评分、特征库或既有设备基线。
+
+### E-003 复核补充 · APatch 运行态缺口（2026-12-21）
+
+**判断**　两轮都没有观察到 C8 的 APatch 成功响应。最符合现有证据的解释是普通应用没有该接口的调用授权。实际启动的内核补丁版本、扫描当时的内核授权表及两次调用的返回值均未留证，不能断言两次均被拒绝。两轮仍保留 `enabled=true`、`available=null`，不计入运行态命中率。84 分和单机五项全中只能说明该设备达到整机门槛。
+
+| 核对层次 | 证据与结论 |
+|---|---|
+| 设备与权限 | 11:58:54（UTC+8）只读核对当前 Debug 主包 versionCode 7，实际主 ABI 为 arm64-v8a。APatch 持久配置最后修改于 2026-10-30，未见主包或测试包的显式记录。此前能从 ADB 核实守护进程，不能据此推断应用进程也有权限。未读取设备密钥或变更授权。 |
+| 上游实现 | 11142 默认打包的 KernelPatch 0.12.2 在分派 HELLO 前核对调用方，低位命令和成功返回值与项目一致。该版本未检查命令高位版本，缺高位不足以解释本次缺项。版本范围及原始来源见 `docs/FRAMEWORK_INTERFACES.md` §2.1。 |
+| 采集与评分 | 复核两份 APK 的 SHA-256 与原样本相同。用 apkanalyzer 检查主包 DEX，确认 C8 调用 APatch 探针并比较返回值。两轮 C8 均 OK，唯一受限通道为 C4。检测引擎保留原始发现，核准报告直接遍历这些发现。C5 的 `app.apatch(B)` 单独就能命中 `rule.apatch`，无需 C8 命中。 |
+| 诊断证据 | `BehaviorCollector.kt` 的 `apatchSupercall` 将返回值和耗时等放入 meta，只有成功值产生 B 级发现。`ReportUiSmokeTest.kt` 的 v2 报告未输出这些元数据。ARM64 裸调用直接返回负错误码，`probes.cpp` 的 `da_apatch_probe` 另读 libc errno，后者为零也不能证明成功。计时分支未接入生产 collect。 |
+
+**后续验证优先级**　先在测试报告中按轮次记录脱敏的结果类别和 ABI，保留成功、普通失败、不支持和未执行的区别。普通失败本身无法区分未授权与原厂内核。再以专用测试环境对照已知可用通道与普通应用场景，保持真实设备权限不变。不要把授权环境下的检出率外推到普通应用，也不要用耗时或管理器命中替代运行态证据。
+
+**独立的实现偏差**　`SignatureDb` 中的 `helloMagicHex` 未通过 `SupercallSpec` 传至比较逻辑，与 `openspec/specs/signal-collection/spec.md` 的特征数据约束不一致。v19 与硬编码值相同，本轮未发现数值不匹配。主机 `./gradlew --offline :collectors:behavior-probe:testDebugUnitTest :data:signature:test :core:rules:test --rerun-tasks` 通过 40/40（3 + 35 + 2）。现有 APatch 主机用例仅校验默认命令布局；`CollectorSmokeTest.c8BehaviorProbeCleanNoFalsePositive` 对真机也断言零发现，不能承担运行态正向验收。
 
 ## 2026-12-18 评分一致性回放
 
@@ -32,7 +108,7 @@
 - 复核 KSU 同域双 B、Magisk 同域 B+C、同采集器跨框架、C12 复合 B 加 ADB C。分开比较同域定性变化与域权重变化。
 - 区分三项电池、SIM 加两项电池、三类独立 C、节律 B 和无电话硬件。检查合法平板及无 SIM 设备的结果。
 - 重跑自保护 A 加其他采集器超时、三类空态和 v2 导出。采集不完整时禁止产生风险下降趋势。
-- 如果调整分级，须用新包重新验证干净模拟器、全矩阵干净真机和已建档对抗机，按覆盖条件分列，旧成绩不得代替新策略核准。
+- 如果调整分级，须用新包重新验证干净模拟器和现行双机基线，按覆盖条件分列，旧成绩不得代替新策略核准。新增 A/B 级信号另按多厂商准入要求核验。
 
 ## 2026-12-21 生效评分策略核验
 
@@ -456,11 +532,11 @@
 | 12 | Shamiko | v1.2.5-414 | 0 |
 | 13 | PIF fork | 持续更新 | 0 |
 
-**机型要求**：Android 7.x arm32 ≥1 台（su 探针/seccomp 空间/包枚举红利路径）、
-Android 8-12 中端 ≥2 台（含骁龙 7 系时延基准机）、Android 13-16 旗舰 ≥2 台、
-**susfs+Shamiko 全开对抗组 ≥1 台**（F06/F07 专项口径）。
+**机型要求** 常规真机核准使用 Pixel 8 和 Redmi 13C 5G。13 项目标按实测证据记录，双机通过不代表目标全部覆盖。
 
-## 当前基线（干净模拟器 API 35 + Pixel 8 对抗组双设备，2026-11-10）
+扩展覆盖目标保留 Android 7.x arm32 ≥1 台、Android 8–12 中端 ≥2 台（含骁龙 7 系时延基准机）、Android 13–16 旗舰 ≥2 台和 susfs + Shamiko 全开对抗组 ≥1 台（F06/F07 专项）。
+
+## 历史基线（干净模拟器 API 35 + Pixel 8 对抗组双设备，2026-11-10）
 
 - 设备测试：**42/42 通过（21 × 2 设备），0 误报**
 - 检出率：模拟器侧验证「干净不误报」；P8 对抗组（APatch+susfs 深隐藏+manager 卸载）

@@ -154,7 +154,7 @@ private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, m
                         )
                         StatusChip(row.status.name)
                     }
-                    r.meta.filterKeys { it !in setOf("elapsedMs", "error") }.entries.take(3).forEach { (k, v) ->
+                    r.meta.filterKeys { it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") }.entries.take(3).forEach { (k, v) ->
                         val humanKey = when (k) {
                             "unixGate" -> "socket gate"
                             "probed" -> "paths probed"

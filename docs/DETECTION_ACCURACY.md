@@ -31,7 +31,7 @@
 | frida.*（maps/thread/rwx） | B | ~~从未在装 Frida 的设备上正向验证~~ → 已补齐（2026-12-15 核对更正）：maps / 线程名 2026-11-11（模拟器 + frida-server 17.26.2 注入，见上表）；rwx.anon_clusters / external_mapping / glib_threads 2026-11-16（P8 改名 gadget 注入下三防线全中，见 REGRESSION 当日节）。四防线里 dbus（控制端点）对真实 frida-server 2026-12-16 实测：只认 `REJECTED` 的旧判据漏报，同日改两段式后命中（下一行） |
 | frida.dbus.port*（B） | B | **只认 `REJECTED` 的旧判据对真实 frida-server 实测漏报（2026-12-16，v0.4.3 及之前）**：❌ P8 上 frida-server 16.5.7 / 17.9.1 / 17.15.2 / 17.18.0 / 17.26.2 以 root 监听 27042，对 D-Bus 握手一律回 `HTTP/1.0 400 Bad Request`——控制端点是 libsoup 上的 HTTP 服务（frida-core `lib/base/socket.vala` 的 `WebService`），D-Bus 走 `/ws` 的 WebSocket；旧判据 3 次全扫零命中。**两段式判据**（分支 `fix/dbus-ws-transport`，2026-12-16）：握手等不到应答就补发空行 → 回 400 → 另起连接发 `/ws` 升级，`101` + 对固定 Key 的规定 `Sec-WebSocket-Accept` 才算。实证：P8 上 17.26.2 3/3、17.18.0 / 17.15.2 / 17.9.1 各 1/1、16.5.7 稳定后 2/2；✅ 2026-12-17 干净模拟器（REGRESSION 当日节）：真实 17.26.2（root）instrumented 5/5 + 界面 94 分、旧式 `REJECTED` 回归 3/3、四种不应报的假端点各 3/3 不报、干净侧 10 轮 92 分 / 10 条 = 基线、设备测试 26/26。读等待 2026-12-17 由每步 100ms 提到 300ms（留余量：两段式要两步都等到，经 `adb forward` 量到应答离群值 91–262ms；干净设备零成本，有 frida 时 C9 多约一份预算）。⚠️ 新进程的冷启动首轮或重负载下，扫描撞引擎 10s 截止时 C9 连同 C6 / C7 被整体置 Blocked、不计分——当天观察到的每一次漏报（含 16.5.7 刚启动那一轮）都是这个机制，没有一次能归到读预算上；真机 `23124RN87C`（2026-12-17，最终包）：`fp_certify.sh` PASS ×3，旧式假服务 2/2、`/ws` 假端点 2/2（36 → 52 分定性）、只回 400 的 2/2 不报；2026-12-17 已先并入 main，`2607DRA18C` 用最终包的 `fp_certify.sh` 待补。下面「模拟应答」的各项工作只证明探针认得出假服务回的那句应答：2026-12-14 之前 app 无 INTERNET，回环 socket 也建不了（EACCES），本探测在设备上从未执行成功过。2026-12-15 模拟器（API 35）：客体内假服务回整行 `REJECTED EXTERNAL DBUS_COOKIE_SHA1 ANONYMOUS\r\n` → 命中 `frida.dbus.port27042`（安静 4/4、3/3；客体 CPU 被抢占时 4/4）；带同样字样的 HTTP 应答不命中（0/2 轮）；干净侧零产出（UI 正常启动 78 分 / 9 条、instrumented 多轮）；真静默监听（连着不应答）零产出。真机 `2607DRA18C`（Android 16）：shell 用户起假服务 → 2/2 命中（36 → 52 分定性），`fp_certify.sh` PASS；`23124RN87C`（Android 15，v0.4.3 发布包，2026-12-16）：同法 2/2（46 → 60 分定性），干净态 `fp_certify.sh` PASS ×2。**读预算**原为每端口 5ms，是按时延上限拍的：设备忙时（模拟器开机后繁忙时段）同一个握手只读到 43% 的应答——2026-12-15 改为总量 100ms 按候选数平摊、单端口下限 5ms（干净设备零成本，见 REGRESSION 当日节）。⚠️ 仍待：更早版本（<16.5.7）是否仍回 `REJECTED`（无样本）、改端口形态、API ≤27 多端口枚举的真机干净侧（会对系统级监听端口逐个握手）。应答判据 2026-12-15 按源码取证收紧为整行 `REJECTED <机制列表>`（frida-core 17.26.2 → Efni → frida-forks/glib `gdbusauth.c`——该段认证跑在 WebSocket 里，不在裸 TCP 上，2026-12-16 更正）；主机侧握手脚本与应答判定由 InstrumentProbeDbusTest / C9AnalyzerTest 以回环假服务端固定 |
 | behavior.ksu_supercall / legacy_prctl | A/B | P8 是 APatch——KSU reboot 探针从未在 KSU 设备真命中 |
-| behavior.apatch_supercall | B | P8 superkey 未知——syscall45 HELLO 从未真响应验证 |
+| behavior.apatch_supercall | B | 2026-12-21 P8 已确认 APatch 11142 运行。历史两轮无子探针诊断，新增两轮普通应用均已执行，NO_MATCH，errno=2。通道可用性未核实，四轮均待验证，见 REGRESSION E-003、E-007 |
 | mem.known_path / injected_memfd / hidden_mapping / libart_cow / fd_data_adb | B/C | LSPosed/Zygisk 内存痕迹从未在真注入环境验证（P8 深隐藏不注入我进程） |
 | screenshare.scrcpy_socket / scrcpy_hid / virtual_input | A/B | 从未连接真实 scrcpy 验证 |
 | screenshare.recording_active | B | 系统录屏回调从未被真实录屏触发验证 |
@@ -41,7 +41,7 @@
 | behavior.nativebridge_sticky / ptrace_residue / selinux_label.* | B/C | ZN/NyaZygisk/SELinux 域探针无对应真机 |
 | emulator.cpu_mismatch / virtual.container.path | C | 无对应环境 |
 | prop.area_anomaly | B | resetprop 痕迹扫描无对抗组验证 |
-| mount.overlay.* / source_magisk / debug_ramdisk / fstype_cross | B/C | Magisk 挂载形态从未在真 Magisk 设备验证（P8 是 susfs 全隐藏） |
+| mount.overlay.* / source_magisk / debug_ramdisk / fstype_cross | B/C | Magisk 挂载形态从未在真 Magisk 设备验证。P8 本轮已确认 APatch 运行，susfs 全隐藏状态未独立核实 |
 | speedhack.clock_drift | B | 干净侧漂移 0ms 已证；加速外挂真机未测 |
 | attest.cross.* / software_backed | A/B | ~~断链未接线~~ → **已接线（2026-11-12 审计修正：5ac1805 后 L3 实质判定，真机 TEE 已验）**；TP 侧对抗组（TrickyStore 实机）仍待补 |
 | attest.keybox_revoked | A | **此前从未执行过**：app 未声明 INTERNET，吊销列表拉取恒 EACCES，被吞掉后按「列表为空」判 Trusted——「已核未命中」实为「没能检查」。2026-12-14 补权限 + TLS 钉根后生效；2026-12-15 模拟器四态实证：联网 `crl=live`（1875 条吊销序列号，快照落盘）→ 断网 `crl=snapshot` → 快照超龄或时钟回拨 `crl=unavailable`（不计分）。⚠️ 真阳性仍待：TrickyStore 实机的吊销 keybox |
@@ -66,7 +66,7 @@ prop.build_pair×6 / debuggable / test_keys / adb_session（开发者场景已�
 ## 五、结论与处置
 
 1. **TP 侧矩阵缺失是当前最大准确性盲区**：145 项中约 40 项仅有 FP 侧证据。
-   REGRESSION 开篇的「13 项目标 × 机型矩阵」即为设计好的 TP 验证计划，从未执行
-   （仅 P8 对抗组单点）。**建议：按矩阵补齐 Magisk/KSU/scrcpy/Frida 真机各一台的正向验证**。
+   2026-12-21 已在 Pixel 8 启动 13 项目标的矩阵验证，安装态覆盖 2/13（APatch、SukiSU-Ultra）。
+   各层独立统计，运行态和隐藏组合仍缺有效样本。详见 `docs/REGRESSION.md` 和 `scripts/tp_plan.json`。
 2. 分级纪律已达标：无越权分级（第十一轮后），A 级全部有物理不变量论证。
 3. 不可达/未接线项已全部在 spec/catalog 标注，无虚假承诺残留。

@@ -212,7 +212,7 @@ object SigdbTool {
         val payload = decodePayload(File(o.value("payload")).readText())
         // 条目字段的合法性沿用设备侧映射：未知的 confidence / category 在这里就抛，而不是发出去才发现装不上
         BundledSignatureDb.toEntries(payload)
-        BundledSignatureDb.toSupercallSpecs(payload)
+        BundledSignatureDb.toSupercallSpecs(payload, strict = true)
         val key = readKey(File(o.value("key")))
         val full = o.flag("full")
         val dbDir = File(o.valueOrNull("db-dir") ?: "db")

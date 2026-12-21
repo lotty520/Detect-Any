@@ -198,6 +198,8 @@ pin 轮换：Google 若改用不在 `GooglePins.GTS_ROOT_SPKI` 内的根密钥�
 
 ## 发布装配清单（每次发版必做）
 
+打 tag 前按 `docs/FP_CERTIFICATION.md` 核对同版 Pixel 8 真阳性、Redmi 13C 5G（`23124RN87C`）误报核准及 connected 套件结果。其他机型的历史档案用于扩展回归。
+
 1. **自保护 XOR 常量替换**：`core/native-platform/src/main/cpp/guard.cpp` 中
    `SIG_A/SIG_B`（APK 签名摘要）与 `CRC_A/CRC_B`（classes.dex CRC32）按发布产物替换
    （debug 构建默认以当前构建实测值为预期，release 必须替换否则自保护失效）。

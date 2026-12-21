@@ -3,6 +3,17 @@ function reject(why) {
     print "ENV-ERROR: " why > "/dev/stderr"
     exit 3
 }
+format == "tpdiag" && index($0, "APATCH-DIAG ") {
+    line = $0
+    sub(/^.*APATCH-DIAG /, "", line)
+    if (line ~ ("(^| )run=" run "( |$)")) {
+        diagCount++
+        if (line ~ ("^v=1 run=" run " abi=(arm64-v8a|armeabi-v7a|unknown) outcome=(MATCH|NO_MATCH|UNSUPPORTED|NOT_RUN|UNKNOWN) reason=(NONE|NATIVE_ERROR|OTHER_RETURN|ABI|CONFIG|GATED|NO_RESULT) errno=(-|[1-9][0-9]?[0-9]?[0-9]?) END=" run "$")) {
+            split(line, d, " ")
+            diag = substr(d[3],5) " " substr(d[4],9) " " substr(d[5],8) " " substr(d[6],7)
+        }
+    }
+}
 index($0, "SCAN-REPORT v=2 run=" run " ") {
     sub(/^.*SCAN-REPORT /, "")
     report = $0
@@ -24,7 +35,7 @@ END {
         if (split(rows[i], parts, ":") != 3 || !(parts[1] in expected)) reject("采集器未知或重复")
         delete expected[parts[1]]
         if (rows[i] == "C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT") limited=1
-        else if (parts[2] != "OK" || parts[3] != "NONE") reject("采集未完成 " rows[i])
+        else if (parts[2] != "OK" || parts[3] != "NONE") reject("采集未完成 " parts[1] (parts[3]=="TIMEOUT" ? " TIMEOUT" : ""))
     }
     if (fields[4] != (limited ? "state=LIMITED" : "state=COMPLETE")) reject("覆盖状态矛盾")
     if (fields[7] !~ /^score=[0-9]+$/ || substr(fields[7],7)+0 > 100 ||
@@ -36,5 +47,11 @@ END {
     if (n != substr(fields[9],10)+0) reject("发现计数异常")
     for (i=1; i<=n; i++) if (hits[i] !~ /^[^ ();]+\([ABC]\)$/) reject("发现格式异常")
     if (limited) print "  [LIMITED] C4_ENDPOINT PLATFORM_LIMIT" > "/dev/stderr"
+    if (format == "tp" || format == "tpdiag") printf "%s ", (limited ? "C4_PLATFORM_LIMIT" : "COMPLETE")
     print substr(fields[7],7), substr(fields[8],12), report
+    if (format == "tpdiag") {
+        if (!diagCount) print "MISSING"
+        else if (diagCount != 1 || !diag) print "INVALID"
+        else print diag
+    }
 }

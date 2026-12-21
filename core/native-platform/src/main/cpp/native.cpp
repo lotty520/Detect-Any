@@ -202,6 +202,16 @@ extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(ProbeJni_ksuProbe)(JNIEnv *env,
     return to_string_array(env, out);
 }
 
+extern "C" JNIEXPORT jstring JNICALL DA_PKG(ProbeJni_compiledAbi)(JNIEnv *env, jobject) {
+#if defined(__aarch64__)
+    return env->NewStringUTF("arm64-v8a");
+#elif defined(__arm__)
+    return env->NewStringUTF("armeabi-v7a");
+#else
+    return env->NewStringUTF("unknown");
+#endif
+}
+
 extern "C" JNIEXPORT jlongArray JNICALL DA_PKG(ProbeJni_apatchProbe)(JNIEnv *env, jobject,
                                                                      jstring jkey, jlong cmd) {
     const char *key = env->GetStringUTFChars(jkey, nullptr);

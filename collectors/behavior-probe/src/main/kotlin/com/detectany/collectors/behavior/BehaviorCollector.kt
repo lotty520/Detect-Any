@@ -6,6 +6,8 @@ import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
+import com.detectany.core.model.SupercallSpec
+import com.detectany.core.nativeplatform.SyscallJni
 import com.detectany.core.nativeplatform.JniSyscallBackend
 import com.detectany.core.nativeplatform.ProbeJni
 import com.detectany.core.nativeplatform.TriplePathExecutor
@@ -18,51 +20,48 @@ import com.detectany.core.nativeplatform.TriplePathExecutor
 class BehaviorCollector(
     private val ksuMagic1: Long = KSU_MAGIC1,
     private val ksuMagic2: Long = KSU_MAGIC2,
-    private val apatchSuperkey: String = "su",
-    private val apatchHelloCmd: Long = APATCH_HELLO_CMD,
+    private val apatch: SupercallSpec? = null,
     private val legacyPrctlOption: Long = LEGACY_KSU_OPTION,
     private val tripleExecutor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
 ) : Collector {
 
     /** 特征数据装配工厂（specs：magic MUST 来自特征数据，MUST NOT 编译期写死）。 */
     constructor(
-        supercalls: List<com.detectany.core.model.SupercallSpec>,
+        supercalls: List<SupercallSpec>,
         tripleExecutor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
     ) : this(
         ksuMagic1 = supercalls.firstOrNull { it.family == "ksu_reboot" }?.magic1 ?: KSU_MAGIC1,
         ksuMagic2 = supercalls.firstOrNull { it.family == "ksu_reboot" }?.magic2 ?: KSU_MAGIC2,
-        apatchSuperkey = supercalls.firstOrNull { it.family == "apatch_supercall" }?.superkey ?: "su",
-        apatchHelloCmd = supercalls.firstOrNull { it.family == "apatch_supercall" }?.helloCmd ?: APATCH_HELLO_CMD,
+        apatch = supercalls.singleOrNull { it.family == "apatch_supercall" },
         legacyPrctlOption = supercalls.firstOrNull { it.family == "legacy_ksu_prctl" }?.magic1 ?: LEGACY_KSU_OPTION,
         tripleExecutor = tripleExecutor,
     )
 
     override val id: CollectorId = CollectorId.C8_BEHAVIOR
 
-    override fun collect(input: ScanInput): CollectorResult = try {
-        val findings = mutableListOf<Finding>()
-        findings += BehaviorProbes.ksuSupercall(ksuMagic1, ksuMagic2)
-        findings += BehaviorProbes.apatchSupercall(apatchSuperkey, apatchHelloCmd)
-        findings += BehaviorProbes.legacyPrctl(legacyPrctlOption)
-        findings += BehaviorProbes.selinuxLabelSemantics()
-        findings += BehaviorProbes.nativebridgeSticky()
-        findings += BehaviorProbes.ptraceResidue(tripleExecutor)
-        CollectorResult(
-            collector = id,
-            status = CollectorResult.Status.OK,
-            findings = findings,
-            meta = BehaviorProbes.lastMeta,
-        )
+    override fun collect(input: ScanInput): CollectorResult = collectRound {
+        buildList {
+            addAll(ksuSupercall(ksuMagic1, ksuMagic2))
+            addAll(apatchSupercall(apatch))
+            addAll(legacyPrctl(legacyPrctlOption))
+            addAll(selinuxLabelSemantics())
+            addAll(nativebridgeSticky())
+            addAll(ptraceResidue(tripleExecutor))
+        }
+    }
+
+    // 扫描超时后线程仍可能返回。每轮持有自己的元数据，阻塞时丢弃部分结果。
+    internal fun collectRound(probe: BehaviorProbes.() -> List<Finding>): CollectorResult = try {
+        val round = BehaviorProbes()
+        val findings = round.probe()
+        CollectorResult(id, CollectorResult.Status.OK, findings, round.meta)
     } catch (e: Throwable) {
-        CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
+        CollectorResult(id, CollectorResult.Status.BLOCKED, meta = mapOf("error" to e.javaClass.simpleName))
     }
 
     companion object {
         const val KSU_MAGIC1 = 0xDEADBEEFL
         const val KSU_MAGIC2 = 0xCAFEBABEL
-
-        /** APatch ver_and_cmd：(KP 版本 << 32) | (0x1158 << 16) | SUPERCALL_HELLO(0x1000) */
-        const val APATCH_HELLO_CMD = (0x1158L shl 16) or 0x1000L
 
         /** 旧版 KSU prctl option（v1.0.5 及以前） */
         const val LEGACY_KSU_OPTION = 0xDEADBEEFL
@@ -78,9 +77,10 @@ class BehaviorCollector(
 }
 
 /** 行为探针（采集层薄封装；判定常量进 Finding，规则层可复核）。 */
-object BehaviorProbes {
+internal class BehaviorProbes {
 
-    internal var lastMeta: Map<String, String> = emptyMap()
+    var meta: Map<String, String> = emptyMap()
+        private set
 
     /** KSU 系：reboot 双魔数 → fd 表新增 anon_inode（未授权命令 -EPERM 可区分）。 */
     fun ksuSupercall(magic1: Long, magic2: Long): List<Finding> {
@@ -89,7 +89,7 @@ object BehaviorProbes {
         val ret = Regex("ret=(-?\\d+)").find(head)?.groupValues?.get(1)?.toLongOrNull()
         val errno = Regex("errno=(-?\\d+)").find(head)?.groupValues?.get(1)?.toIntOrNull()
         val newFds = out.drop(1)
-        lastMeta = lastMeta + ("ksuRet" to head)
+        meta = meta + ("ksuRet" to head)
         return buildList {
             newFds.filter { it.contains("ksu_driver") }.forEach { fd ->
                 add(
@@ -107,29 +107,59 @@ object BehaviorProbes {
         }
     }
 
-    /** APatch：syscall 45 + 0x1158 布局；SUPERCALL_HELLO 返回 0x11581158 为强命中。 */
-    fun apatchSupercall(superkey: String, helloCmd: Long = BehaviorCollector.APATCH_HELLO_CMD): List<Finding> {
-        val r = ProbeJni.apatchProbe(superkey, helloCmd)
-        val ret = r[0]
-        lastMeta = lastMeta + mapOf("apatchRet" to ret.toString(), "apatchErrno" to r[1].toString(), "apatchNs" to r[2].toString())
-        return if (ret == APATCH_HELLO_MAGIC) {
-            listOf(
-                Finding(
-                    ruleId = "behavior.apatch_supercall",
-                    collector = CollectorId.C8_BEHAVIOR,
-                    confidence = Confidence.B,
-                    category = Finding.Category.ROOT_KERNEL,
-                    framework = "apatch",
-                    detail = "APatch supercall HELLO returned 0x11581158",
-                    raw = mapOf("ret" to ret.toString(16)),
-                ),
-            )
-        } else {
-            emptyList() // 无 superkey 时退化为 truncate 失败；计时侧信道进 meta 供规则层统计
+    /** APD-FR-002：只调用一次，诊断与发现使用同一个返回值。 */
+    fun apatchSupercall(
+        spec: SupercallSpec?,
+        abi: String = processAbi(ProbeJni.compiledAbi(), android.os.Process.is64Bit()),
+        allowed: () -> Boolean = { SyscallJni.svcNrAllowed(45L) },
+        invoke: (String, Long) -> LongArray = { key, cmd -> ProbeJni.apatchProbe(key, cmd) },
+    ): List<Finding> {
+        fun diagnostic(outcome: String, reason: String) {
+            meta = meta + mapOf("apd.abi" to abi, "apd.outcome" to outcome, "apd.reason" to reason)
         }
+        val key = spec?.superkey
+        val cmd = spec?.helloCmd
+        val expected = spec?.helloMagic
+        when {
+            abi == "armeabi-v7a" -> diagnostic("UNSUPPORTED", "ABI")
+            abi != "arm64-v8a" -> diagnostic("UNKNOWN", "NO_RESULT")
+            key.isNullOrBlank() || cmd == null || cmd <= 0 || expected == null || expected <= 0 ->
+                diagnostic("NOT_RUN", "CONFIG")
+            !allowed() -> diagnostic("NOT_RUN", "GATED")
+            else -> {
+                val result = invoke(key, cmd)
+                check(result.size == 3)
+                val ret = result[0]
+                meta = meta + mapOf("apatchRet" to ret.toString(), "apatchErrno" to result[1].toString(),
+                    "apatchNs" to result[2].toString())
+                if (ret == expected) {
+                    diagnostic("MATCH", "NONE")
+                    return listOf(Finding(
+                        ruleId = "behavior.apatch_supercall",
+                        collector = CollectorId.C8_BEHAVIOR,
+                        confidence = Confidence.B,
+                        category = Finding.Category.ROOT_KERNEL,
+                        framework = "apatch",
+                        detail = "APatch supercall HELLO returned 0x${ret.toString(16)}",
+                        raw = mapOf("ret" to ret.toString(16)),
+                    ))
+                }
+                diagnostic("NO_MATCH", if (result[1] > 0) "NATIVE_ERROR" else "OTHER_RETURN")
+            }
+        }
+        return emptyList()
     }
 
-    private const val APATCH_HELLO_MAGIC = 0x11581158L
+    companion object {
+        private const val EINVAL = 22
+        private const val EPERM = 1
+
+        fun processAbi(compiled: String, is64Bit: Boolean): String = when {
+            compiled == "arm64-v8a" && is64Bit -> compiled
+            compiled == "armeabi-v7a" && !is64Bit -> compiled
+            else -> "unknown"
+        }
+    }
 
     /**
      * 旧版 KSU（存量老内核）：prctl(0xDEADBEEF)。
@@ -139,7 +169,7 @@ object BehaviorProbes {
     fun legacyPrctl(option: Long = BehaviorCollector.LEGACY_KSU_OPTION): List<Finding> {
         val r = ProbeJni.prctlProbe(option, 2L, 0L, 0L, 0L)
         val ret = r[0]
-        lastMeta = lastMeta + mapOf("legacyPrctlRet" to ret.toString(), "legacyPrctlErrno" to r[1].toString())
+        meta = meta + mapOf("legacyPrctlRet" to ret.toString(), "legacyPrctlErrno" to r[1].toString())
         return if (ret != -EINVAL.toLong()) {
             listOf(
                 Finding(
@@ -157,7 +187,6 @@ object BehaviorProbes {
         }
     }
 
-    private const val EINVAL = 22
 
     /**
      * SELinux errno 语义：EINVAL=label 不存在 / EPERM=label 存在但禁止。
@@ -190,12 +219,11 @@ object BehaviorProbes {
         }
     }
 
-    private const val EPERM = 1
 
     /** NativeBridgeError() 粘滞标志（ZN/ReZygisk）。 */
     fun nativebridgeSticky(): List<Finding> {
         val r = ProbeJni.nativebridgeError()
-        lastMeta = lastMeta + ("nativebridgeError" to r.toString())
+        meta = meta + ("nativebridgeError" to r.toString())
         return if (r == 1) {
             listOf(
                 Finding(
@@ -219,7 +247,7 @@ object BehaviorProbes {
         runCatching {
             val msg = ProbeJni.ptraceParentEventmsg()
             val ppid = readPpid()
-            lastMeta = lastMeta + mapOf("ptraceMsg" to msg.toString(), "ppid" to ppid.toString())
+            meta = meta + mapOf("ptraceMsg" to msg.toString(), "ppid" to ppid.toString())
             if (msg >= 0 && ppid > 0 && msg == ppid) {
                 findings.add(
                     Finding(
@@ -287,7 +315,7 @@ object BehaviorProbes {
             android.os.Build.HARDWARE.contains("ranchu", true) ||
             android.os.Build.PRODUCT.contains("sdk_gphone", true)
         if (isQemu) {
-            lastMeta = lastMeta + mapOf("timingSkipped" to "emulator")
+            meta = meta + mapOf("timingSkipped" to "emulator")
             return emptyList()
         }
 
@@ -298,7 +326,7 @@ object BehaviorProbes {
         val ftruncateNs = timing[1]  // syscall 46 (not hooked)
         val getpidNs = timing[2]     // baseline
         val overheadNs = truncateNs - ftruncateNs
-        lastMeta = lastMeta + mapOf(
+        meta = meta + mapOf(
             "timingTruncate" to truncateNs.toString(),
             "timingFtruncate" to ftruncateNs.toString(),
             "timingGetpid" to getpidNs.toString(),

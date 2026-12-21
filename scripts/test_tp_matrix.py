@@ -1,0 +1,440 @@
+"""Offline tests with disposable profiles and a fake adb executable."""
+
+import copy
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import tp_certify
+import tp_matrix
+
+SCRIPTS = pathlib.Path(__file__).resolve().parent
+PROFILE, = (path for path in (SCRIPTS / "tp-profiles").glob("*.json")
+            if json.loads(path.read_text()).get("model") == "Pixel 8")
+PIXEL = json.loads(PROFILE.read_text())
+HITS = PIXEL["mustHit"]
+ROWS = ",".join(item + ":OK:NONE" for item in (
+    "C1_PATH C2_MOUNT C3_PROPERTY C4_ENDPOINT C5_APP_FINGERPRINT "
+    "C6_MEMORY_MAP C7_CODE_INTEGRITY C8_BEHAVIOR C9_INSTRUMENTATION "
+    "C10_VIRTUAL_ENV C11_BEHAVIORAL C12_SCREEN_SHARE"
+).split())
+ADB = """#!/bin/bash
+set -eu
+case "$*" in
+    *ro.product.model*) echo "Pixel 8" ;;
+    *ro.build.version.sdk*) echo 36 ;;
+    *ro.product.cpu.abi*) echo arm64-v8a ;;
+    *"am instrument"*)
+        while [ "$1" != scanRun ]; do shift; done
+        echo "$2" >> runs
+        echo 'OK (1 test)' ;;
+    *"logcat -d"*)
+        run=$(tail -1 runs)
+        echo "SCAN-REPORT v=2 run=$run tier=L2 state=$state valid=true rows=$rows $result END=$run" ;;
+esac
+"""
+
+
+class PlanTest(unittest.TestCase):
+    def test_catalog(self):
+        rows = tp_certify.plan()["targets"]
+        regression = (SCRIPTS.parent / "docs/REGRESSION.md").read_text()
+        catalog = regression.split("## 矩阵规格")[1].split("**机型要求**")[0]
+        expected = [line.split("|")[2].strip() for line in catalog.splitlines()
+                    if line.startswith("| ") and line.split("|")[1].strip().isdigit()]
+        self.assertEqual([row["name"] for row in rows.values()], expected)
+        self.assertEqual(len(rows), 13)
+
+    def test_bad_plan(self):
+        plan = tp_certify.plan()
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "plan.json"
+            for mutate in (
+                lambda p: p.pop("version"),
+                lambda p: p["targets"].pop("ksu"),
+                lambda p: p["targets"]["ksu"].pop("baseline"),
+                lambda p: p["targets"]["ksu"].update(name="Magisk"),
+                lambda p: p["targets"]["ksu"].update(runtime={"na": "unknown"}),
+            ):
+                bad = copy.deepcopy(plan)
+                mutate(bad)
+                path.write_text(json.dumps(bad))
+                with self.assertRaises(tp_certify.InputError):
+                    tp_certify.plan(path)
+            path.write_text('{"ksu":1,"ksu":2}')
+            with self.assertRaisesRegex(tp_certify.InputError, "重复键"):
+                tp_certify.plan(path)
+
+
+class DeviceTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        scripts = self.root / "scripts"
+        (scripts / "tp-profiles").mkdir(parents=True)
+        for name in ("tp_certify.sh", "certify_scan.sh", "validate_scan.awk",
+                     "tp_plan.json"):
+            shutil.copy(SCRIPTS / name, scripts)
+        for path in ("debug/app-debug.apk", "androidTest/debug/app-debug-androidTest.apk"):
+            apk = self.root / "app/build/outputs/apk" / path
+            apk.parent.mkdir(parents=True)
+            apk.write_bytes(b"fixture")
+        for path in SCRIPTS.glob("tp_*.py"):
+            shutil.copy(path, scripts)
+        self.profile = scripts / "tp-profiles" / PROFILE.name
+        shutil.copy(PROFILE, self.profile)
+        adb = self.root / "adb"
+        adb.write_text(ADB)
+        adb.chmod(0o700)
+
+    def scan(self, hits, score=84, verdict="true", args=(), rows=ROWS):
+        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                   rows=rows, state="LIMITED" if "DEGRADED" in rows else "COMPLETE",
+                   result=f"score={score} conclusive={verdict} "
+                   f"findings={len(hits)} " + ";".join(hits))
+        return subprocess.run(
+            ["/bin/bash", "scripts/tp_certify.sh", PROFILE.stem, *args],
+            cwd=self.root, env=env, capture_output=True, text=True, timeout=10,
+        )
+
+    def test_record_once(self):
+        rows = ROWS.replace("C4_ENDPOINT:OK:NONE", "C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT")
+        args = ("--record", "test.json")
+        result = self.scan(HITS + ["automation.unknown.privateMarker(C)"], args=args, rows=rows)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        raw = (self.root / "test.json").read_text()
+        sample = json.loads(raw)
+        self.assertEqual(sample["schema"], 1)
+        self.assertNotIn("apatchDiagnostic", sample)
+        self.assertEqual(sample["coverage"], "C4_PLATFORM_LIMIT")
+        self.assertEqual(sample["hits"], sorted(HITS))
+        self.assertEqual(sample["count"], 6)
+        self.assertEqual(sample["cases"], {})
+        for marker in (PROFILE.stem, str(self.root), "privateMarker", "SCAN-REPORT"):
+            self.assertNotIn(marker, raw + result.stderr + result.stdout)
+        self.assertEqual(self.scan([], args=args).returncode, 3)
+        self.assertEqual(len((self.root / "runs").read_text().splitlines()), 1)
+
+    def test_diagnostic_scan(self):
+        good = "APATCH-DIAG v=1 run=$run abi=arm64-v8a outcome=NO_MATCH reason=NATIVE_ERROR errno=2 END=$run"
+        hit = good.replace("NO_MATCH reason=NATIVE_ERROR errno=2", "MATCH reason=NONE errno=-")
+        limited = ROWS.replace("C4_ENDPOINT:OK:NONE", "C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT")
+        for i, (line, reason) in enumerate((
+            (good, "NATIVE_ERROR"), (good.replace("$run", "stale"), "MISSING"),
+            (good + '"\necho "' + good, "INVALID"), (good.split(" END=")[0], "INVALID"),
+            (good.replace("arm64-v8a", "armeabi-v7a"), "INVALID"), (hit, "INVALID"),
+            (good.replace("errno=2", "errno=privateMarker"), "INVALID"),
+            (good.replace("errno=2", "errno=4096"), "INVALID"), (hit, "NONE"),
+        )):
+            adb = ADB.replace('echo "SCAN-REPORT', 'echo "' + line + '"\n        echo "SCAN-REPORT')
+            adb = adb.replace('while [', '[[ "$*" == *"apatchDiagnostic 1"* ]] || exit 1\n        while [')
+            (self.root / "adb").write_text(adb)
+            dest = f"diag{i}.json"
+            hits = HITS + [tp_certify.APATCH_HIT] if reason == "NONE" else HITS
+            result = self.scan(hits, args=("--record-diagnostics", dest),
+                               rows=limited if i % 2 else ROWS)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            raw = (self.root / dest).read_text()
+            sample = json.loads(raw)
+            self.assertEqual(sample["schema"], 2)
+            self.assertEqual(sample["apatchDiagnostic"]["reason"], reason, result.stdout)
+            self.assertIn("单机通过 1/1", tp_matrix.render([sample]))
+            for marker in ("privateMarker", PROFILE.stem, "SCAN-REPORT", "scan_"):
+                self.assertNotIn(marker, raw + result.stdout + result.stderr)
+        self.assertEqual(len((self.root / "runs").read_text().splitlines()), i + 1)
+
+    def test_diagnostic_exit_codes(self):
+        timeout = ROWS.replace("C9_INSTRUMENTATION:OK:NONE", "C9_INSTRUMENTATION:BLOCKED:TIMEOUT")
+        for code in (1, 2, 3):
+            if code == 2:
+                self.profile.unlink()
+            dest = f"exit{code}.json"
+            result = self.scan([], args=("--record-diagnostics", dest), rows=timeout if code == 3 else ROWS)
+            self.assertEqual(result.returncode, code, result.stderr)
+            sample = json.loads((self.root / dest).read_text())
+            self.assertEqual(sample["apatchDiagnostic"]["reason"], "SCAN_INVALID" if code == 3 else "MISSING")
+            tp_matrix.render([sample])
+        (self.root / "adb").write_text(ADB.replace("OK (1 test)", "FAILURES!!!"))
+        result = self.scan(HITS, args=("--record-diagnostics", "failed.json"))
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("SCAN_INVALID", (self.root / "failed.json").read_text())
+
+    def test_invalid_scan(self):
+        for index, rows in enumerate((
+            ROWS.replace("C9_INSTRUMENTATION:OK:NONE", "C9_INSTRUMENTATION:BLOCKED:TIMEOUT"),
+            ROWS,
+        )):
+            if index:
+                (self.root / "adb").write_text(ADB.replace(" END=$run", ""))
+            dest = f"test{index}.json"
+            result = self.scan([], args=("--record", dest), rows=rows)
+            self.assertEqual(result.returncode, 3)
+            self.assertNotIn("[MISS]", result.stdout)
+            data = json.loads((self.root / dest).read_text())
+            self.assertEqual(data["coverage"], "INVALID")
+            self.assertIsNone(data["score"])
+            self.assertEqual(set(data["checks"]["items"].values()), {None})
+            data["cases"] = {"sukisu.install": dict(FACT)}
+            self.assertIn("无效 · 整轮无效", tp_matrix.render([data]))
+
+    def test_thresholds_and_identity(self):
+        for score, verdict, code in ((49, "true", 1), (50, "false", 1),
+                                     (50, "true", 0), (84, "true", 0)):
+            result = self.scan(HITS, score, verdict)
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertEqual(result.stdout.count("[HIT]"), 5)
+        self.profile.write_text(json.dumps(dict(PIXEL, mustConclusive=False)))
+        self.assertEqual(self.scan(HITS, 50, "false").returncode, 0)
+        self.profile.unlink()
+        self.assertEqual(self.scan(HITS).returncode, 2)
+        (self.profile.parent / "pixel 8.json").write_text(PROFILE.read_text())
+        self.assertEqual(self.scan(HITS).returncode, 0)
+
+    def test_invalid_profile(self):
+        values = ["", "{", "[]", '{"model":1,"model":2}', "{}"]
+        for key, invalid in {
+            "model": ["", "wrong"], "serial": ["wrong", None],
+            "minScore": [True, -1, 101, 50.0], "mustConclusive": [1, "true"],
+            "mustHit": [[], HITS * 2, ["x(B)", "x(A)"], ["(A)"], ["x(D)"]],
+        }.items():
+            values.extend(json.dumps({**PIXEL, key: v}) for v in invalid)
+        for data in values:
+            self.profile.write_text(data)
+            result = self.scan(HITS)
+            self.assertEqual(result.returncode, 3)
+            self.assertNotIn("CERTIFIED", result.stdout)
+            self.assertNotIn("[MISS]", result.stdout)
+
+    def test_no_interpreter(self):
+        (self.root / "dirname").symlink_to(shutil.which("dirname"))
+        result = subprocess.run(
+            ["/bin/bash", "scripts/tp_certify.sh", "offline"],
+            cwd=self.root, env={"PATH": str(self.root)},
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("Python", result.stderr)
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_layout(self):
+        for label, data in (
+            ("original", PROFILE.read_text()),
+            ("compact", json.dumps(PIXEL, separators=(",", ":"))),
+            ("reordered", json.dumps(dict(reversed(PIXEL.items())), indent=4)),
+        ):
+            with self.subTest(layout=label):
+                self.profile.write_text(data)
+                result = self.scan(HITS[:1])
+                self.assertEqual((result.returncode, result.stdout.count("[HIT]"),
+                                  result.stdout.count("[MISS]")), (1, 1, 4))
+
+    def test_exact(self):
+        self.profile.write_text(json.dumps(dict(PIXEL, mustHit=["app.ksu(B)"]),
+                                           indent=2))
+        for hits in (["app.ksunext(B)"], ["app.ksu(C)"],
+                     ["app.ksunext(B)", "app.ksu(C)"] * 2):
+            with self.subTest(hits=hits):
+                self.assertEqual(self.scan(hits).returncode, 1)
+        result = self.scan(["app.ksu(B)"] * 2)
+        self.assertEqual((result.returncode, result.stdout.count("[HIT]")), (0, 1))
+
+
+SAMPLE = SCRIPTS / "tp-samples/pixel8-20261221.json"
+FACT = dict(version="13250", proof="E-001", enabled=None, available=True)
+COMBO = dict(id="susfs-shamiko", proof="E-003", susfs="2.3.0",
+             shamiko="1.2.5-414", full=True)
+
+
+def fixture(index, miss=False):
+    row = tp_certify.load(SAMPLE)
+    row.update(run=f"{index:032x}", cases={"sukisu.install": dict(FACT)})
+    if miss:
+        row["hits"].remove("app.sukisu(B)")
+        row["checks"]["items"]["app.sukisu(B)"] = False
+        row["exit"] = 1
+    return row
+
+
+class MatrixTest(unittest.TestCase):
+    def test_runtime_evidence_is_separate_from_detection(self):
+        rows = [tp_certify.load(SAMPLE), tp_certify.load(
+            SCRIPTS / "tp-samples/pixel8-20261221-02.json")]
+        report = tp_matrix.render(rows)
+        self.assertIn("独立确认运行 4 项（APatch、ZygiskNext、LSPosed、TrickyStore）", report)
+        self.assertIn("runtime 实测覆盖 0/13", report)
+        self.assertEqual(report.count("E-003 · 已确认运行 · 待验证 · 通道未核实"), 2)
+        self.assertEqual(report.count("已确认运行 · 无效 · C4 PLATFORM_LIMIT"), 4)
+        self.assertEqual(report.count("E-006 · 已确认运行 · 待验证"), 2)
+        for field in ("proof", "enabled", "version"):
+            row = fixture(1)
+            row["cases"]["apatch.runtime"] = {
+                **FACT, "enabled": True, field: None}
+            self.assertNotIn("已确认运行", tp_matrix.render([row]))
+            self.assertNotIn("独立确认运行", tp_matrix.render([row]))
+
+    def test_coverage_and_layers(self):
+        row = fixture(1)
+        row["cases"]["lsposed.runtime"] = dict(FACT, enabled=True)
+        row["cases"]["apatch.runtime"] = dict(FACT, enabled=None)
+        row["cases"]["apatch.hidden"] = dict(FACT, enabled=True)
+        row["cases"]["susfs.runtime"] = dict(FACT, enabled=True)
+        report = tp_matrix.render([row])
+        self.assertIn("SukiSU-Ultra | 已命中 | 待验证 | 待验证", report)
+        self.assertIn("无效 · C4 PLATFORM_LIMIT", report)
+        self.assertIn("待验证 · 运行状态未核实", report)
+        self.assertIn("待验证 · 组合未核实", report)
+        self.assertIn("不适用 · API > 28", report)
+        row["coverage"] = "COMPLETE"
+        self.assertIn("未命中 · 缺 sock.lsposed(C)", tp_matrix.render([row]))
+        row["hits"] = sorted(row["hits"] + ["sock.lsposed(C)"])
+        self.assertIn("LSPosed | 待验证 | 已命中", tp_matrix.render([row]))
+
+    def test_evidence_admission(self):
+        sample = tp_certify.load(SAMPLE)
+        self.assertIn("实测覆盖 2/13", tp_matrix.render([sample]))
+        for key in ("db", "policy", "rules", "version", "proof", "available"):
+            row = fixture(1)
+            obj = row if key in row else row["cases"]["sukisu.install"]
+            obj[key] = None
+            report = tp_matrix.render([row])
+            self.assertIn("单机通过 1/1", report)
+            self.assertNotIn("已命中", report)
+            self.assertNotIn("未命中", report)
+        sample["cases"] = {}
+        self.assertIn("实测覆盖 0/13", tp_matrix.render([sample]))
+        for source in ("synthetic", "negative", "history"):
+            report = tp_matrix.render([dict(fixture(1), source=source)])
+            self.assertIn("不可计算", report)
+            self.assertNotIn("已命中", report)
+
+    def test_mixed_and_duplicate(self):
+        hit, miss, invalid, pending = fixture(1), fixture(2, True), fixture(3), fixture(4)
+        invalid["cases"]["sukisu.install"]["available"] = False
+        pending["cases"]["sukisu.install"]["proof"] = None
+        batch = [hit, miss, invalid, pending]
+        report = tp_matrix.render(batch)
+        self.assertEqual(report, tp_matrix.render([hit, *reversed(batch)]))
+        self.assertIn("命中率 1/2（50%），无效 1，待验证 1", report)
+        self.assertIn("实测覆盖 1/13，命中目标 1/13", report)
+        self.assertIn("未命中 · 缺 app.sukisu(B)", report)
+        other = dict(hit, cases={"apatch.install": dict(FACT)})
+        self.assertIn("实测覆盖 2/13", tp_matrix.render([other, hit]))
+        for conflict in (dict(hit, db=20), dict(hit, cases={
+                "sukisu.install": dict(FACT, proof="E-004")})):
+            with self.assertRaisesRegex(tp_certify.InputError, "冲突"):
+                tp_matrix.render([hit, conflict])
+
+    def test_diagnostic_groups(self):
+        def record(index, matched=False):
+            row = fixture(index)
+            row["cases"] = {"apatch.runtime": dict(FACT, enabled=True)}
+            row["schema"] = 2
+            row["apatchDiagnostic"] = dict(
+                processAbi="arm64-v8a", outcome="MATCH" if matched else "NO_MATCH",
+                reason="NONE" if matched else "NATIVE_ERROR", errno=None if matched else 2,
+                context="authorized-control", channelProof="E-034")
+            if matched:
+                row["hits"] = sorted([*row["hits"], tp_certify.APATCH_HIT])
+            return row
+
+        hit, miss, ordinary = record(1, True), record(2), record(3)
+        ordinary["apatchDiagnostic"].update(context="ordinary", channelProof=None)
+        rows = [hit, miss, ordinary, tp_certify.load(SAMPLE)]
+        report = tp_matrix.render(rows)
+        self.assertEqual(report, tp_matrix.render([miss, *reversed(rows)]))
+        self.assertIn("runtime authorized-control arm64-v8a · apatch.runtime · 13250 命中率 1/2", report)
+        self.assertIn("runtime ordinary arm64-v8a · apatch.runtime · 13250 命中率 不可计算", report)
+        self.assertIn("APatch 诊断未知", report)
+        self.assertIn("缺 behavior.apatch_supercall(B)", report)
+        for outcome, reason, abi in (("UNSUPPORTED", "ABI", "armeabi-v7a"),
+                                     ("NOT_RUN", "CONFIG", "arm64-v8a"),
+                                     ("NOT_RUN", "GATED", "arm64-v8a"),
+                                     ("UNKNOWN", "MISSING", "unknown")):
+            row = record(4)
+            row["apatchDiagnostic"].update(outcome=outcome, reason=reason,
+                                            processAbi=abi, errno=None)
+            summary = tp_matrix.render([row])
+            self.assertIn("待验证 1" if outcome == "UNKNOWN" else "无效 1", summary)
+            self.assertNotIn("未命中", summary)
+
+    def test_invalid_diagnostics(self):
+        hit = tp_certify.APATCH_HIT
+        wrong = "behavior.apatch_supercall(C)"
+        for line, items in (("arm64-v8a NO_MATCH OTHER_RETURN -", [wrong]),
+                            ("arm64-v8a MATCH NONE -", [hit, wrong]),
+                            ("arm64-v8a MATCH NONE -", [hit, hit])):
+            self.assertEqual(tp_certify._diagnostic(line, False, items)["reason"], "INVALID")
+        valid = dict(processAbi="arm64-v8a", outcome="NO_MATCH", reason="NATIVE_ERROR",
+                     errno=2, context="ordinary", channelProof=None)
+        row = dict(fixture(1), schema=2, apatchDiagnostic=valid)
+        for change in (dict(extra="private"), dict(context="private"), dict(errno=True),
+                       dict(errno=4096), dict(errno=0), dict(reason=[]), dict(outcome=[]),
+                       dict(outcome="MATCH", reason="NONE", errno=None),
+                       dict(channelProof="private"), dict(processAbi="armeabi-v7a")):
+            with self.assertRaises(tp_certify.InputError):
+                tp_matrix.render([dict(row, apatchDiagnostic={**valid, **change})])
+        with self.assertRaises(tp_certify.InputError):
+            tp_matrix.render([row, dict(row, schema=1)])
+        with self.assertRaises(tp_certify.InputError):
+            tp_matrix.render([row, dict(row, apatchDiagnostic=dict(valid, errno=1))])
+
+    def test_version_groups(self):
+        for key, value in (("db", 20), ("rules", 2), ("policy", "2026-12-19"),
+                           ("apk", "0"*64), ("testApk", "1"*64), ("api", 35),
+                           ("coverage", "COMPLETE"), ("version", "13251")):
+            changed = fixture(2, True)
+            target = changed if key in changed else changed["cases"]["sukisu.install"]
+            target[key] = value
+            report = tp_matrix.render([fixture(1), changed])
+            self.assertIn("命中率 0/1", report)
+            self.assertIn("命中率 1/1", report)
+        self.assertIn("不可计算", tp_matrix.render([]))
+
+    def test_combination(self):
+        batch = [dict(fixture(i, i == 1), combination=dict(COMBO)) for i in range(20)]
+        pair = tp_matrix.render(batch[:2])
+        self.assertIn("组合捕获 2/2", pair)
+        self.assertIn("单机通过 1/2", pair)
+        self.assertIn("缺 app.sukisu(B)", pair)
+        for end in (3, 4):
+            batch[-end].update(score=49, exit=1)
+            for row in batch[-2:]:
+                row.update(conclusive=False, exit=1)
+            self.assertIn("17/20（85%） ≥85%" if end == 3 else "16/20（80%） <85%",
+                          tp_matrix.render(batch))
+        for field in ("proof", "susfs", "shamiko", "full"):
+            row = dict(batch[0], combination={**COMBO, field: None})
+            self.assertIn("组合捕获 不可计算", tp_matrix.render([row]))
+
+    def test_cli_privacy_and_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            def replay(*paths):
+                return subprocess.run(
+                    [shutil.which("python3"), "-B", str(SCRIPTS / "tp_matrix.py"), *paths],
+                    cwd=root, capture_output=True, text=True, timeout=5, env={"PATH": ""})
+            path = root / "privateMarker.json"
+            path.write_text(json.dumps(dict(fixture(1), source="synthetic")))
+            first = replay(path, SAMPLE)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(first.stdout, replay(SAMPLE, path).stdout)
+            self.assertEqual(first.stdout.count("单机通过 1/1"), 1)
+            secret = "SCAN-REPORT privateMarker /private/path " + PROFILE.stem
+            for changes in (dict(serial=secret), dict(hits=["automation.unknown.privateMarker(C)"]),
+                            dict(model=secret), dict(plan="a"*64), dict(exit=1), dict(db=True),
+                            dict(cases={"sukisu.install": dict(FACT, proof=secret)}),
+                            dict(cases={"sukisu.install": dict(FACT, version="v1.x")})):
+                path.write_text(json.dumps(dict(fixture(1), **changes)))
+                result = replay(SAMPLE, path)
+                self.assertEqual((result.returncode, result.stdout), (3, ""))
+                for marker in (PROFILE.stem, "privateMarker", "SCAN-REPORT", "/private/"):
+                    self.assertNotIn(marker, result.stderr + first.stdout + first.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

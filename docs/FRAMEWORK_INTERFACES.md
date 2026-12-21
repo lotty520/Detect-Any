@@ -58,17 +58,25 @@
 
 ## 2. APatch / KernelPatch（bmax121/KernelPatch）
 
-### 2.1 supercall 通道（✅ 已入库，与源码逐项一致）
+### 2.1 supercall 通道（已入库，受调用方授权限制）
 
 | 项 | 值 | 来源 |
 |---|---|---|
 | syscall 号 | `__NR_supercall = 45`（**45 即 arm64 truncate 号被 KP 占用**；曾有 `__NR3264_truncate` 别名注释） | `kernel/patch/include/uapi/scdefs.h:23` |
 | HELLO 命令 | `SUPERCALL_HELLO = 0x1000` | scdefs.h |
 | HELLO 魔数 | `SUPERCALL_HELLO_MAGIC = 0x11581158` | scdefs.h:135 |
-| 打包格式 | `(version_code << 32) \| (0x1158 << 16) \| (cmd & 0xFFFF)` → HELLO 即 `0x11581000` | `user_deprecated/supercall.h:31` |
+| 打包格式 | 上游发送端含高 32 位版本号。当前特征库只填低 32 位，HELLO 为 `0x11581000`。KernelPatch 0.12.2 接收端取低 16 位命令，未校验高位版本 | APatch 11142 `apd/src/supercall.rs`，KernelPatch 0.12.2 `before()` |
 | 回显 | 内核 log `hello1158`（SUPERCALL_HELLO_ECHO） | `patch/common/supercall.c:302` |
-| 认证 | superkey（安装时设定；KSU 兼容模式固定 "kernelsu"） | |
-| 库内状态 | `apatch_supercall`：helloCmdHex=11581000 / helloMagicHex=11581158 ✓ **与源码完全一致** | |
+| 认证 | 在 0.12.2 中，未通过密钥认证时，本项目采用的兼容调用还须通过调用方 UID 授权检查。检查失败时不会进入 HELLO 分派 | `kernel/patch/common/supercall.c:368–401` |
+| 库内状态 | v19 的命令低位及成功返回值符合 0.12.2 定义。APD-FR-001 从同一生效快照映射命令、调用参数与 `helloMagicHex` | `BundledSignatureDb.toSupercallSpecs`、`BehaviorProbes.apatchSupercall` |
+
+设备侧跳过缺失、重复或字段无效的 APatch 配置，其余族继续。签发工具允许增量省略该族，显式提交重复或无效条目则拒绝。现有增量合并保留同名族，验证比较值变化须使用不同的完整生效快照。同名增量不代表生效值已替换。
+
+2026-12-21 版本核对。APatch 11142 构建默认打包 KernelPatch 0.12.2。管理器版本不能证明设备实际启动的内核补丁版本。Pixel 8 的实测限制见 `docs/REGRESSION.md` 的 E-003 分析。
+
+- APatch 构建版本与打包逻辑见 https://github.com/bmax121/APatch/blob/11142/build.gradle.kts#L12 和 https://github.com/bmax121/APatch/blob/11142/app/build.gradle.kts#L159-L162
+- APatch 调用格式及授权配置加载见 https://github.com/bmax121/APatch/blob/11142/apd/src/supercall.rs#L44-L45 和 https://github.com/bmax121/APatch/blob/11142/apd/src/supercall.rs#L283-L298
+- KernelPatch 接收端检查与 HELLO 分派见 https://github.com/bmax121/KernelPatch/blob/0.12.2/kernel/patch/common/supercall.c#L368-L402 和 https://github.com/bmax121/KernelPatch/blob/0.12.2/kernel/patch/common/supercall.c#L266-L268
 
 ### 2.2 架构关联事实
 
