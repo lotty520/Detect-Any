@@ -24,6 +24,10 @@ L1 Quick runs C1 and C3. L2 Full runs C1 through C12. L3 Deep adds C13. Individu
 
 C1 counts scheduled paths as present, absent or inaccessible. Open **Capabilities → Filesystem & Mounts** to see how many paths were resolved (present plus absent) and how many were inaccessible. Errors are a subset of inaccessible paths. The optional `paths` object on the C1 coverage row contains the same counts in JSON. A permission denial carries no risk points. A path can pass an existence check while Android denies access to its metadata, so that combination alone does not establish a hook.
 
+At L2 and L3, C1 reports a visible Hybrid Mount kernel module directory as weak evidence. That directory alone cannot identify the host framework or the active mount mode.
+
+C2 matches the exact `APatch` source label on an overlay mount. A module directory name containing `magisk` cannot establish Magisk attribution. For an overlay at `/system/etc`, the `statfs` field shows whether the filesystem type agrees with the mount table (`match`, `mismatch` or `unavailable`). This check adds no extra points. A mount label alone cannot establish kernel interface access.
+
 C2 checks system certificate authorities (CAs) visible to the app even when the mount table is unavailable. It skips user certificate entries. A match such as `system_ca.reqable` identifies a certificate profile. It cannot establish whether traffic is being intercepted. If the scan also reports a temporary CA directory mount, both findings appear in the report and only the profile contributes weight.
 
 The bundled profiles cover specific certificate subjects used by Reqable, Charles, Burp Suite, Fiddler, mitmproxy and HTTP Toolkit. Custom or different subjects can go unmatched. A profile name alone does not identify the installer.

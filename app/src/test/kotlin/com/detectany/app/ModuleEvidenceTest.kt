@@ -14,6 +14,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ModuleEvidenceTest {
+    @Test fun hybridMountHasItsOwnWeakGroup() {
+        val path = BundledSignatureDb.toEntries().paths.single { it.path == "/sys/module/hybridmount" }
+        assertEquals(Confidence.C, path.confidence)
+        assertEquals("hybridmount", path.framework)
+        val view = ReportModel.FindingView(path.id, "C1_PATH", "WEAK", path.category.name, path.framework, "", emptyMap())
+        val group = groupByThreat(listOf(view)).single()
+        assertEquals("Hybrid Mount", group.name)
+        assertEquals("Kernel module directory", view.evidenceTitle())
+        assertEquals("ROOT_KERNEL", group.category.name)
+    }
+
+    @Test fun overlaySourceIsOneWeakObservation() {
+        val rows = MountInfoParser.parse(listOf(
+            "1 0 0:40 / /system/etc rw - overlay APatch ro,lowerdir=/mnt/reqable-magisk/system/etc:/system/etc",
+        ))
+        val hit = MountAnalyzer().analyze(rows, overlaySources = BundledSignatureDb.db.overlaySources).single()
+        val verdict = ScoreModel().score(listOf(hit), emptyList())
+        assertEquals(mapOf("apatch" to 5), verdict.frameworkScores)
+        assertFalse(verdict.conclusive)
+        val view = ReportModel.FindingView(hit.ruleId, "C2_MOUNT", "WEAK", hit.category.name, hit.framework, hit.detail, hit.raw)
+        assertEquals("APatch mount source", view.evidenceTitle())
+        assertTrue(groupByThreat(listOf(view)).single().desc.contains("source"))
+    }
+
     @Test fun networkTitlesKeepVpnAndLinkProxySeparate() {
         val proxy = ReportModel.FindingView(
             "network.proxy_set", "C11_BEHAVIORAL", "WEAK", "NETWORK_MITM", null,

@@ -119,7 +119,116 @@ class FsProbeTest {
         assertEquals(0, collector.collect(input).findings.size)
     }
 
+    @Test fun kernelModuleRequiresADirectoryAndFullScan() {
+        val path = "/sys/module/example"
+        val entry = SignatureEntries.PathEntry("path.example", path, "example", Confidence.C, FindingCategory.ROOT_KERNEL)
+        fun run(stat: StatOutcome, tier: ScanTier = ScanTier.L2): CollectorResult {
+            val backend = FixedBackend(path to (stat to stat))
+            return PathProbeCollector(listOf(entry), TriplePathExecutor(backend) { stat }).collect(input.copy(tier = tier))
+        }
+        val directory = ok.copy(mode = 0x41ed)
+        assertTrue(run(directory, ScanTier.L1).findings.isEmpty())
+        for (tier in listOf(ScanTier.L2, ScanTier.L3)) {
+            val hit = run(directory, tier).findings.single()
+            assertEquals("example", hit.framework)
+            assertEquals(Confidence.C, hit.confidence)
+        }
+        assertTrue(run(ok).findings.isEmpty())
+        assertTrue(run(StatOutcome.Errno(2)).findings.isEmpty())
+        val denied = run(StatOutcome.Errno(13))
+        assertTrue(denied.findings.isEmpty())
+        assertEquals(PathCoverage(0, 0, 1, 0), PathCoverage.from(denied))
+    }
+
     // ---- C2 mountinfo ----
+
+    private val etcOverlay = "393 40 0:40 / /system/etc rw - overlay APatch " +
+        "ro,lowerdir=/mnt/staging/reqable-magisk/system/etc:/system/etc"
+
+    @Test fun overlayAttributionUsesOnlyTheConfiguredExactSource() {
+        val sources = mapOf("APatch" to "apatch")
+        fun collect(row: String, baseline: Boolean = false) = MountCollector(
+            mountInfoReader = { listOf(row) }, filesystemsReader = { emptyList() },
+            deviceModel = { "test" }, statSampler = { null },
+            baselineLookup = { if (baseline) SignatureEntries.DeviceBaselineEntry("test", 1) else null },
+            overlaySources = sources,
+            statfsSampler = { longArrayOf(0, 0, 0x794c7630, 4096, 1) },
+        ).collect(input).findings
+        val hit = collect(etcOverlay).single()
+        assertEquals("mount.overlay.2084404003", hit.ruleId)
+        assertEquals("apatch", hit.framework)
+        assertEquals("APatch", hit.raw["source"])
+        assertEquals(Confidence.C, hit.confidence)
+        assertEquals(hit, collect(etcOverlay.replace("reqable-magisk", "control"), true).single())
+        assertTrue("staging" !in hit.toString())
+        for (source in listOf("APatch2", "apatch", "xAPatch", "/APatch")) {
+            val generic = collect(etcOverlay.replace("APatch", source)).single()
+            assertEquals(null, generic.framework)
+            assertTrue("source" !in generic.raw)
+        }
+        val strong = collect(etcOverlay.replace("/mnt/staging", "/data/adb/modules")).single()
+        assertEquals(Confidence.B, strong.confidence)
+        assertEquals("apatch", strong.framework)
+        assertTrue(collect(etcOverlay.replace("overlay APatch", "ext4 APatch")).isEmpty())
+        assertTrue(collect(etcOverlay.replace("APatch", "overlay").replace("/system/etc", "/product/etc")).isEmpty())
+    }
+
+    @Test fun systemEtcStatfsCorroboratesWithoutScoringOrGuessing() {
+        val calls = mutableListOf<String>()
+        fun sample(rows: List<String>, read: () -> LongArray): CollectorResult {
+            calls.clear()
+            val result = MountCollector(
+                mountInfoReader = { rows }, filesystemsReader = { emptyList() },
+                statSampler = { null }, deviceModel = { "test" },
+                statfsSampler = { calls += it; read() },
+                overlaySources = mapOf("APatch" to "apatch"),
+            ).collect(input)
+            assertEquals(CollectorResult.Status.OK, result.status)
+            return result
+        }
+        fun checkOne(expected: String, read: () -> LongArray) {
+            val result = sample(listOf(etcOverlay), read)
+            assertEquals(listOf("/system/etc"), calls)
+            val hit = result.findings.single()
+            assertEquals("apatch", hit.framework)
+            assertEquals(Confidence.C, hit.confidence)
+            assertEquals(expected, result.meta["systemEtcStatfs"])
+            assertEquals(expected, hit.raw["statfs"])
+        }
+        checkOne("match") { longArrayOf(0, 0, 0x794c7630, 4096, 1) }
+        checkOne("mismatch") { longArrayOf(0, 0, 0xef53, 4096, 1) }
+        checkOne("unavailable") { longArrayOf(1, 13, 0, 0, 0) }
+        checkOne("unavailable") { longArrayOf(0) }
+        checkOne("unavailable") { throw SecurityException() }
+        checkOne("unavailable") { throw UnsatisfiedLinkError() }
+        for (rows in listOf(emptyList(), listOf(etcOverlay, etcOverlay),
+            listOf(etcOverlay.replace("overlay APatch", "unknown other")))) {
+            val result = sample(rows) { error("unexpected call") }
+            assertTrue(calls.isEmpty())
+            assertEquals("unavailable", result.meta["systemEtcStatfs"])
+            assertTrue(result.findings.none { it.ruleId.startsWith("mount.fstype_cross.") })
+        }
+        val old = sample(listOf("1 0 1:1 / /system ro - ext4 test ro")) {
+            longArrayOf(0, 0, 0x794c7630, 4096, 1)
+        }
+        assertEquals(listOf("/system"), calls)
+        assertTrue(old.findings.single().ruleId.startsWith("mount.fstype_cross."))
+    }
+
+    @Test
+    fun magiskRequiresAnEntireSourceLabel() {
+        for (source in listOf("APatch", "not-magisk", "magisk2", "/mnt/magisk", "overlay")) {
+            val row = etcOverlay.replace("APatch", source)
+            val hit = MountAnalyzer().analyze(MountInfoParser.parse(listOf(row))).single()
+            assertEquals(null, hit.framework)
+            assertEquals(Confidence.C, hit.confidence)
+        }
+        for (source in listOf("magisk", "Magisk")) {
+            val row = "1 0 0:1 / /mnt/test rw - tmpfs $source rw"
+            val hit = MountAnalyzer().analyze(MountInfoParser.parse(listOf(row))).single()
+            assertEquals("mount.source_magisk", hit.ruleId)
+        }
+    }
 
     private val mountLines = listOf(
         "36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue",

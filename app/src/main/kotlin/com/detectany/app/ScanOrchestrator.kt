@@ -232,6 +232,7 @@ class ScanOrchestrator(context: Context) {
             MountCollector(
                 fsEntries = entries.filesystems,
                 pathEntries = entries.paths,
+                overlaySources = db.overlaySources,
                 baselineLookup = { model -> entries.deviceBaselines.firstOrNull { it.model == model } },
                 caMatcher = caProfiles,
             ),

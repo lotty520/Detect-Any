@@ -10,6 +10,22 @@ import kotlin.test.assertTrue
 
 /** Verify schema conversion, signed updates, delta merges and rejection behavior. */
 class SignatureStoreTest {
+    @Test fun overlaySourcesFollowTheActiveSnapshot() {
+        val legacy = BundledSignatureDb.json.decodeFromString(SignatureDb.serializer(), """{"version":22}""")
+        assertTrue(legacy.overlaySources.isEmpty())
+        assertEquals("""{"version":22}""", UpdateCodec.payloadBytes(legacy).decodeToString())
+        val db = BundledSignatureDb.db
+        assertEquals("apatch", db.overlaySources["APatch"])
+        val next = db.version + 1
+        val store = SignatureStore()
+        assertEquals(db.overlaySources, store.merge(db, SignatureDb(next), next).overlaySources)
+        val delta = SignatureDb(next, overlaySources = mapOf("APatch" to "updated", "new" to "other"))
+        val merged = store.merge(db, delta, next)
+        assertEquals("updated", merged.overlaySources["APatch"])
+        assertEquals("other", merged.overlaySources["new"])
+        assertEquals("apatch", db.overlaySources["APatch"])
+    }
+
     @Test
     fun legacyOptionTracksEachSnapshotAndRejectsInvalidCommands() {
         val db = BundledSignatureDb.db

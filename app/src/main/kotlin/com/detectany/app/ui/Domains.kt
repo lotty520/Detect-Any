@@ -11,6 +11,7 @@ import com.detectany.feature.report.ReportModel
  */
 
 internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
+    "path.hybridmount.module_dir" -> "Kernel module directory"
     "network.vpn_active" -> "VPN active"
     "network.vpn_owner" -> "Always-on VPN configured"
     "network.global_proxy_set" -> "Global proxy configured"
@@ -33,7 +34,9 @@ internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
             else -> type
         }
     }
-    else -> ruleId.substringAfterLast('.')
+    else -> if (ruleId.startsWith("mount.overlay.") && raw["source"] != null) {
+        "${raw["source"]} mount source"
+    } else ruleId.substringAfterLast('.')
 }
 
 // Threat groups.
@@ -57,6 +60,7 @@ val THREATS: Map<String, ThreatMeta> = listOf(
     ThreatMeta("ksunext", "KernelSU-Next", "KSU superset (built-in susfs)", Finding.Category.ROOT_KERNEL),
     ThreatMeta("sukisu", "SukiSU-Ultra", "KSU superset (high hiding)", Finding.Category.ROOT_KERNEL),
     ThreatMeta("apatch", "APatch", "Kernel root (KP + KPM)", Finding.Category.ROOT_KERNEL),
+    ThreatMeta("hybridmount", "Hybrid Mount", "Kernel module directory visible. The host framework and mount mode are unconfirmed.", Finding.Category.ROOT_KERNEL),
     ThreatMeta("lsposed", "LSPosed", "Hook injection framework", Finding.Category.HOOK),
     systemCaMeta("reqable", "Reqable CA"),
     systemCaMeta("charles", "Charles Proxy CA"),
@@ -128,6 +132,9 @@ data class ThreatGroup(
 private fun evidenceMeta(key: String, findings: List<ReportModel.FindingView>): ThreatMeta? {
     val meta = THREATS[key] ?: return null
     return when {
+        key == "apatch" && findings.any { it.ruleId.startsWith("mount.overlay.") && it.raw["source"] != null } &&
+            findings.none { it.ruleId == "behavior.apatch_supercall" } ->
+            meta.copy(desc = "APatch mount source observed. Kernel interface access is unconfirmed.")
         key == "lsposed" && findings.any { it.ruleId == "mount.art_compiler.lsposed" } ->
             meta.copy(desc = "ART compiler mounted from the LSPosed module")
         key == "zygisknext" && findings.isNotEmpty() && findings.all { it.ruleId == "prop.zygisk_denylists" } ->

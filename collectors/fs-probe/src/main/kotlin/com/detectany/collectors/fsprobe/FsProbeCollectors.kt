@@ -79,7 +79,9 @@ class PathProbeCollector(
                 )
             }
             // Use the direct result for existence checks without coupling analysis to JNI.
-            if (diff.svc.exists) {
+            val moduleDirectory = entry.path.substringBeforeLast('/') == "/sys/module"
+            val stat = diff.svc as? StatOutcome.Ok ?: continue
+            if (!moduleDirectory || (stat.mode and 0xf000L) == 0x4000L) {
                 findings.add(
                     Finding(
                         ruleId = entry.id,
@@ -87,7 +89,8 @@ class PathProbeCollector(
                         confidence = entry.confidence,
                         category = entry.category,
                         framework = entry.framework,
-                        detail = "Signature path exists: ${entry.path}",
+                        detail = if (moduleDirectory) "Kernel module directory visible at ${entry.path}"
+                            else "Signature path exists: ${entry.path}",
                         raw = mapOf("path" to entry.path),
                     ),
                 )
@@ -122,6 +125,8 @@ class MountCollector(
     private val pathEntries: List<SignatureEntries.PathEntry> = emptyList(),
     private val caMatcher: ((javax.security.auth.x500.X500Principal) -> String?)? = null,
     private val caStore: () -> KeyStore = { KeyStore.getInstance("AndroidCAStore").apply { load(null) } },
+    private val overlaySources: Map<String, String> = emptyMap(),
+    private val statfsSampler: (String) -> LongArray = { SyscallJni.statfsSvc(it) },
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C2_MOUNT
@@ -155,15 +160,21 @@ class MountCollector(
         val effectiveAnalyzer = baseline?.let {
             MountAnalyzer(baselineMountCount = it.mountCountMin, expectedStDev = it.stDev)
         } ?: analyzer
-        val findings = effectiveAnalyzer.analyze(entries, stDevs, pathEntries).toMutableList()
+        // A stacked mount has no unique declaration to compare with the visible filesystem.
+        val etcCheck = systemEtcStatfs(entries)
+        val findings = effectiveAnalyzer.analyze(entries, stDevs, pathEntries, overlaySources).mapTo(mutableListOf()) {
+            if (it.raw["mountPoint"] == SYSTEM_ETC && it.raw["fstype"] == "overlay") {
+                it.copy(raw = it.raw + ("statfs" to etcCheck))
+            } else it
+        }
 
         // Compare filesystem types against mount declarations.
         val tmpfsCount = entries.count { it.fstype == "tmpfs" }
         for (e in entries) {
             if (e.mountPoint !in FS_CROSS_SAMPLE_POINTS) continue
             val expectedMagic = FSTYPE_MAGIC[e.fstype] ?: continue
-            val r = runCatching { SyscallJni.statfsSvc(e.mountPoint) }.getOrNull() ?: continue
-            if (r[0] == 0L && r[2] != expectedMagic) {
+            val actual = filesystemType(e.mountPoint) ?: continue
+            if (actual != expectedMagic) {
                 findings.add(
                     Finding(
                         ruleId = "mount.fstype_cross.${e.mountPoint.hashCode().toUInt()}",
@@ -171,8 +182,8 @@ class MountCollector(
                         confidence = Confidence.B, // Keep this signal weak because userspace observations vary.
                         category = Finding.Category.ROOT_KERNEL,
                         framework = null,
-                        detail = "statfs cross-mismatch: ${e.mountPoint} mountinfo=${e.fstype} but statfs f_type=0x${r[2].toString(16)}",
-                        raw = mapOf("mountPoint" to e.mountPoint, "claimed" to e.fstype, "f_type" to r[2].toString()),
+                        detail = "statfs cross-mismatch: ${e.mountPoint} mountinfo=${e.fstype} but statfs f_type=0x${actual.toString(16)}",
+                        raw = mapOf("mountPoint" to e.mountPoint, "claimed" to e.fstype, "f_type" to actual.toString()),
                     ),
                 )
             }
@@ -187,11 +198,29 @@ class MountCollector(
             meta = mapOf(
                 "mounts" to entries.size.toString(),
                 "tmpfs" to tmpfsCount.toString(),
+                "systemEtcStatfs" to etcCheck,
                 "stdev" to stDevs.entries.joinToString(",") { "${it.key}=${it.value}" },
             ),
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
+    }
+
+    // Corroborate the local mount without feeding the partition-level susfs rule.
+    private fun systemEtcStatfs(entries: List<MountEntry>): String {
+        val entry = entries.singleOrNull { it.mountPoint == SYSTEM_ETC } ?: return "unavailable"
+        val expected = FSTYPE_MAGIC[entry.fstype] ?: return "unavailable"
+        val actual = filesystemType(SYSTEM_ETC) ?: return "unavailable"
+        return if (actual == expected) "match" else "mismatch"
+    }
+
+    private fun filesystemType(path: String): Long? = try {
+        val result = statfsSampler(path)
+        if (result.size == 5 && result[0] == 0L) result[2] else null
+    } catch (_: LinkageError) {
+        null
+    } catch (_: RuntimeException) {
+        null
     }
 
     /** Compare the final field with an exact filesystem name. */
@@ -212,6 +241,8 @@ class MountCollector(
         }
     }
 }
+
+private const val SYSTEM_ETC = "/system/etc"
 
 /** Sample filesystem type codes from Linux magic.h. */
 private val FS_CROSS_SAMPLE_POINTS = setOf("/", "/data", "/system", "/vendor", "/product")

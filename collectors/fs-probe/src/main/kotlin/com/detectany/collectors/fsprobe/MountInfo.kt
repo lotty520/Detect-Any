@@ -74,6 +74,7 @@ class MountAnalyzer(
         entries: List<MountEntry>,
         stDevSamples: Map<String, Long> = emptyMap(),
         pathEntries: List<SignatureEntries.PathEntry> = emptyList(),
+        overlaySources: Map<String, String> = emptyMap(),
     ): List<Finding> = buildList {
         // A bind mount may expose a block device as source. The root identifies the backing file.
         val reportedModules = mutableSetOf<String>()
@@ -119,44 +120,36 @@ class MountAnalyzer(
 
         // Stock vendor partitions may legitimately use overlayfs. Inspect the backing directories.
         entries.filter { it.fstype == "overlay" }.forEach { e ->
-            val opts = e.superOpts.joinToString(",")
-            val moduleOverlay = opts.contains("/data/adb")
-            val oemStock = !moduleOverlay && (
+            val provider = overlaySources[e.source]?.takeIf { it.isNotBlank() }
+            val moduleOverlay = e.superOpts.any { it.contains("/data/adb") }
+            val oemStock = provider == null && !moduleOverlay && (
                 e.mountPoint == "/product" || e.mountPoint.startsWith("/product/") ||
                     e.mountPoint == "/oem" || e.mountPoint.startsWith("/oem/")
                 )
-            when {
-                // Module-specific backing directory.
-                moduleOverlay -> add(
-                    Finding(
-                        ruleId = "mount.overlay.${e.mountPoint.hashCode().toUInt()}",
-                        collector = com.detectany.core.model.CollectorId.C2_MOUNT,
-                        confidence = Confidence.B,
-                        category = Finding.Category.ROOT_USERSPACE,
-                        framework = inferFramework(e),
-                        detail = "overlay mount with /data/adb upperdir: mountPoint=${e.mountPoint}",
-                        raw = mapOf("fstype" to e.fstype, "mountPoint" to e.mountPoint, "upperdir" to "data_adb"),
-                    ),
-                )
-                // Allow known vendor customization paths.
-                oemStock -> Unit
-                // Treat other overlays as weak evidence.
-                else -> add(
-                    Finding(
-                        ruleId = "mount.overlay.${e.mountPoint.hashCode().toUInt()}",
-                        collector = com.detectany.core.model.CollectorId.C2_MOUNT,
-                        confidence = Confidence.C,
-                        category = Finding.Category.ROOT_USERSPACE,
-                        framework = inferFramework(e),
-                        detail = "overlay mount (no module fingerprint): mountPoint=${e.mountPoint}",
-                        raw = mapOf("fstype" to e.fstype, "mountPoint" to e.mountPoint),
-                    ),
-                )
+            if (oemStock) return@forEach
+            val evidence = buildMap {
+                put("fstype", e.fstype)
+                put("mountPoint", e.mountPoint)
+                if (moduleOverlay) put("upperdir", "data_adb")
+                if (provider != null) put("source", e.source)
             }
+            add(Finding(
+                ruleId = "mount.overlay.${e.mountPoint.hashCode().toUInt()}",
+                collector = CollectorId.C2_MOUNT,
+                confidence = if (moduleOverlay) Confidence.B else Confidence.C,
+                category = Finding.Category.ROOT_USERSPACE,
+                framework = provider ?: inferFramework(e),
+                detail = buildString {
+                    append("Overlay mount at ${e.mountPoint}")
+                    if (provider != null) append(" with source ${e.source}")
+                    if (moduleOverlay) append(" backed by /data/adb")
+                },
+                raw = evidence,
+            ))
         }
 
         // Residual mount paths provide weak evidence.
-        entries.filter { it.source.contains("magisk", ignoreCase = true) }.forEach { e ->
+        entries.filter { it.hasMagiskSource() }.forEach { e ->
             add(
                 Finding(
                     ruleId = "mount.source_magisk",
@@ -164,7 +157,7 @@ class MountAnalyzer(
                     confidence = Confidence.C,
                     category = Finding.Category.ROOT_USERSPACE,
                     framework = "magisk",
-                    detail = "Mount source contains magisk: ${e.source} -> ${e.mountPoint}",
+                    detail = "Mount source ${e.source} at ${e.mountPoint}",
                     raw = mapOf("source" to e.source, "mountPoint" to e.mountPoint),
                 ),
             )
@@ -223,8 +216,11 @@ class MountAnalyzer(
         }
     }
 
+    // A module's directory name can contain the name of an unrelated mount provider.
+    private fun MountEntry.hasMagiskSource() = source.equals("magisk", ignoreCase = true)
+
     private fun inferFramework(e: MountEntry): String? = when {
-        e.source.contains("magisk", true) || e.superOpts.any { it.contains("magisk", true) } -> "magisk"
+        e.hasMagiskSource() -> "magisk"
         e.mountPoint.contains("/adb/modules", true) -> "ksu"
         else -> null
     }

@@ -17,6 +17,8 @@ data class SignatureDb(
     val keyboxBlacklist: List<KeyboxEntry> = emptyList(),
     val deviceBaselines: List<DeviceBaseline> = emptyList(),
     val systemCas: List<SystemCaEntry> = emptyList(),
+    /** Exact overlay mount source labels mapped to framework keys. */
+    val overlaySources: Map<String, String> = emptyMap(),
 ) {
     @Serializable
     data class SystemCaEntry(

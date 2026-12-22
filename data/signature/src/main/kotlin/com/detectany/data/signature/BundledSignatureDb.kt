@@ -86,7 +86,8 @@ object BundledSignatureDb {
 
     private val JSON_TEXT = """
     {
-      "version": 22,
+      "version": 23,
+      "overlaySources": {"APatch": "apatch"},
       "systemCas": [
         {"framework": "reqable", "commonName": "Reqable CA", "organization": "Reqable, LLC", "organizationalUnit": "https://reqable.com/"},
         {"framework": "charles", "commonName": "Charles Proxy CA", "organization": "XK72 Ltd", "organizationalUnit": "https://charlesproxy.com/ssl"},
@@ -96,6 +97,7 @@ object BundledSignatureDb {
         {"framework": "httptoolkit", "commonName": "HTTP Toolkit CA", "organization": "HTTP Toolkit CA", "organizationalUnit": "", "allowInstanceSuffix": false}
       ],
       "paths": [
+        {"id": "path.hybridmount.module_dir", "path": "/sys/module/hybridmount", "framework": "hybridmount", "confidence": "C", "category": "ROOT_KERNEL"},
         {"id": "path.debug_ramdisk.magisk", "path": "/debug_ramdisk/.magisk/socket", "framework": "magisk", "confidence": "C", "category": "ROOT_USERSPACE", "until": "v26.x"},
         {"id": "path.magisk.device_socket", "path": "/debug_ramdisk/.magisk/device/socket", "framework": "magisk", "confidence": "C", "category": "ROOT_USERSPACE", "since": "v27"},
         {"id": "path.magisk.device_preinit", "path": "/debug_ramdisk/.magisk/device/preinit", "framework": "magisk", "confidence": "C", "category": "ROOT_USERSPACE", "since": "v27"},
