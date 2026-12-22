@@ -11,7 +11,7 @@ Start with **L2 Full**. Tap **Start Scan**, then check **Capabilities** to see w
 
 ![L2 scan on an Android emulator](https://raw.githubusercontent.com/lotty520/Detect-Any/main/screenshots/demo-scan-v18.gif)
 
-A developer phone with USB debugging enabled can show a finding even when nobody is connected. Review the [evidence grades](detection.md) and [limits of observation](boundaries.md) before acting on a result.
+USB debugging alone adds no risk points. Review the [evidence grades](detection.md) and [limits of observation](boundaries.md) before acting on a result.
 
 ## Choose a guide
 

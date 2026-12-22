@@ -64,7 +64,7 @@ class VirtualDisplayClassifierTest {
         val c = VirtualDisplayClassifier.classify(snap(name = "VD-42", flags = 0x2004), ctx(adb = true))
         assertEquals(VirtualDisplayClassifier.DisplayClass.UNKNOWN, c.cls)
         assertTrue(c.chain.any { it.contains("flags=0x2004") })
-        assertTrue(c.chain.any { it.contains("ADB signal present") }) // Preserve context without attributing ownership.
+        assertTrue(c.chain.any { it.contains("USB debugging enabled") }) // Preserve context without attributing ownership.
     }
 
     // A concurrent casting route must not mask other displays.

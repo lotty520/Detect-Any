@@ -44,7 +44,19 @@ When a system CA profile and a proxy configuration or active VPN appear in the s
 
 ### USB debugging and remote control
 
-C12 shows the USB debugging setting under **Capabilities**. Enabling or connecting ADB adds no finding or risk points, including while the device is charging and the app is in the foreground. The setting cannot confirm a connection. A scrcpy socket or input device remains separate evidence. When the app runs on a virtual display matching scrcpy and debugging is enabled, C12 reports one combined grade B finding.
+After L2 or L3, tap **Development & debugging** in the scan summary to open all eight observations in **Threats**. The same group appears under **Capabilities**. The count includes unknown readings. The group remains available with zero findings and disappears when you filter by evidence grade. These observations carry no points and do not affect the risk count or scan comparison. The standard risk export omits this local context.
+
+| Observation | What the app can establish |
+| --- | --- |
+| Developer options, USB debugging, wireless debugging | An observed value of 1 appears as Yes. Zero, unavailable or invalid readings appear as Unknown because Android can mask settings. The wireless setting is best effort from Android 11. |
+| Power source | Android reports NONE, AC, USB, WIRELESS or DOCK. Unavailable or unrecognized readings appear as UNKNOWN. Android may classify power from a computer as AC. |
+| ADB connected, current ADB host authorized | Unknown. An ordinary app cannot confirm either from a setting, power source or an attached debugger. |
+| App debuggable | Whether Android allows debugging this installed app build. |
+| Managed debugger attached | Whether the Android runtime reports a debugger attached to this process. This observation does not cover all native tracing. |
+
+A scrcpy socket or input device remains separate evidence. When this app runs on a virtual display matching scrcpy and USB debugging is observed enabled in the same scan, C12 reports one combined grade B finding. Wireless debugging and USB power do not trigger this rule.
+
+See [Android global settings](https://developer.android.com/reference/android/provider/Settings.Global) for restrictions on third-party reads and [ADB](https://developer.android.com/tools/adb) for the host authorization process.
 
 ### Local app lists
 

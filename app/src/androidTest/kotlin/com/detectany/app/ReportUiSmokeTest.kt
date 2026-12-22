@@ -1,5 +1,8 @@
 package com.detectany.app
 
+import android.content.pm.ApplicationInfo
+import android.os.Bundle
+import android.os.Process
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -12,6 +15,7 @@ import com.detectany.feature.report.ReportPresenter
 import org.json.JSONObject
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,7 +132,17 @@ class ReportUiSmokeTest {
         val all = report.findings
         // Validate the actual UI and JSON paths without logging private evidence.
         val model = ReportPresenter.present(report)
-        val document = JSONObject(ReportExporter.export(report))
+        val debug = requireNotNull(model.debugEnvironment)
+        val evidence = requireNotNull(model.debugGroup).evidence
+        assertEquals(8, evidence.size)
+        assertEquals(debug.powerSource.name, evidence["Power source"])
+        assertEquals("Unknown", evidence["Current ADB host authorized"])
+        assertEquals("Unknown", evidence["ADB connected"])
+        assertNull(debug.adbConnected)
+        assertNull(debug.adbAuthorized)
+        val exportedJson = ReportExporter.export(report)
+        assertTrue("Debug environment must stay local", "debugEnvironment" !in exportedJson)
+        val document = JSONObject(exportedJson)
         assertEquals(3, document.getInt("schemaVersion"))
         assertEquals(model.summary.score, document.getJSONObject("summary").getInt("score"))
         assertEquals(model.summary.rating.name, document.getJSONObject("summary").getString("rating"))
@@ -138,6 +152,28 @@ class ReportUiSmokeTest {
         assertEquals(all.size, document.getJSONArray("findings").length())
         val refs = model.riskTypes.flatMap { it.evidenceIndices } + model.appListEvidence
         assertEquals(all.indices.toList(), refs.sorted())
+        if (InstrumentationRegistry.getArguments().getString("debugEnvironment") == "1") {
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val app = instrumentation.targetContext.applicationInfo
+            assertEquals(app.uid, Process.myUid())
+            assertTrue(Process.myUid() != 0 && Process.myUid() != 2000)
+            assertEquals(app.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0, debug.appDebuggable)
+            fun switch(value: Boolean?) = when (value) {
+                true -> "ENABLED"
+                false -> "DISABLED"
+                null -> "UNKNOWN"
+            }
+            val snapshot = JSONObject()
+                .put("developerModeEnabled", switch(debug.developerModeEnabled))
+                .put("usbDebuggingEnabled", switch(debug.usbDebuggingEnabled))
+                .put("wirelessDebuggingEnabled", switch(debug.wirelessDebuggingEnabled))
+                .put("powerSource", debug.powerSource.name)
+                .put("adbConnected", debug.adbConnected ?: "UNKNOWN")
+                .put("adbAuthorized", debug.adbAuthorized ?: "UNKNOWN")
+                .put("appDebuggable", debug.appDebuggable ?: "UNKNOWN")
+                .put("debuggerAttached", debug.debuggerAttached ?: "UNKNOWN")
+            instrumentation.sendStatus(2, Bundle().apply { putString("debugEnvironment", snapshot.toString()) })
+        }
         // Opt in only for a known fixture. Do not log the exported report or certificate data.
         InstrumentationRegistry.getArguments().getString("expectedModuleEvidence")?.let { expected ->
             val groups = groupByThreat(model.findings)

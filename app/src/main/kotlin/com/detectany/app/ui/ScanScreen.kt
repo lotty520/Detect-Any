@@ -44,6 +44,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.detectany.app.R
+import com.detectany.feature.report.DebugEnvironmentGroup
 import com.detectany.app.ui.theme.MonoEmphasis
 import com.detectany.core.model.ScanTier
 import com.detectany.feature.report.ReportModel
@@ -272,6 +273,13 @@ private fun ResultHero(
                         }
                     }
                 }
+            }
+            m.debugGroup?.let { group ->
+                OutlinedButton(
+                    onClick = { onOpenEvidence(DebugEnvironmentGroup.CODE) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                ) { Text("${DebugEnvironmentGroup.NAME} (${group.evidence.size}) · Not scored") }
             }
             if (m.appListEvidence.isNotEmpty()) {
                 OutlinedButton(

@@ -26,26 +26,25 @@ class ScreenShareCollector(
         findings += checkScrcpySockets()
         findings += checkInputDevices()
         // The debugging switch is context only, even while charging in the foreground.
-        val adb = isAdbEnabled()
+        val debug = DebugEnvironmentProbe.read(context)
         val installed = findRemoteDesktopApps()
         findings += checkRemoteDesktop(installed)
         findings += checkScreenRecordingState()
         val touch = InputEventMonitor.snapshot()
         findings += touch.findings()
-        findings += checkVirtualDisplays(adb)
+        findings += checkVirtualDisplays(debug.usbDebuggingEnabled)
         CollectorResult(
             collector = id,
             status = CollectorResult.Status.OK,
             findings = findings,
             meta = mapOf(
                 "scrcpySockets" to findings.count { it.ruleId.startsWith("screenshare.scrcpy") }.toString(),
-                "adbEnabled" to adb.toString(),
                 "remoteDesktopApps" to if (remoteDesktopPackages.isEmpty()) "not configured" else installed.size.toString(),
                 "screenRecording" to (ScreenRecordingMonitor.stateVisible?.toString() ?: "unknown"),
                 "inputEvents" to touch.total.toString(),
                 "selfDisplayId" to SelfDisplayTracker.displayId.toString(),
                 "virtualDisplays" to findings.count { it.ruleId.startsWith("screenshare.virtual_display") }.toString(),
-            ),
+            ) + debug.toMeta(),
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
@@ -133,12 +132,6 @@ class ScreenShareCollector(
         }
     }
 
-    // Debugging state.
-
-    private fun isAdbEnabled(): Boolean = runCatching {
-        Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
-    }.getOrDefault(false)
-
     // Remote assistance packages.
 
     private fun findRemoteDesktopApps(): List<Pair<String, String>> {
@@ -183,13 +176,13 @@ class ScreenShareCollector(
     /**
      * Classify secondary displays separately. Debugging alone is insufficient to establish control.
      */
-    private fun checkVirtualDisplays(adb: Boolean): List<Finding> = runCatching {
+    private fun checkVirtualDisplays(usbDebugging: Boolean?): List<Finding> = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
             ?: return emptyList()
         val self = SelfDisplayTracker.displayId
         val overlaySetting = Settings.Global.getString(context.contentResolver, "overlay_display_devices")
         val castRoutes = castRouteNames()
-        val ctx = VirtualDisplayClassifier.ClassifyContext(overlaySetting, adb, castRoutes)
+        val ctx = VirtualDisplayClassifier.ClassifyContext(overlaySetting, usbDebugging == true, castRoutes)
 
         val findings = mutableListOf<Finding>()
         for (display in dm.getDisplays()) {
@@ -212,7 +205,7 @@ class ScreenShareCollector(
                 "self" to snapshot.isSelf.toString(),
             )
             when {
-                snapshot.isSelf && VirtualDisplayClassifier.compositeShellControl(c.cls, adb) -> findings.add(
+                snapshot.isSelf && VirtualDisplayClassifier.compositeShellControl(c.cls, usbDebugging == true) -> findings.add(
                     Finding(
                         ruleId = "screenshare.virtual_display_shell_control",
                         collector = id,
@@ -231,7 +224,7 @@ class ScreenShareCollector(
                         category = Finding.Category.SCREEN_SHARE,
                         framework = if (c.cls == VirtualDisplayClassifier.DisplayClass.SHELL_OWNED) "scrcpy" else null,
                         detail = "App is running on a non-default display (class=${c.cls.name}; ${chainSummary(c)})",
-                        raw = evidenceBase + ("adb" to adb.toString()),
+                        raw = evidenceBase + ("adb" to (usbDebugging?.toString() ?: "unknown")),
                     ),
                 )
                 else -> findings.add(

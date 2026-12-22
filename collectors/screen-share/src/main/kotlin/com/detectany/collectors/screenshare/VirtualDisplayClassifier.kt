@@ -34,7 +34,7 @@ object VirtualDisplayClassifier {
     /** Observations shared by all displays in the scan. */
     data class ClassifyContext(
         val overlaySimulateSetting: String?,       // Read the global simulation setting by key.
-        val adbPresent: Boolean,                   // ADB observation from this scan.
+        val adbPresent: Boolean,                   // USB debugging switch observed on in this scan.
         val castRouteNames: Set<String> = emptySet(), // Active media routes.
     )
 
@@ -80,7 +80,7 @@ object VirtualDisplayClassifier {
         }
         // For an unknown display, retain context without inferring ownership.
         chain += "name='$n' flags=0x${snapshot.flags.toString(16)} displayId=${snapshot.displayId} matches no known pattern"
-        if (ctx.adbPresent) chain += "ADB signal present (supports shell creation but does not identify the creator)"
+        if (ctx.adbPresent) chain += "USB debugging enabled (connection and creator unknown)"
         return Classification(DisplayClass.UNKNOWN, chain)
     }
 

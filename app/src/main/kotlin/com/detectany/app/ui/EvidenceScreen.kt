@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,6 +49,7 @@ import com.detectany.core.model.CollectorId
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.feature.report.ReportModel
+import com.detectany.feature.report.DebugEnvironmentGroup
 
 /**
  * Show the affected threat, severity and supporting evidence together.
@@ -70,8 +73,7 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
 
     Column(Modifier.fillMaxSize()) {
         CoverageNotice(m, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        if (m.findings.isEmpty()) return@Column
-        FlowRow(
+        if (m.findings.isNotEmpty()) FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -111,12 +113,22 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
         }
 
         LazyColumn(
+            // Clearing a grade filter must reveal the focused group above the first graded row.
+            state = key(filterConfidence) { rememberLazyListState() },
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (groups.isEmpty()) item { Text(stringResource(R.string.filter_empty)) }
+            val debug = m.debugGroup?.takeIf { filterConfidence == null }
+            val focused = scrollToThreat == DebugEnvironmentGroup.CODE
+            if (debug != null && focused) {
+                item(key = DebugEnvironmentGroup.CODE) { DebugEnvironmentCard(debug, initiallyExpanded = true) }
+            }
+            if (groups.isEmpty() && filterConfidence != null) item { Text(stringResource(R.string.filter_empty)) }
             items(groups, key = { it.key }) { g -> ThreatCard(g, g.key == scrollToThreat) }
+            if (debug != null && !focused) {
+                item(key = DebugEnvironmentGroup.CODE) { DebugEnvironmentCard(debug) }
+            }
         }
     }
 }

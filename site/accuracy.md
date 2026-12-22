@@ -10,6 +10,12 @@ Before committing a change to a probe, signature or evidence grade, test a clean
 2. Run L2 Full on a clean emulator after the change. No new finding should come from the changed probe. Existing emulator indicators should remain stable, with no new root, hook or instrumentation findings and no score increase.
 3. Repeat on physical devices. Include legitimate variations such as vendor overlays, accessibility services, USB debugging and missing SIM cards. Inspect the source of any unexpected observation before assigning a grade.
 
+## Compare debug environment readings
+
+With matching debug and test APKs installed on an authorized device, run `bash scripts/debug_environment_check.sh "$SERIAL"`. The host reads three settings before and after one instrumented L2 scan. The test reports eight fields from the app process and does not adopt shell permissions. A successful shell command confirms access for the test host only. The script does not change settings, pairing or USB configuration.
+
+Compare with **Development & debugging** in the scan summary after an ordinary L2 scan. Record the Android version, actual switch positions and connection state. The `powerSource` field describes the battery service reading. For disconnected or unauthorized devices, use the on-device view and record it before reconnecting. An unavailable host test cannot establish that a switch is off. Keep device identifiers and host keys private.
+
 ## Run the physical-device checks
 
 The host package check needs Python 3 and a private `local/fp-package-markers.json`. Supply a nonempty JSON array of case-insensitive package substrings, for example `["org.example.fixture"]`. Missing markers or an unavailable package inventory stop certification with exit code 3. This file never goes into the APK.

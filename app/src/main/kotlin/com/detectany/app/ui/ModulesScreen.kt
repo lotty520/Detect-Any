@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import com.detectany.app.R
 import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.model.CollectorResult
+import com.detectany.feature.report.DebugEnvironmentGroup
 
 /**
  * Expand a capability to inspect each collector's status and duration.
@@ -75,6 +76,9 @@ fun ModulesScreen(controller: ScanController) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            controller.reportModel?.debugGroup?.let { group ->
+                item(key = DebugEnvironmentGroup.CODE) { DebugEnvironmentCard(group) }
+            }
             items(CapabilityDomain.entries.filter { domain -> rows.any { it.id in domain.members } }, key = { it.name }) { domain ->
                 val members = rows.filter { it.id in domain.members }
                 DomainCard(domain, members, members.map { row ->
@@ -83,6 +87,45 @@ fun ModulesScreen(controller: ScanController) {
                 })
             }
         }
+    }
+}
+
+@Composable
+internal fun DebugEnvironmentCard(group: DebugEnvironmentGroup, initiallyExpanded: Boolean = false) {
+    var expanded by remember(group, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+        Column(Modifier.animateContentSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(DebugEnvironmentGroup.NAME, style = MaterialTheme.typography.titleMedium)
+                    Text("${group.evidence.size} observations · Not scored", style = MaterialTheme.typography.bodySmall)
+                }
+                Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
+            }
+            if (expanded) {
+                for ((label, value) in group.evidence) DebugRow(label, value)
+                Text(
+                    "Unknown means the app could not verify the state. Power source and debugging settings cannot confirm an ADB connection or host authorization.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DebugRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(
+            value,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -165,7 +208,6 @@ private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, m
                         )
                     } else r.meta.filterKeys { it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") }.entries.take(3).forEach { (k, v) ->
                         val humanKey = when (k) {
-                            "adbEnabled" -> "USB debugging enabled"
                             "unixGate" -> "socket gate"
                             "probed" -> "paths probed"
                             "count" -> "properties"

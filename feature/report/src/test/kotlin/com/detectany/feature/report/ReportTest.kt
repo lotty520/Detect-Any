@@ -2,6 +2,8 @@ package com.detectany.feature.report
 
 import com.detectany.core.model.Collector
 import com.detectany.core.model.CollectorId
+import com.detectany.core.model.DebugEnvironment
+import com.detectany.core.model.PowerSource
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
@@ -26,10 +28,15 @@ import kotlin.test.assertTrue
 class ReportTest {
 
     @Test fun debuggingMetadataAddsNoThreatOrRiskPoints() {
+        val environment = DebugEnvironment(
+            developerModeEnabled = true, usbDebuggingEnabled = true, wirelessDebuggingEnabled = true,
+            powerSource = PowerSource.USB, appDebuggable = true, debuggerAttached = false,
+        )
         val screen = object : Collector {
             override val id = CollectorId.C12_SCREEN_SHARE
             override fun collect(input: ScanInput) = CollectorResult(
-                id, CollectorResult.Status.OK, meta = mapOf("adbEnabled" to "true"),
+                id, CollectorResult.Status.OK, meta = environment.toMeta() +
+                    mapOf("adbConnected" to "true", "adbAuthorized" to "true"),
             )
         }
         val engine = DetectionEngine(listOf(screen), RulesEngine(BundledRuleSet.ruleSet))
@@ -40,14 +47,50 @@ class ReportTest {
             assertEquals(false, report.verdict.conclusive)
             assertTrue(report.verdict.frameworkScores.isEmpty())
             assertTrue(report.verdict.categories.isEmpty())
-            assertTrue(ReportPresenter.present(report).findings.isEmpty())
-            assertTrue(ReportPresenter.present(report).riskTypes.isEmpty())
+            val model = ReportPresenter.present(report)
+            assertTrue(model.findings.isEmpty())
+            assertTrue(model.riskTypes.isEmpty())
+            assertEquals(environment, model.debugEnvironment)
+            assertEquals(
+                linkedMapOf(
+                    "Developer options" to "Yes", "USB debugging" to "Yes", "Wireless debugging" to "Yes",
+                    "Power source" to "USB", "ADB connected" to "Unknown", "Current ADB host authorized" to "Unknown",
+                    "App debuggable" to "Yes", "Managed debugger attached" to "No",
+                ),
+                requireNotNull(model.debugGroup).evidence,
+            )
+            val observed = requireNotNull(model.debugEnvironment)
+            assertNull(observed.adbAuthorized)
+            assertNull(observed.adbConnected)
+            val quick = ReportPresenter.present(engine.scan(ScanInput(ScanTier.L1, 35, 35, null, null), ScanTier.L1))
+            assertNull(quick.debugEnvironment)
+            assertNull(quick.debugGroup)
             val json = Json.parseToJsonElement(ReportExporter.export(report)).jsonObject
+            for (key in environment.toMeta().keys + listOf("debugEnvironment", "adbAuthorized", "adbConnected")) {
+                assertTrue(key !in json.toString(), key)
+            }
             assertTrue(json.getValue("findings").jsonArray.isEmpty())
             assertTrue(json.getValue("evidenceVector").jsonArray.isEmpty())
         } finally {
             engine.shutdown()
         }
+    }
+
+    @Test fun unavailableDebugMetadataIsNotAConfirmedOffState() {
+        val legacy = CollectorResult(CollectorId.C12_SCREEN_SHARE, CollectorResult.Status.OK,
+            meta = mapOf("adbEnabled" to "false", "usbPowered" to "false", "appDebuggable" to "invalid"))
+        val observed = requireNotNull(DebugEnvironment.from(legacy))
+        assertNull(observed.usbDebuggingEnabled)
+        assertNull(observed.appDebuggable)
+        assertEquals(PowerSource.UNKNOWN, observed.powerSource)
+        val usb = legacy.copy(meta = legacy.meta + ("usbPowered" to "true"))
+        assertEquals(PowerSource.USB, DebugEnvironment.from(usb)?.powerSource)
+        for (source in PowerSource.entries) {
+            assertEquals(source, DebugEnvironment.from(usb.copy(meta = usb.meta + ("powerSource" to source.name)))?.powerSource)
+        }
+        assertEquals(PowerSource.UNKNOWN, DebugEnvironment.from(usb.copy(meta = usb.meta + ("powerSource" to "invalid")))?.powerSource)
+        assertNull(DebugEnvironment.from(legacy.copy(status = CollectorResult.Status.BLOCKED)))
+        assertNull(DebugEnvironment.from(legacy.copy(collector = CollectorId.C11_BEHAVIORAL)))
     }
 
     @Test fun networkContextIsLocalToThisScanAndNeverScoresAgain() {

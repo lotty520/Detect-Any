@@ -4,6 +4,8 @@ import com.detectany.core.engine.DetectionEngine
 import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.engine.isAppListEvidence
 import com.detectany.core.model.Confidence
+import com.detectany.core.model.CollectorId
+import com.detectany.core.model.DebugEnvironment
 import com.detectany.core.model.Finding
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -24,9 +26,11 @@ data class ReportModel(
     val findings: List<FindingView>,
     val degradedCollectors: List<String>,
     val elapsedMs: Long,
+    val debugEnvironment: DebugEnvironment? = null,
 ) {
     val summary: RiskSummary get() = RiskSummary(riskScore, conclusive, coverage.state)
     val emptyState: ScanCoverage.State? get() = coverage.state.takeIf { findings.isEmpty() }
+    val debugGroup = debugEnvironment?.let { DebugEnvironmentGroup(it) }
 
     data class FindingView(
         val ruleId: String,
@@ -41,12 +45,46 @@ data class ReportModel(
     )
 }
 
+/** Informational readings have no severity and never occupy a finding index. */
+class DebugEnvironmentGroup(environment: DebugEnvironment) {
+    companion object {
+        const val CODE = "DEBUG_ENVIRONMENT"
+        const val NAME = "Development & debugging"
+    }
+
+    private fun Boolean?.display() = when (this) {
+        true -> "Yes"
+        false -> "No"
+        null -> "Unknown"
+    }
+
+    val evidence = with(environment) {
+        linkedMapOf(
+            "Developer options" to developerModeEnabled.display(),
+            "USB debugging" to usbDebuggingEnabled.display(),
+            "Wireless debugging" to wirelessDebuggingEnabled.display(),
+            "Power source" to powerSource.name,
+            "ADB connected" to adbConnected.display(),
+            "Current ADB host authorized" to adbAuthorized.display(),
+            "App debuggable" to appDebuggable.display(),
+            "Managed debugger attached" to debuggerAttached.display(),
+        )
+    }
+}
+
 object ReportPresenter {
 
     fun present(report: DetectionEngine.ScanReport): ReportModel {
         val observations = report.findings
         val index = EvidenceIndex.build(observations)
+        val screen = CollectorId.C12_SCREEN_SHARE
+        val observed = report.coverage.collectors.any {
+            it.id == screen && (it.status == ScanCoverage.Status.OK || it.status == ScanCoverage.Status.DEGRADED)
+        }
         return ReportModel(
+            debugEnvironment = if (observed) {
+                report.collectorResults.singleOrNull { it.collector == screen }?.let(DebugEnvironment::from)
+            } else null,
             riskTypes = index.riskTypes,
             appListEvidence = index.appListEvidence,
             coverage = report.coverage,
