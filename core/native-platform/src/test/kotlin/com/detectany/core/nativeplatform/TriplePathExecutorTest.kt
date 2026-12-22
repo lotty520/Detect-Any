@@ -12,9 +12,10 @@ class TriplePathExecutorTest {
 
     private val ok = StatOutcome.Ok(dev = 7, ino = 42, mode = 0x8000, uid = 1000, gid = 1000, size = 123, mtimeSec = 1700000000)
 
-    private class FixedBackend(var svc: StatOutcome, var libc: StatOutcome) : SyscallBackend {
+    private class FixedBackend(var svc: StatOutcome, var libc: StatOutcome, val access: PathState = svc.state) : SyscallBackend {
         override fun statLibc(path: String): StatOutcome = libc
         override fun statSvc(path: String): StatOutcome = svc
+        override fun existenceSvc(path: String) = access
     }
 
     private class FixedJavaView(var result: StatOutcome) : TriplePathExecutor.JavaStatView {
@@ -51,9 +52,25 @@ class TriplePathExecutorTest {
     }
 
     @Test
-    fun differentErrnoIsMismatch() {
-        val diff = executor(StatOutcome.Errno(13), StatOutcome.Errno(2), StatOutcome.Errno(13)).probe("/data/adb")
+    fun differentComparableErrnoIsMismatch() {
+        val diff = executor(StatOutcome.Errno(20), StatOutcome.Errno(2), StatOutcome.Errno(2)).probe("/x")
         assertEquals(TriplePathExecutor.MismatchKind.SVC_LIBC_ERRNO, diff.svcVsLibc?.kind)
+    }
+
+    @Test
+    fun denialAndMissingRetainRawErrorsWithoutHookEvidence() {
+        val diff = executor(StatOutcome.Errno(13), StatOutcome.Errno(2), StatOutcome.Errno(13)).probe("/data/adb")
+        assertEquals(StatOutcome.Errno(13), diff.svc)
+        assertEquals(StatOutcome.Errno(2), diff.libc)
+        assertTrue(diff.clean)
+    }
+
+    @Test
+    fun existenceDisagreementRequiresComparableConfirmation() {
+        for (state in PathState.entries) {
+            val diff = TriplePathExecutor(FixedBackend(ok, ok, state), FixedJavaView(StatOutcome.Errno(2))).probe("/x")
+            assertEquals(state == PathState.PRESENT, diff.javaVsNative != null)
+        }
     }
 
     @Test
@@ -74,6 +91,16 @@ class TriplePathExecutorTest {
     fun sameErrnoBothSidesIsClean() {
         val diff = executor(StatOutcome.Errno(13), StatOutcome.Errno(13), StatOutcome.Errno(13)).probe("/data/adb/x")
         assertTrue(diff.clean)
+    }
+
+    @Test
+    fun existsWithDeniedMetadataIsNotAHook() {
+        for (code in listOf(1, 13, 5)) {
+            val unavailable = StatOutcome.Errno(code)
+            assertTrue(executor(unavailable, unavailable, ok).probe("/data/adb").clean)
+            assertTrue(executor(ok, unavailable, ok).probe("/x").clean)
+            assertTrue(executor(unavailable, ok, ok).probe("/x").clean)
+        }
     }
 
     @Test

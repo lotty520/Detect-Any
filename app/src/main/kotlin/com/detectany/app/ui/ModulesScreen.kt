@@ -153,7 +153,17 @@ private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, m
                         )
                         StatusChip(row.status.name)
                     }
-                    r.meta.filterKeys { it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") }.entries.take(3).forEach { (k, v) ->
+                    val paths = row.paths
+                    if (paths != null) {
+                        Text(
+                            stringResource(
+                                R.string.modules_paths, paths.resolved, paths.probed, paths.present,
+                                paths.absent, paths.inaccessible, paths.failed,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else r.meta.filterKeys { it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") }.entries.take(3).forEach { (k, v) ->
                         val humanKey = when (k) {
                             "unixGate" -> "socket gate"
                             "probed" -> "paths probed"

@@ -9,6 +9,7 @@ import com.detectany.core.model.CollectorResult.Status
 import com.detectany.core.model.Confidence.*
 import com.detectany.core.model.Finding
 import com.detectany.core.model.Finding.Category.*
+import com.detectany.core.model.PathCoverage
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.ScanTier
 import com.detectany.core.rules.BundledRuleSet
@@ -95,6 +96,32 @@ class ScoreReconciliationTest {
                 it.category.name, it.framework, it.detail, it.raw)
         }, out.findings)
         return ui
+    }
+
+    @Test fun pathCoverageExportsOnlyCountsAndCarriesNoRisk() {
+        val counts = PathCoverage(0, 17, 16, 0)
+        val probe = object : Collector {
+            override val id = C1_PATH
+            override fun collect(input: ScanInput) = CollectorResult(
+                id, counts.status, meta = counts.toMeta() + ("private" to "/private/marker"),
+            )
+        }
+        val engine = DetectionEngine(listOf(probe), RulesEngine(BundledRuleSet.ruleSet))
+        val report = try {
+            engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+        } finally {
+            engine.shutdown()
+        }
+        val ui = ReportPresenter.present(report)
+        assertEquals(0, ui.riskScore)
+        assertEquals(ScanCoverage.State.LIMITED, ui.emptyState)
+        assertEquals(counts, ui.coverage.collectors.single().paths)
+        val json = ReportExporter.export(report)
+        assertTrue("/private/marker" !in json)
+        val out = Json.decodeFromString(ReportExporter.ExportedReport.serializer(), json)
+        assertEquals(ReportExporter.Coverage.Paths(33, 17, 0, 17, 16, 0), out.coverage!!.collectors.single().paths)
+        val legacy = """{"id":"C1_PATH","status":"OK","reason":"NONE"}"""
+        assertNull(Json.decodeFromString(ReportExporter.Coverage.Entry.serializer(), legacy).paths)
     }
 
     @Test fun timeoutPreservesIndependentGuardAndSuppressesDelta() {

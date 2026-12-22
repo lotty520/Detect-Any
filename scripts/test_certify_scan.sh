@@ -41,6 +41,12 @@ case "$*" in
         line=${line/C7_CODE_INTEGRITY:OK:NONE/C7_CODE_INTEGRITY:BLOCKED:TIMEOUT}
         line=${line/C9_INSTRUMENTATION:OK:NONE/C9_INSTRUMENTATION:BLOCKED:TIMEOUT} ;;
       unknown) line=${line/C4_ENDPOINT:OK:NONE/C4_ENDPOINT:DEGRADED:DEGRADED} ;;
+      patherror) line=${line/COMPLETE/LIMITED}; line=${line/C1_PATH:OK:NONE/C1_PATH:DEGRADED:DEGRADED} ;;
+      pathblocked) line=${line/COMPLETE/INCOMPLETE}; line=${line/C1_PATH:OK:NONE/C1_PATH:BLOCKED:BLOCKED} ;;
+      limited_path|limited_both)
+        line=${line/COMPLETE/LIMITED}
+        line=${line/C1_PATH:OK:NONE/C1_PATH:DEGRADED:PLATFORM_LIMIT}
+        if [ "${sample}" = limited_both ]; then line=${line/C4_ENDPOINT:OK:NONE/C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT}; fi ;;
       limited*) line=${line/COMPLETE/LIMITED}; line=${line/C4_ENDPOINT:OK:NONE/C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT} ;;
     esac
     echo "$line" ;;
@@ -54,7 +60,7 @@ for id in C1_PATH C2_MOUNT C3_PROPERTY C4_ENDPOINT C5_APP_FINGERPRINT C6_MEMORY_
 done
 export rows result sample model
 for kind in fp tp; do
-  for sample in stale failure old wrong duplicate short missing repeat conflict count blocked timeout unknown complete limited fail limited_fail new limited_new; do
+  for sample in stale failure old wrong duplicate short missing repeat conflict count blocked timeout unknown patherror pathblocked complete limited limited_path limited_both fail limited_fail new limited_new; do
     model="Mock Device"
     serial=offline
     result='score=36 conclusive=false findings=3 automation.instrumented(B);screenshare.adb_enabled(C);mount.overlay.test(C)[test detail]'
@@ -63,7 +69,7 @@ for kind in fp tp; do
       result='score=84 conclusive=true findings=5 prop.verified_boot_lie(A);app.sukisu(B);app.apatch(B);prop.zygisk_denylists(B);app.hma(C)'
     fi
     case "$sample" in
-      complete|limited) expected=0 ;;
+      complete|limited|limited_path|limited_both) expected=0 ;;
       *fail) expected=1; result='score=36 conclusive=false findings=1 unexpected(C)' ;;
       *new) expected=2; model=unknown; serial=unknown ;;
       *) expected=3 ;;

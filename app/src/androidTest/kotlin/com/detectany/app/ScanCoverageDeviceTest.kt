@@ -1,5 +1,7 @@
 package com.detectany.app
 
+import android.os.Bundle
+
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -40,12 +42,14 @@ class ScanCoverageDeviceTest {
         timeout: Set<CollectorId> = emptySet(),
         limited: Boolean = false,
         hit: CollectorId? = null,
+        paths: PathCoverage? = null,
     ): DetectionEngine.ScanReport {
         val probes = ScanOrchestrator.expectedCollectors(ScanTier.L2).map { key ->
             object : Collector {
                 override val id = key
                 override fun collect(input: ScanInput): CollectorResult {
                     if (id in timeout) CountDownLatch(1).await(5, TimeUnit.SECONDS)
+                    if (id == C1_PATH && paths != null) return CollectorResult(id, paths.status, meta = paths.toMeta())
                     val status = when {
                         id in blocked -> Status.BLOCKED
                         limited && id == C4_ENDPOINT -> Status.DEGRADED
@@ -117,6 +121,14 @@ class ScanCoverageDeviceTest {
         device.waitForIdle(1200)
     }
 
+    private fun toggleFilesystem() {
+        // A completed scan can still have a pending Compose list update.
+        val card = checkNotNull(device.wait(Until.findObject(By.text("Filesystem & Mounts")), 8000)) {
+            "Filesystem & Mounts did not appear after the scan"
+        }
+        card.click()
+    }
+
     @Test fun coverageAcrossPagesAndRecovery() {
         device.wakeUp()
         var report = replay()
@@ -144,11 +156,17 @@ class ScanCoverageDeviceTest {
             visible("Some checks were limited")
             device.findObject(By.text("Browse capabilities")).click()
             visible("12 collectors")
+            report = replay(paths = PathCoverage(0, 17, 16, 0))
+            controller.runAndWait()
+            toggleFilesystem()
+            visible("Paths resolved 17/33")
+            visible("Inaccessible 16")
+            toggleFilesystem()
             report = replay(setOf(C2_MOUNT), hit = C7_CODE_INTEGRITY)
             controller.runAndWait()
             visible("11 OK")
             visible("Blocked")
-            device.findObject(By.text("Filesystem & Mounts")).click()
+            toggleFilesystem()
             visible("Mounts, Device IDs & System CAs")
             assertTrue(device.findObjects(By.text("Blocked")).size >= 2)
             page = 1
@@ -200,6 +218,17 @@ class ScanCoverageDeviceTest {
             val exported = JSONObject(ReportExporter.export(report)).getJSONObject("coverage")
             assertEquals(coverage.state.name, exported.getString("state"))
             assertEquals(coverage.collectors.size, exported.getJSONArray("collectors").length())
+            val row = coverage.collectors.single { it.id == C1_PATH }
+            val paths = requireNotNull(row.paths)
+            val json = exported.getJSONArray("collectors").getJSONObject(coverage.collectors.indexOf(row))
+            assertEquals(row.reason.name, json.getString("reason"))
+            assertEquals(paths.probed, json.getJSONObject("paths").getInt("probed"))
+            assertEquals(paths.resolved, json.getJSONObject("paths").getInt("resolved"))
+            assertEquals(paths.inaccessible, json.getJSONObject("paths").getInt("inaccessible"))
+            assertEquals(0, paths.failed)
+            inst.sendStatus(2, Bundle().apply {
+                putString("pathCoverage", "$tier ${row.status} ${row.reason} ${paths.resolved}/${paths.probed} $paths")
+            })
             val limited = coverage.collectors.filter { it.status != ScanCoverage.Status.OK }
             println("TIER-CHECK $tier ${report.elapsedMs}ms ${coverage.state} $limited")
         }

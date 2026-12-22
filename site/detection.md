@@ -22,6 +22,8 @@ L1 Quick runs C1 and C3. L2 Full runs C1 through C12. L3 Deep adds C13. Individu
 | C12 | Screen sharing | Debugging state, virtual displays, overlays and remote desktop indicators |
 | C13 | Key attestation | Certificate chain, revocation information and consistency of attested fields |
 
+C1 counts scheduled paths as present, absent or inaccessible. Open **Capabilities → Filesystem & Mounts** to see how many paths were resolved (present plus absent) and how many were inaccessible. Errors are a subset of inaccessible paths. The optional `paths` object on the C1 coverage row contains the same counts in JSON. A permission denial carries no risk points. A path can pass an existence check while Android denies access to its metadata, so that combination alone does not establish a hook.
+
 C2 checks system certificate authorities (CAs) visible to the app even when the mount table is unavailable. It skips user certificate entries. A match such as `system_ca.reqable` identifies a certificate profile. It cannot establish whether traffic is being intercepted. If the scan also reports a temporary CA directory mount, both findings appear in the report and only the profile contributes weight.
 
 The bundled profiles cover specific certificate subjects used by Reqable, Charles, Burp Suite, Fiddler, mitmproxy and HTTP Toolkit. Custom or different subjects can go unmatched. A profile name alone does not identify the installer.
@@ -50,6 +52,6 @@ The engine counts duplicate evidence once per scan and applies each matching rul
 
 Read coverage before comparing scores. A complete scan covers the scheduled collectors. A limited scan has a known gap. Retry an incomplete scan before drawing conclusions.
 
-The app compares adjacent scans with the same scope and complete coverage. It also allows the same platform restriction on C4 in both scans when neither has C4 findings. JSON reports include coverage from schema version 2 onward.
+The app compares adjacent scans with the same scope and complete coverage. It also allows matching platform limits on C1, C4 or both when the path counts match and neither scan has a finding from a limited collector. JSON reports include coverage from schema version 2 onward.
 
 See [threat model and limits](boundaries.md) for situations where evidence can be misleading or unavailable.

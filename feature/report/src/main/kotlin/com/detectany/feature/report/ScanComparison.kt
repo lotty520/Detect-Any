@@ -22,7 +22,9 @@ sealed interface ScanComparison {
             }
             val complete = previous.coverage.state == ScanCoverage.State.COMPLETE &&
                 current.coverage.state == ScanCoverage.State.COMPLETE
-            if (!complete && !(previous.onlyPlatformLimit() && current.onlyPlatformLimit())) {
+            // Match the same limited channels and path counts. Findings from any limited
+            // channel remain ineligible for score or threat deltas below.
+            if (!complete && !(before == after && previous.onlyPlatformLimit() && current.onlyPlatformLimit())) {
                 return Unavailable.PARTIAL_SCAN
             }
 
@@ -38,7 +40,8 @@ sealed interface ScanComparison {
         private fun ReportModel.onlyPlatformLimit() = coverage.state == ScanCoverage.State.LIMITED &&
             coverage.collectors.all {
                 it.status == ScanCoverage.Status.OK ||
-                    (it.id == CollectorId.C4_ENDPOINT && it.reason == ScanCoverage.Reason.PLATFORM_LIMIT)
+                    (it.reason == ScanCoverage.Reason.PLATFORM_LIMIT &&
+                        (it.id == CollectorId.C1_PATH || it.id == CollectorId.C4_ENDPOINT))
             }
     }
 }

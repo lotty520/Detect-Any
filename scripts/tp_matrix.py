@@ -102,7 +102,8 @@ def _validate(row: dict, data: dict) -> None:
                 for k in ("rules", "db")), "Invalid rule or database version")
     require(row["source"] in ("device", "history", "synthetic", "negative")
             and row["method"] == "instrumented-L2-v2"
-            and row["coverage"] in ("COMPLETE", "C4_PLATFORM_LIMIT", "INVALID"),
+            and isinstance(row["coverage"], str)
+            and (row["coverage"] in tp.LIMITED_CHANNELS or row["coverage"] == "INVALID"),
             "Invalid source, method or coverage")
     require(_matches(row["model"], r"[A-Za-z0-9 _+()-]{1,64}")
             and row["model"].strip() and type(row["api"]) is int
@@ -152,8 +153,9 @@ def _classify(row: dict, case: dict, layer: str, fact: dict,
         return NA, f"API > {case['maxApi']}"
     if "pending" in case:
         return PENDING, case["pending"]
-    if "C4" in case["channels"] and row["coverage"] == "C4_PLATFORM_LIMIT":
-        return INVALID, "C4 PLATFORM_LIMIT"
+    for channel in tp.LIMITED_CHANNELS[row["coverage"]]:
+        if channel in case["channels"]:
+            return INVALID, f"{channel} PLATFORM_LIMIT"
     if fact["available"] is False:
         return INVALID, "Channel unavailable"
     if diag:

@@ -3,6 +3,7 @@ package com.detectany.collectors.fsprobe
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
+import com.detectany.core.model.PathCoverage
 import com.detectany.core.model.ScanTier
 import com.detectany.core.model.SignatureEntries
 import com.detectany.core.nativeplatform.StatOutcome
@@ -20,6 +21,7 @@ class FsProbeTest {
     private class FixedBackend(vararg val pair: Pair<String, Pair<StatOutcome, StatOutcome>>) : SyscallBackend {
         override fun statLibc(path: String) = pair.first { it.first == path }.second.second
         override fun statSvc(path: String) = pair.first { it.first == path }.second.first
+        override fun existenceSvc(path: String) = statSvc(path).state
     }
 
     private val javaView = TriplePathExecutor.JavaStatView { path ->
@@ -27,6 +29,56 @@ class FsProbeTest {
     }
 
     private val input = com.detectany.core.model.ScanInput(ScanTier.L2, 35, 35, "6.1.75", "arm64-v8a")
+
+    @Test
+    fun deniedDirectoryIsNotMissingOrHooked() {
+        val entry = defaultPathEntries().first().copy(path = "/data/adb")
+        val denied = StatOutcome.Errno(13)
+        val paths = PathProbeCollector(
+            listOf(entry), TriplePathExecutor(FixedBackend(entry.path to (denied to denied)), { ok }),
+        )
+        val result = paths.collect(input)
+        assertTrue(result.findings.isEmpty())
+        assertEquals(CollectorResult.Status.BLOCKED, result.status)
+        assertEquals("1", result.meta["inaccessible"])
+        assertEquals("0", result.meta["absent"])
+    }
+
+    @Test
+    fun pathCoverageCountsOnlyScheduledEntriesAndPreservesHits() {
+        val missing = StatOutcome.Errno(2)
+        val denied = StatOutcome.Errno(1)
+        val backend = FixedBackend("/present" to (ok to ok), "/absent" to (missing to missing), "/denied" to (denied to denied))
+        val entries = listOf("/present", "/absent", "/denied").map { path ->
+            defaultPathEntries().first().copy(
+                path = path, id = path.drop(1), confidence = if (path == "/denied") Confidence.C else Confidence.B,
+            )
+        }
+        val collector = PathProbeCollector(entries, TriplePathExecutor(backend, { backend.statSvc(it) }))
+        val full = collector.collect(input)
+        assertEquals(CollectorResult.Status.DEGRADED, full.status)
+        assertEquals(PathCoverage(1, 1, 1, 0), PathCoverage.from(full))
+        assertEquals("present", full.findings.single().ruleId)
+        val quick = collector.collect(input.copy(tier = ScanTier.L1))
+        assertEquals(CollectorResult.Status.OK, quick.status)
+        assertEquals(PathCoverage(1, 1, 0, 0), PathCoverage.from(quick))
+        assertEquals(full, collector.collect(input.copy(tier = ScanTier.L3)))
+    }
+
+    @Test
+    fun emptyFailedAndDeniedPlansNeverClaimFullCoverage() {
+        val missing = StatOutcome.Errno(20)
+        val ioError = StatOutcome.Errno(5)
+        val backend = FixedBackend("/absent" to (missing to missing), "/error" to (ioError to ioError))
+        val entries = listOf("/absent", "/error", "/throws").map { defaultPathEntries().first().copy(path = it, confidence = Confidence.C) }
+        val collector = PathProbeCollector(entries, TriplePathExecutor(backend, javaView))
+        val partial = collector.collect(input)
+        assertTrue(partial.findings.isEmpty())
+        assertEquals(PathCoverage(0, 1, 2, 2), PathCoverage.from(partial))
+        val empty = collector.collect(input.copy(tier = ScanTier.L1))
+        assertEquals(CollectorResult.Status.BLOCKED, empty.status)
+        assertEquals(PathCoverage(0, 0, 0, 0), PathCoverage.from(empty))
+    }
 
     @Test
     fun c1_existingPathYieldsEntryFinding() {

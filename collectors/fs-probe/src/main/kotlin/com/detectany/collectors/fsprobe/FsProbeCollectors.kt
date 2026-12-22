@@ -5,10 +5,13 @@ import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
+import com.detectany.core.model.PathCoverage
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.SignatureEntries
 import com.detectany.core.nativeplatform.parseStatArray
 import com.detectany.core.nativeplatform.JniSyscallBackend
+import com.detectany.core.nativeplatform.PathState
+import com.detectany.core.nativeplatform.StatOutcome
 import com.detectany.core.nativeplatform.SyscallJni
 import com.detectany.core.nativeplatform.TriplePathExecutor
 import java.security.KeyStore
@@ -29,62 +32,73 @@ class PathProbeCollector(
             paths.filter { it.confidence != com.detectany.core.model.Confidence.C }
         } else paths
         val findings = mutableListOf<Finding>()
-        var degraded = 0
+        var present = 0
+        var absent = 0
+        var failed = 0
         for (entry in effective) {
-            try {
-                val diff = executor.probe(entry.path)
-                // Differences between independent implementations can indicate inconsistent
-                // observations.
-                diff.svcVsLibc?.let { m ->
-                    findings.add(
-                        Finding(
-                            ruleId = "triple.svc_libc.${entry.id}",
-                            collector = id,
-                            confidence = Confidence.A,
-                            category = Finding.Category.HOOK,
-                            framework = null,
-                            detail = "libc vs svc result mismatch for ${entry.path} (${m.kind}: ${m.detail})",
-                            raw = mapOf("path" to entry.path, "kind" to m.kind.name, "detail" to m.detail),
-                        ),
-                    )
+            val diff = try {
+                executor.probe(entry.path)
+            } catch (_: Throwable) {
+                failed++
+                continue
+            }
+            when (diff.svc.state) {
+                PathState.PRESENT -> present++
+                PathState.ABSENT -> absent++
+                PathState.INACCESSIBLE -> {
+                    if ((diff.svc as? StatOutcome.Errno)?.permissionDenied != true) failed++
+                    continue
                 }
-                diff.javaVsNative?.let { m ->
-                    findings.add(
-                        Finding(
-                            ruleId = "triple.java_native.${entry.id}",
-                            collector = id,
-                            confidence = Confidence.B,
-                            category = Finding.Category.HOOK,
-                            framework = null,
-                            detail = "Java API vs native result mismatch for ${entry.path} (${m.kind})",
-                            raw = mapOf("path" to entry.path, "kind" to m.kind.name),
-                        ),
-                    )
-                }
-                // Use the direct result for existence checks without coupling analysis to JNI.
-                val svcExists = diff.svc.exists
-                if (svcExists) {
-                    findings.add(
-                        Finding(
-                            ruleId = entry.id,
-                            collector = id,
-                            confidence = entry.confidence,
-                            category = entry.category,
-                            framework = entry.framework,
-                            detail = "Signature path exists: ${entry.path}",
-                            raw = mapOf("path" to entry.path),
-                        ),
-                    )
-                }
-            } catch (e: Throwable) {
-                degraded++
+            }
+            // Differences between independent implementations can indicate inconsistent
+            // observations.
+            diff.svcVsLibc?.let { m ->
+                findings.add(
+                    Finding(
+                        ruleId = "triple.svc_libc.${entry.id}",
+                        collector = id,
+                        confidence = Confidence.A,
+                        category = Finding.Category.HOOK,
+                        framework = null,
+                        detail = "libc vs svc result mismatch for ${entry.path} (${m.kind}: ${m.detail})",
+                        raw = mapOf("path" to entry.path, "kind" to m.kind.name, "detail" to m.detail),
+                    ),
+                )
+            }
+            diff.javaVsNative?.let { m ->
+                findings.add(
+                    Finding(
+                        ruleId = "triple.java_native.${entry.id}",
+                        collector = id,
+                        confidence = Confidence.B,
+                        category = Finding.Category.HOOK,
+                        framework = null,
+                        detail = "Java API vs native result mismatch for ${entry.path} (${m.kind})",
+                        raw = mapOf("path" to entry.path, "kind" to m.kind.name),
+                    ),
+                )
+            }
+            // Use the direct result for existence checks without coupling analysis to JNI.
+            if (diff.svc.exists) {
+                findings.add(
+                    Finding(
+                        ruleId = entry.id,
+                        collector = id,
+                        confidence = entry.confidence,
+                        category = entry.category,
+                        framework = entry.framework,
+                        detail = "Signature path exists: ${entry.path}",
+                        raw = mapOf("path" to entry.path),
+                    ),
+                )
             }
         }
+        val coverage = PathCoverage(present, absent, effective.size - present - absent, failed)
         return CollectorResult(
             collector = id,
-            status = if (degraded == effective.size) CollectorResult.Status.BLOCKED else if (degraded > 0) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
+            status = coverage.status,
             findings = findings,
-            meta = mapOf("probed" to effective.size.toString(), "degraded" to degraded.toString()),
+            meta = coverage.toMeta(),
         )
     }
 }

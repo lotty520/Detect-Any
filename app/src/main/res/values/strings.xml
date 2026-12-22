@@ -66,6 +66,7 @@
     <string name="modules_empty_title">No capability data yet</string>
     <string name="modules_empty_hint">Run a scan from the Scan tab first</string>
     <string name="modules_summary">%1$d collectors · %2$d OK · %3$d limited · %4$d unfinished</string>
+    <string name="modules_paths">Paths resolved %1$d/%2$d · Present %3$d · Absent %4$d\nInaccessible %5$d · Errors within this group %6$d</string>
     <string name="modules_total_ms">Total %1$dms</string>
     <string name="modules_none">none</string>
     <string name="modules_error">  Error: %1$s</string>

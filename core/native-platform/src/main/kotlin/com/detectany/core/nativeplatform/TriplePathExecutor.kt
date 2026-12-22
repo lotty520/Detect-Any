@@ -58,11 +58,13 @@ class TriplePathExecutor(
             svc = svc,
             libc = libc,
             svcVsLibc = compareSvcLibc(path, svc, libc),
-            javaVsNative = compareJavaNative(path, javaView.stat(path), svc),
+            javaVsNative = if (svc.state == PathState.INACCESSIBLE) null else compareJavaNative(path, javaView.stat(path), svc),
         )
     }
 
     private fun compareSvcLibc(path: String, svc: StatOutcome, libc: StatOutcome): Mismatch? {
+        // Keep both raw outcomes in TripleDiff. A denied or failed view is not an absence claim.
+        if (svc.state == PathState.INACCESSIBLE || libc.state == PathState.INACCESSIBLE) return null
         return when {
             svc is StatOutcome.Ok && libc is StatOutcome.Ok -> {
                 val diffs = buildList {
@@ -88,7 +90,11 @@ class TriplePathExecutor(
     }
 
     private fun compareJavaNative(path: String, java: StatOutcome, svc: StatOutcome): Mismatch? {
+        if (java.state == PathState.INACCESSIBLE) return null
         if (java.exists != svc.exists) {
+            // File.exists() tests access(F_OK). Confirm a candidate disagreement with the same
+            // operation. A change between stat and access cannot establish a stable mismatch.
+            if (backend.existenceSvc(path) != svc.state) return null
             return Mismatch(MismatchKind.JAVA_NATIVE_EXISTENCE, "java=${java.existsStr} svc=${svc.existsStr} path=$path")
         }
         if (java is StatOutcome.Ok && svc is StatOutcome.Ok && java.size != svc.size) {

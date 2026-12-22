@@ -34,10 +34,11 @@ END {
     for (i=1; i<=12; i++) {
         if (split(rows[i], parts, ":") != 3 || !(parts[1] in expected)) reject("Unknown or duplicate collector")
         delete expected[parts[1]]
-        if (rows[i] == "C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT") limited=1
+        if (rows[i] == "C1_PATH:DEGRADED:PLATFORM_LIMIT") c1=1
+        else if (rows[i] == "C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT") c4=1
         else if (parts[2] != "OK" || parts[3] != "NONE") reject("Incomplete collection for " parts[1] (parts[3]=="TIMEOUT" ? " TIMEOUT" : ""))
     }
-    if (fields[4] != (limited ? "state=LIMITED" : "state=COMPLETE")) reject("Inconsistent coverage")
+    if (fields[4] != ((c1 || c4) ? "state=LIMITED" : "state=COMPLETE")) reject("Inconsistent coverage")
     if (fields[7] !~ /^score=[0-9]+$/ || substr(fields[7],7)+0 > 100 ||
         fields[8] !~ /^conclusive=(true|false)$/ || fields[9] !~ /^findings=[0-9]+$/) reject("Invalid result fields")
     if (!sub(" END=" run "$", "", report)) reject("Truncated report")
@@ -46,8 +47,10 @@ END {
     n = split(report, hits, ";")
     if (n != substr(fields[9],10)+0) reject("Incorrect finding count")
     for (i=1; i<=n; i++) if (hits[i] !~ /^[^ ();]+\([ABC]\)$/) reject("Malformed finding")
-    if (limited) print "  [LIMITED] C4_ENDPOINT PLATFORM_LIMIT" > "/dev/stderr"
-    if (format == "tp" || format == "tpdiag") printf "%s ", (limited ? "C4_PLATFORM_LIMIT" : "COMPLETE")
+    if (c1) print "  [LIMITED] C1_PATH PLATFORM_LIMIT" > "/dev/stderr"
+    if (c4) print "  [LIMITED] C4_ENDPOINT PLATFORM_LIMIT" > "/dev/stderr"
+    coverage = c1 ? (c4 ? "C1_C4_PLATFORM_LIMIT" : "C1_PLATFORM_LIMIT") : (c4 ? "C4_PLATFORM_LIMIT" : "COMPLETE")
+    if (format == "tp" || format == "tpdiag") printf "%s ", coverage
     print substr(fields[7],7), substr(fields[8],12), report
     if (format == "tpdiag") {
         if (!diagCount) print "MISSING"

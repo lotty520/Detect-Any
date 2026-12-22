@@ -123,6 +123,17 @@ class DeviceTest(unittest.TestCase):
         self.assertEqual(self.scan([], args=args).returncode, 3)
         self.assertEqual(len((self.root / "runs").read_text().splitlines()), 1)
 
+    def test_path_limit_round_trip(self):
+        rows = ROWS.replace("C1_PATH:OK:NONE", "C1_PATH:DEGRADED:PLATFORM_LIMIT")
+        for index, label in enumerate(("C1_PLATFORM_LIMIT", "C1_C4_PLATFORM_LIMIT")):
+            filename = f"path{index}.json"
+            result = self.scan(HITS, args=("--record", filename), rows=rows)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            sample = json.loads((self.root / filename).read_text())
+            self.assertEqual(sample["coverage"], label)
+            self.assertIn(label, tp_matrix.render([sample]))
+            rows = rows.replace("C4_ENDPOINT:OK:NONE", "C4_ENDPOINT:DEGRADED:PLATFORM_LIMIT")
+
     def test_diagnostic_scan(self):
         good = "APATCH-DIAG v=1 run=$run abi=arm64-v8a outcome=NO_MATCH reason=NATIVE_ERROR errno=2 END=$run"
         hit = good.replace("NO_MATCH reason=NATIVE_ERROR errno=2", "MATCH reason=NONE errno=-")
@@ -289,6 +300,17 @@ def fixture(index: int, miss: bool = False) -> dict:
 
 
 class MatrixTest(unittest.TestCase):
+    def test_path_and_socket_limits_exclude_dependent_cases(self):
+        row = fixture(1)
+        row["cases"]["zygisknext.install"] = dict(FACT)
+        row["cases"]["lsposed.runtime"] = dict(FACT, enabled=True)
+        for state in ("C1_PLATFORM_LIMIT", "C1_C4_PLATFORM_LIMIT"):
+            row["coverage"] = state
+            report = tp_matrix.render([row])
+            self.assertIn("Invalid · C1 PLATFORM_LIMIT", report)
+            self.assertEqual("Invalid · C4 PLATFORM_LIMIT" in report, state == "C1_C4_PLATFORM_LIMIT")
+            self.assertIn("SukiSU-Ultra | Hit | Pending | Pending", report)
+
     def test_original_plan_only_matches_the_english_translation(self):
         row = mock_scan()
         original = dict(row, plan=tp_matrix._ORIGINAL_V1)

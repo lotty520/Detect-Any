@@ -28,7 +28,7 @@ The script checks selected inputs, runs an instrumented L2 scan and compares fin
 | 2 | No established baseline or profile | Review the device state before defining expectations |
 | 3 | Invalid run or environment error | Resolve the error and repeat |
 
-Require an inconclusive clean verdict, zero A findings, no unexpected findings and a score within the approved limit. Treat missing expected findings as a reason to review the baseline. A platform limitation on C4 leaves endpoint coverage unresolved.
+Require an inconclusive clean verdict, zero A findings, no unexpected findings and a score within the approved limit. Treat missing expected findings as a reason to review the baseline. A partial permission limit on C1 leaves inaccessible paths unresolved. A platform limitation on C4 leaves endpoint coverage unresolved. Certification records each limit separately. A target that depends on a limited channel is ineligible for validation from that sample. Fully blocked collectors and unexpected errors invalidate the scan.
 
 ## Verify positive cases
 

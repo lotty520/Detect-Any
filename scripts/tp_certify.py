@@ -12,6 +12,12 @@ import uuid
 
 HIT = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\([ABC]\)")
 PROFILE_DIR = pathlib.Path(__file__).with_name("tp-profiles")
+LIMITED_CHANNELS = {
+    "COMPLETE": (),
+    "C1_PLATFORM_LIMIT": ("C1",),
+    "C4_PLATFORM_LIMIT": ("C4",),
+    "C1_C4_PLATFORM_LIMIT": ("C1", "C4"),
+}
 
 
 class InputError(ValueError):
@@ -295,7 +301,7 @@ def _scan(serial: str, model: str, args: list[str], diagnostics: bool) -> int:
         if args:
             _record(args, model, gate, "INVALID", None, None, [], 3, data, diagnostic)
         raise InputError("Invalid L2 sample")
-    require(len(fields) in (3, 4) and fields[0] in ("COMPLETE", "C4_PLATFORM_LIMIT")
+    require(len(fields) in (3, 4) and fields[0] in LIMITED_CHANNELS
             and re.fullmatch(r"[0-9]{1,3}", fields[1]) and int(fields[1]) <= 100
             and fields[2] in ("true", "false"), "Invalid L2 report")
     score, verdict = int(fields[1]), fields[2] == "true"

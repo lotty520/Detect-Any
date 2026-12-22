@@ -1,5 +1,7 @@
 package com.detectany.core.nativeplatform
 
+enum class PathState { PRESENT, ABSENT, INACCESSIBLE }
+
 /**
  * Normalize stat results for cross-interface comparisons.
  */
@@ -14,7 +16,15 @@ sealed interface StatOutcome {
         val mtimeSec: Long,
     ) : StatOutcome
 
-    data class Errno(val code: Int) : StatOutcome
+    data class Errno(val code: Int) : StatOutcome {
+        val permissionDenied: Boolean get() = code == 1 || code == 13 // EPERM, EACCES
+    }
+
+    /** A failed metadata lookup only establishes absence for ENOENT or ENOTDIR. */
+    val state: PathState get() = when (this) {
+        is Ok -> PathState.PRESENT
+        is Errno -> if (code == 2 || code == 20) PathState.ABSENT else PathState.INACCESSIBLE
+    }
 
     val exists: Boolean get() = this is Ok
 }

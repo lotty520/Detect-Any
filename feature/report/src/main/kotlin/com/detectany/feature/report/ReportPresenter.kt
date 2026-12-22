@@ -98,7 +98,13 @@ object ReportExporter {
     @Serializable
     data class Coverage(val state: String, val planValid: Boolean, val collectors: List<Entry>) {
         @Serializable
-        data class Entry(val id: String, val status: String, val reason: String)
+        data class Entry(val id: String, val status: String, val reason: String, val paths: Paths? = null)
+
+        @Serializable
+        data class Paths(
+            val probed: Int, val resolved: Int, val present: Int, val absent: Int,
+            val inaccessible: Int, val failed: Int,
+        )
     }
 
     @Serializable
@@ -140,7 +146,11 @@ object ReportExporter {
             appVersion = appVersion,
             schemaVersion = 2,
             coverage = report.coverage.run {
-                Coverage(state.name, planValid, collectors.map { Coverage.Entry(it.id.name, it.status.name, it.reason.name) })
+                Coverage(state.name, planValid, collectors.map { row ->
+                    Coverage.Entry(row.id.name, row.status.name, row.reason.name, row.paths?.run {
+                        Coverage.Paths(probed, resolved, present, absent, inaccessible, failed)
+                    })
+                })
             },
             tier = report.tier.name,
             riskScore = report.verdict.riskScore,

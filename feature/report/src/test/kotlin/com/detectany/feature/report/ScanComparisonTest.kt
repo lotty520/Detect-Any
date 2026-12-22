@@ -16,6 +16,7 @@ class ScanComparisonTest {
         statuses: Map<CollectorId, Status> = emptyMap(),
         gate: String = "BLOCKED",
         hits: Map<CollectorId, String> = emptyMap(),
+        paths: PathCoverage? = null,
     ): ReportModel {
         val probes = CollectorId.entries.take(12).map { key ->
             object : Collector {
@@ -23,7 +24,7 @@ class ScanComparisonTest {
                 override fun collect(input: ScanInput) = CollectorResult(
                     id, statuses[id] ?: Status.OK,
                     listOfNotNull(hits[id]?.let { Finding("test.$id", id, Confidence.B, Finding.Category.HOOK, it, "test", emptyMap()) }),
-                    mapOf("unixGate" to gate),
+                    if (id == C1_PATH && paths != null) paths.toMeta() else mapOf("unixGate" to gate),
                 )
             }
         }
@@ -57,6 +58,18 @@ class ScanComparisonTest {
         val hit = report(limited, hits = mapOf(C4_ENDPOINT to "test"))
         assertEquals<ScanComparison>(Unavailable.UNKNOWN_SOURCE, compare(hit, a))
         assertEquals<ScanComparison>(Unavailable.UNKNOWN_SOURCE, compare(a, hit))
+    }
+
+    @Test fun pathLimitPreservesOnlyComparableDeltas() {
+        val both = mapOf(C1_PATH to Status.DEGRADED, C4_ENDPOINT to Status.DEGRADED)
+        val paths = PathCoverage(0, 17, 16, 0)
+        val a = report(both, paths = paths)
+        assertEquals<ScanComparison>(ScanComparison.Delta(0, emptyList(), emptyList()), compare(a, a))
+        val changed = report(both, paths = PathCoverage(0, 18, 15, 0))
+        assertEquals<ScanComparison>(Unavailable.PARTIAL_SCAN, compare(a, changed))
+        assertEquals<ScanComparison>(Unavailable.PARTIAL_SCAN, compare(a, report(both, paths = paths.copy(failed = 1))))
+        val hit = report(both, paths = paths.copy(present = 1), hits = mapOf(C1_PATH to "test"))
+        assertEquals<ScanComparison>(Unavailable.UNKNOWN_SOURCE, compare(hit, hit))
     }
 
     @Test fun frameworksDeduplicateAcrossSources() {

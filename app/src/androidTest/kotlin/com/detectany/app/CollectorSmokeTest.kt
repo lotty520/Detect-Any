@@ -30,7 +30,10 @@ class CollectorSmokeTest {
     @Test
     fun c1PathProbeCleanNoFalsePositive() {
         val r = run(PathProbeCollector())
-        assertEquals(CollectorResult.Status.OK, r.status)
+        val paths = requireNotNull(com.detectany.core.model.PathCoverage.from(r))
+        assertTrue(paths.resolved > 0)
+        assertEquals(0, paths.failed)
+        assertEquals(paths.status, r.status)
         assertEquals("Unexpected path findings: ${r.findings}", 0, r.findings.size)
     }
 

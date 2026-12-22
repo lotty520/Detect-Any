@@ -5,6 +5,7 @@ import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
+import com.detectany.core.model.PathCoverage
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.ScanTier
 import com.detectany.core.rules.BundledRuleSet
@@ -34,6 +35,25 @@ class DetectionEngineTest {
         DetectionEngine(collectors.toList(), RulesEngine(BundledRuleSet.ruleSet))
 
     private val input = ScanInput(ScanTier.L2, 35, 35, "6.1.75", "arm64-v8a")
+
+    @Test
+    fun platformExceptionRequiresValidPartialCountsAndNoFailures() {
+        val id = CollectorId.C1_PATH
+        fun coverage(counts: PathCoverage, meta: Map<String, String> = counts.toMeta()) =
+            ScanCoverage.summarize(setOf(id), listOf(id), listOf(CollectorResult(id, counts.status, meta = meta)))
+        val good = PathCoverage(0, 17, 16, 0)
+        val limited = coverage(good)
+        assertEquals(ScanCoverage.State.LIMITED, limited.state)
+        assertEquals(ScanCoverage.Reason.PLATFORM_LIMIT, limited.collectors.single().reason)
+        assertEquals(good, limited.collectors.single().paths)
+        assertEquals(ScanCoverage.State.INCOMPLETE, coverage(PathCoverage(0, 0, 16, 0)).state)
+        assertEquals(ScanCoverage.Reason.DEGRADED, coverage(good.copy(failed = 1)).collectors.single().reason)
+        for (bad in listOf("failed" to "-1", "absent" to "NaN", "probed" to "0", "present" to "2147483647")) {
+            val row = coverage(good, good.toMeta() + bad).collectors.single()
+            assertEquals(ScanCoverage.Reason.DEGRADED, row.reason)
+            assertEquals(null, row.paths)
+        }
+    }
 
     @Test
     fun coverageDistinguishesGatesFromFailures() {
