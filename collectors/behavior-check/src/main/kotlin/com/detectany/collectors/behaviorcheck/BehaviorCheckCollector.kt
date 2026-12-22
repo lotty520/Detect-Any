@@ -1,8 +1,6 @@
 package com.detectany.collectors.behaviorcheck
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.provider.Settings
 import com.detectany.core.model.Collector
 import com.detectany.core.model.CollectorId
@@ -61,10 +59,8 @@ class BehaviorCheckCollector(
 
     override fun collect(input: ScanInput): CollectorResult = try {
         val findings = mutableListOf<Finding>()
-        findings += checkVpn()
-        findings += checkVpnOwner()
-        findings += checkProxy()
-        findings += checkGlobalProxy()
+        val network = networkEvidence(context)
+        findings += network.findings()
         findings += checkAccessibility()
         findings += checkInstrumentationPosture()
         findings += checkClockConsistency()
@@ -73,11 +69,11 @@ class BehaviorCheckCollector(
         findings += checkGeoConsistency()
         CollectorResult(
             collector = id,
-            status = CollectorResult.Status.OK,
+            status = if (network.incomplete) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
             findings = findings,
             meta = mapOf(
-                "vpn" to isVpnActive().toString(),
-                "proxyHost" to (System.getProperty("http.proxyHost") ?: "null"),
+                "vpn" to (network.vpnActive?.toString() ?: "unknown"),
+                "proxySources" to network.sources.joinToString(",") { it.name },
                 "clockDriftMs" to lastClockDriftMs.toString(),
                 "simState" to (lastSimStates.joinToString(",")).ifEmpty { "n/a" },
                 "battery" to (lastBatterySummary ?: "n/a"),
@@ -85,70 +81,6 @@ class BehaviorCheckCollector(
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
-    }
-
-    // VPN state is weak evidence.
-
-    private fun isVpnActive(): Boolean = runCatching {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-    }.getOrDefault(false)
-
-    private fun checkVpn(): List<Finding> {
-        return if (isVpnActive()) {
-            listOf(
-                Finding(
-                    ruleId = "network.vpn_active",
-                    collector = id,
-                    confidence = Confidence.C, // Enterprise and privacy VPNs are legitimate.
-                    category = Finding.Category.NETWORK_MITM,
-                    framework = null,
-                    detail = "VPN transport active (possibly HTTP Toolkit/Packet Capture/PCAPdroid, possibly corporate VPN)",
-                    raw = mapOf("vpn" to "true"),
-                ),
-            )
-        } else emptyList()
-    }
-
-    // Proxy settings.
-
-    private fun checkProxy(): List<Finding> {
-        val host = System.getProperty("http.proxyHost")
-        return if (!host.isNullOrBlank()) {
-            listOf(
-                Finding(
-                    ruleId = "network.proxy_set",
-                    collector = id,
-                    confidence = Confidence.C,
-                    category = Finding.Category.NETWORK_MITM,
-                    framework = null,
-                    detail = "HTTP proxy configured: $host (possibly Charles/Burp, possibly corporate proxy)",
-                    raw = mapOf("hostHash" to host.hashCode().toString()),
-                ),
-            )
-        } else emptyList()
-    }
-
-    // Compare the global HTTP proxy with the process view.
-
-    private fun checkGlobalProxy(): List<Finding> {
-        // Expect a host and port, possibly with exclusions. An unset value may be null or none.
-        val gp = runCatching {
-            Settings.Global.getString(context.contentResolver, Settings.Global.HTTP_PROXY)
-        }.getOrNull()?.trim().orEmpty()
-        if (gp.isEmpty() || gp == "none" || gp == ":0") return emptyList()
-        return listOf(
-            Finding(
-                ruleId = "network.global_proxy_set",
-                collector = id,
-                confidence = Confidence.C, // Enterprise policy and parental controls can set a proxy.
-                category = Finding.Category.NETWORK_MITM,
-                framework = null,
-                detail = "System-wide HTTP proxy configured: $gp (device-wide interception surface, MITM tool signature)",
-                raw = mapOf("proxyHash" to gp.hashCode().toString()),
-            ),
-        )
     }
 
     // Classify enabled accessibility services after excluding known legitimate components.
@@ -233,27 +165,6 @@ class BehaviorCheckCollector(
         field.isAccessible = true
         (field.get(at) as? android.app.Instrumentation)?.javaClass?.name
     }.getOrNull()?.takeIf { it != "android.app.Instrumentation" } // The base class is normal on a cold start.
-
-    // Identify the always-on VPN owner when visible.
-
-    private fun checkVpnOwner(): List<Finding> {
-        // The secure setting may expose a package name.
-        val owner = runCatching {
-            Settings.Secure.getString(context.contentResolver, "always_on_vpn_app")
-        }.getOrNull()?.trim().orEmpty()
-        if (owner.isEmpty() || owner == context.packageName) return emptyList()
-        return listOf(
-            Finding(
-                ruleId = "network.vpn_owner",
-                collector = id,
-                confidence = Confidence.C, // Enterprise VPNs are legitimate.
-                category = Finding.Category.NETWORK_MITM,
-                framework = null,
-                detail = "Always-on VPN owner app: $owner (full-traffic tunnel; possibly corporate VPN or a capture/split tool)",
-                raw = mapOf("pkgHash" to owner.hashCode().toString()),
-            ),
-        )
-    }
 
     // Treat SIM observations as weak and select the modem count API by platform version.
 

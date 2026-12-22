@@ -111,7 +111,7 @@ val categoryLabel: (String) -> String = {
         "INSTRUMENTATION" -> "Dynamic Instrumentation"
         "VIRTUAL_ENV" -> "Virtual Environment"
         "EMULATOR" -> "Emulator"
-        "NETWORK_MITM" -> "Network MITM"
+        "NETWORK_MITM" -> "Network & Trust Settings"
         "AUTOMATION" -> "Automation"
         "SPEED_HACK" -> "Speed Hack"
         "GPS_SPOOF" -> "GPS Spoofing"

@@ -86,7 +86,15 @@ object BundledSignatureDb {
 
     private val JSON_TEXT = """
     {
-      "version": 19,
+      "version": 22,
+      "systemCas": [
+        {"framework": "reqable", "commonName": "Reqable CA", "organization": "Reqable, LLC", "organizationalUnit": "https://reqable.com/"},
+        {"framework": "charles", "commonName": "Charles Proxy CA", "organization": "XK72 Ltd", "organizationalUnit": "https://charlesproxy.com/ssl"},
+        {"framework": "burp", "commonName": "PortSwigger CA", "organization": "PortSwigger", "organizationalUnit": "PortSwigger CA", "allowInstanceSuffix": false},
+        {"framework": "fiddler", "commonName": "DO_NOT_TRUST_FiddlerRoot", "organization": "DO_NOT_TRUST", "organizationalUnit": "Created by http://www.fiddler2.com", "allowInstanceSuffix": false},
+        {"framework": "mitmproxy", "commonName": "mitmproxy", "organization": "mitmproxy", "organizationalUnit": "", "allowInstanceSuffix": false},
+        {"framework": "httptoolkit", "commonName": "HTTP Toolkit CA", "organization": "HTTP Toolkit CA", "organizationalUnit": "", "allowInstanceSuffix": false}
+      ],
       "paths": [
         {"id": "path.debug_ramdisk.magisk", "path": "/debug_ramdisk/.magisk/socket", "framework": "magisk", "confidence": "C", "category": "ROOT_USERSPACE", "until": "v26.x"},
         {"id": "path.magisk.device_socket", "path": "/debug_ramdisk/.magisk/device/socket", "framework": "magisk", "confidence": "C", "category": "ROOT_USERSPACE", "since": "v27"},

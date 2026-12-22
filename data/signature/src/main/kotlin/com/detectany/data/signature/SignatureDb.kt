@@ -16,7 +16,19 @@ data class SignatureDb(
     val filesystems: List<FilesystemEntry> = emptyList(),
     val keyboxBlacklist: List<KeyboxEntry> = emptyList(),
     val deviceBaselines: List<DeviceBaseline> = emptyList(),
+    val systemCas: List<SystemCaEntry> = emptyList(),
 ) {
+    @Serializable
+    data class SystemCaEntry(
+        val framework: String,
+        val commonName: String,
+        val organization: String,
+        /** Empty matches an absent OU only. */
+        val organizationalUnit: String,
+        /** Existing profiles permit a parenthesized instance name. */
+        val allowInstanceSuffix: Boolean = true,
+    )
+
     @Serializable
     data class PathEntry(
         val id: String,

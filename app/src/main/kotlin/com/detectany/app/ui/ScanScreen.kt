@@ -260,6 +260,7 @@ private fun ResultHero(
             )
 
             if (m.frameworkScores.isNotEmpty()) {
+                val labels = remember(m) { groupByThreat(m.findings).associate { it.key to it.name } }
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionHeader(stringResource(R.string.framework_hits))
                     FlowRow(
@@ -268,7 +269,7 @@ private fun ResultHero(
                         m.frameworkScores.entries.sortedByDescending { it.value }.forEach { (fw, score) ->
                             AssistChip(
                                 onClick = { onOpenEvidence(fw) },
-                                label = { Text(fw) },
+                                label = { Text(labels[fw] ?: fw) },
                                 leadingIcon = {
                                     Text(
                                         "$score",

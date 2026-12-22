@@ -10,6 +10,8 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
 import java.security.KeyPairGenerator
+import java.security.MessageDigest
+import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.Date
@@ -31,14 +33,18 @@ class AttestationVerifierTest {
         val key = key
     }
 
-    private fun genCa(): Pair<X509Certificate, java.security.PrivateKey> {
+    private fun genCa(expired: Boolean = false, provisioning: Boolean = false): Pair<X509Certificate, java.security.PrivateKey> {
         val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.genKeyPair()
         val now = Date()
         val b = JcaX509v3CertificateBuilder(
-            X500Name("CN=attest-test-root"), BigInteger(64, SecureRandom()), now, Date(now.time + 3600_000L),
+            X500Name("CN=attest-test-root"), BigInteger(64, SecureRandom()),
+            Date(now.time - 7200_000L), Date(now.time + if (expired) -3600_000L else 3600_000L),
             X500Name("CN=attest-test-root"), kp.public,
         )
         b.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+        if (provisioning) b.addExtension(
+            org.bouncycastle.asn1.ASN1ObjectIdentifier(KeyDescriptionParser.PROVISIONING_OID), false, byteArrayOf(1),
+        )
         return JcaX509CertificateConverter().getCertificate(b.build(JcaContentSignerBuilder("SHA256withRSA").build(kp.private))) to kp.private
     }
 
@@ -49,12 +55,14 @@ class AttestationVerifierTest {
         extension: ByteArray? = null,
         subject: String = "CN=attested-key",
         ca: Boolean = false,
+        expired: Boolean = false,
+        subjectKey: PublicKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.genKeyPair().public,
     ): X509Certificate {
-        val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.genKeyPair()
         val now = Date()
         val b = JcaX509v3CertificateBuilder(
-            X500Name(issuer.subjectX500Principal.name), serial, now, Date(now.time + 3600_000L),
-            X500Name(subject), kp.public,
+            X500Name(issuer.subjectX500Principal.name), serial,
+            Date(now.time - 7200_000L), Date(now.time + if (expired) -3600_000L else 3600_000L),
+            X500Name(subject), subjectKey,
         )
         b.addExtension(
             Extension.subjectAlternativeName, false,
@@ -76,12 +84,113 @@ class AttestationVerifierTest {
 
     // Parse the extension.
 
+    /** Synthetic negative reference. No device certificates or private issuer material in fixtures. */
+    private inner class SoftwareFixture(intermediateExtension: ByteArray? = null) {
+        val ca = genCa()
+        val root = ca.first
+        val keys = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.genKeyPair()
+        val intermediate = genLeaf(root, ca.second, extension = intermediateExtension, ca = true,
+            subject = "CN=software-intermediate", expired = true, subjectKey = keys.public)
+        val nonce = "nonce-123".toByteArray()
+        val pkg = "com.detectany.app"
+        val signer = ByteArray(32)
+        private fun fingerprint(cert: X509Certificate) = MessageDigest.getInstance("SHA-256")
+            .digest(cert.encoded).joinToString("") { "%02x".format(it) }
+        val validator = AttestationVerifier(
+            listOf(genCa().first),
+            SoftwareAttestationChain(fingerprint(intermediate), fingerprint(root)),
+        )
+
+        fun chain(ext: ByteArray? = hwExt, wrongSignature: Boolean = false) = listOf(
+            genLeaf(intermediate, if (wrongSignature) ca.second else keys.private, extension = ext),
+            intermediate, root,
+        )
+
+        fun claim(chain: List<X509Certificate>, challenge: ByteArray? = nonce, name: String? = pkg,
+                  digest: ByteArray? = signer, v: AttestationVerifier = validator): KeyDescriptionParser.SecurityLevel? {
+            val result = v.verify(chain, challenge, name, expectedSignerDigest = digest)
+            assertTrue(result is AttestationVerifier.Verdict.Rejected)
+            return result.softwareRootClaim
+        }
+    }
+
+    @Test
+    fun knownSoftwareChainExplainsOnlyBoundHardwareClaims() = with(SoftwareFixture()) {
+        val hardware = chain()
+        assertEquals(KeyDescriptionParser.SecurityLevel.TRUSTED_ENVIRONMENT, claim(hardware))
+        for (level in listOf(KeyDescriptionParser.SecurityLevel.STRONGBOX, KeyDescriptionParser.SecurityLevel.SOFTWARE)) {
+            val ext = KeyDescriptionParser.buildTestExtension(
+                nonce, level, true, KeyDescriptionParser.VerifiedBootState.VERIFIED, packageName = pkg,
+            )
+            assertEquals(level.takeUnless { it == KeyDescriptionParser.SecurityLevel.SOFTWARE }, claim(chain(ext)))
+        }
+        assertEquals(null, claim(hardware, challenge = null))
+        assertEquals(null, claim(hardware, challenge = byteArrayOf(1)))
+        assertEquals(null, claim(hardware, name = null))
+        assertEquals(null, claim(hardware, name = "another.app"))
+        assertEquals(null, claim(hardware, digest = null))
+        assertEquals(null, claim(hardware, digest = ByteArray(32) { 1 }))
+    }
+
+    @Test
+    fun namesLengthExpiryAndUnrelatedIssuersAreInsufficient() = with(SoftwareFixture()) {
+        val hardware = chain()
+        assertEquals(null, claim(hardware, v = verifier))
+        assertEquals(null, claim(hardware, v = AttestationVerifier(emptyList())))
+        assertEquals(null, claim(hardware.dropLast(1)))
+        assertEquals(null, claim(hardware.reversed()))
+        assertEquals(null, claim(hardware.dropLast(1) + genCa().first))
+        val renewed = genLeaf(root, ca.second, ca = true, subject = "CN=software-intermediate",
+            expired = true, subjectKey = keys.public)
+        assertEquals(null, claim(listOf(hardware.first(), renewed, root)))
+        assertEquals(null, claim(chain(wrongSignature = true)))
+        assertEquals(null, claim(chain(null)))
+        assertEquals(null, claim(chain(byteArrayOf(0x30, 0))))
+        with(SoftwareFixture(hwExt)) {
+            assertEquals(null, claim(chain()))
+        }
+    }
+
+    @Test
+    fun rejectedSoftwareChainKeepsOneUnattributedFindingAndCrlCoverage() = with(SoftwareFixture()) {
+        val hardware = chain()
+        var cleanupCount = 0
+        val client = object : AttestationSource {
+            override fun attest() = AttestationSource.Result(nonce, hardware)
+            override fun cleanup() { cleanupCount++ }
+        }
+        for (live in listOf(true, false)) {
+            val service = AttestationService(
+                client = client, verifier = validator, firstApiLevel = { 34 },
+                ownPackageName = pkg, ownSignerDigest = { signer },
+                crl = CrlStore(fetcher = {
+                    if (!live) error("offline")
+                    """{"entries":{}}""" to 600L
+                }, fetchWaitMs = 2000),
+                crossInput = AttestationVerifier.CrossInput(claimedPatchLevelYymm = 202601),
+            )
+            val result = AttestationCollector(service).collect(
+                com.detectany.core.model.ScanInput(com.detectany.core.model.ScanTier.L3, 35, 35, "6.1", "arm64-v8a"),
+            )
+            assertEquals("DEGRADED", result.status.name)
+            assertEquals("rejected", result.meta["chain"])
+            assertEquals("spoof_suspected", result.meta["attest"])
+            assertEquals(if (live) "live" else "unavailable", result.meta["crl"])
+            val finding = result.findings.single()
+            assertEquals("attest.software_root_hardware_claim", finding.ruleId)
+            assertEquals("C", finding.confidence.name)
+            assertEquals(null, finding.framework)
+            assertTrue(finding.detail.contains("TEE") && finding.raw.isEmpty())
+        }
+        assertEquals(2, cleanupCount)
+    }
+
     @Test
     fun parsesKeyDescriptionFields() {
         val (root, rootKey) = genCa()
         val v = AttestationVerifier(listOf(root))
         val leaf = genLeaf(root, rootKey, extension = hwExt)
-        val r = v.verify(listOf(leaf, root), expectedChallenge = "nonce-123".toByteArray(), expectedPackageName = "com.detectany.app")
+        val r = v.verify(listOf(leaf, root), expectedChallenge = "nonce-123".toByteArray(), expectedPackageName = "com.detectany.app", expectedSignerDigest = ByteArray(32))
         assertTrue(r is AttestationVerifier.Verdict.Trusted, r.toString())
         val d = (r as AttestationVerifier.Verdict.Trusted).description
         assertEquals(KeyDescriptionParser.SecurityLevel.TRUSTED_ENVIRONMENT, d.attestationSecurityLevel)
@@ -136,7 +245,7 @@ class AttestationVerifierTest {
 
     @Test
     fun firstExtensionOnlyIsUsed() {
-        // When extensions disagree, use the first one in leaf-first order.
+        // The intermediate is closer to the trust anchor than the leaf.
         val (root, rootKey) = genCa()
         val v = AttestationVerifier(listOf(root))
         val otherExt = KeyDescriptionParser.buildTestExtension(
@@ -163,7 +272,83 @@ class AttestationVerifierTest {
         // The intermediate signs the leaf containing the expected extension.
         val leaf = genLeaf(inter, interKp.private, extension = hwExt)
         val r = v.verify(listOf(leaf, inter, root), expectedChallenge = "nonce-123".toByteArray())
-        assertTrue(r is AttestationVerifier.Verdict.Trusted, "Use the first extension from the leaf: $r")
+        assertTrue(r is AttestationVerifier.Verdict.Rejected && r.reason.contains("challenge"))
+        val nearest = v.verify(listOf(leaf, inter, root), expectedChallenge = "other".toByteArray())
+        assertTrue(nearest is AttestationVerifier.Verdict.SoftwareBacked)
+    }
+
+    @Test
+    fun renewedRsaAnchorValidatesOnlyTheMatchingOldRootAndValidChildren() {
+        val (renewed, key) = genCa()
+        val (other, otherKey) = genCa()
+        val v = AttestationVerifier(listOf(renewed))
+        val name = renewed.subjectX500Principal.name
+        fun oldRoot(subject: String = name, issuerKey: java.security.PrivateKey = key, ca: Boolean = true) =
+            genLeaf(renewed, issuerKey, subject = subject, ca = ca, expired = true, subjectKey = renewed.publicKey)
+        val old = oldRoot()
+        val leaf = genLeaf(old, key, extension = hwExt)
+        val chain = listOf(leaf, old)
+        assertTrue(v.verify(chain) is AttestationVerifier.Verdict.Trusted)
+        assertTrue(v.verify(chain, revokedSerials = setOf(old.serialNumber.toString(16))) is AttestationVerifier.Verdict.Revoked)
+        assertTrue(v.verify(chain, expectedChallenge = byteArrayOf(0)) is AttestationVerifier.Verdict.Rejected)
+        for (invalid in listOf(
+            oldRoot(issuerKey = otherKey), oldRoot(subject = "CN=other"), oldRoot(ca = false),
+            genLeaf(other, otherKey, subject = name, ca = true, expired = true, subjectKey = other.publicKey),
+        )) {
+            assertTrue(v.verify(listOf(leaf, invalid)) is AttestationVerifier.Verdict.Rejected)
+        }
+        val expired = genLeaf(old, key, extension = hwExt, expired = true)
+        val wrongSignature = genLeaf(old, otherKey, extension = hwExt)
+        val expiredIntermediate = genLeaf(old, key, subject = "CN=intermediate", ca = true, expired = true,
+            subjectKey = other.publicKey)
+        val child = genLeaf(expiredIntermediate, otherKey, extension = hwExt)
+        for (invalid in listOf(listOf(old), listOf(expired, old), listOf(wrongSignature, old),
+            listOf(child, expiredIntermediate, old))) {
+            assertTrue(v.verify(invalid) is AttestationVerifier.Verdict.Rejected)
+        }
+    }
+
+    @Test
+    fun expiredLegacyAnchorCannotExcuseInvalidChildren() {
+        val (root, key) = genCa(expired = true)
+        val v = AttestationVerifier(listOf(root))
+        val good = genLeaf(root, key, extension = hwExt)
+        val expired = genLeaf(root, key, extension = hwExt, expired = true)
+        val wrongKey = genLeaf(root, genCa().second, extension = hwExt)
+        assertTrue(v.verify(listOf(good, root)) is AttestationVerifier.Verdict.Trusted)
+        assertTrue(v.verify(listOf(good)) is AttestationVerifier.Verdict.Trusted)
+        for (chain in listOf(listOf(root), listOf(expired, root), listOf(wrongKey, root))) {
+            assertTrue(v.verify(chain) is AttestationVerifier.Verdict.Rejected)
+        }
+    }
+
+    @Test
+    fun provisioningMustImmediatelyPrecedeAttestationFromRoot() {
+        val (root, key) = genCa(provisioning = true)
+        val leaf = genLeaf(root, key, extension = hwExt)
+        val unrelated = genLeaf(root, key)
+        assertEquals(leaf, KeyDescriptionParser.parseFirstFromChain(listOf(leaf, root))?.first)
+        assertEquals(null, KeyDescriptionParser.parseFirstFromChain(listOf(leaf, unrelated, root)))
+    }
+
+    @Test
+    fun packageAndSignerAreBothRequired() {
+        val (root, key) = genCa()
+        val v = AttestationVerifier(listOf(root))
+        val leaf = genLeaf(root, key, extension = hwExt)
+        fun bound(cert: X509Certificate, signer: ByteArray?) = v.verify(
+            listOf(cert, root), expectedPackageName = "com.detectany.app", expectedSignerDigest = signer,
+        )
+        for (digest in listOf(null, ByteArray(31), ByteArray(32) { 1 })) {
+            assertTrue(bound(leaf, digest) is AttestationVerifier.Verdict.Rejected)
+        }
+        for (pkg in listOf(null, "com.detectany.app")) {
+            val ext = KeyDescriptionParser.buildTestExtension(
+                "n".toByteArray(), KeyDescriptionParser.SecurityLevel.TRUSTED_ENVIRONMENT,
+                true, KeyDescriptionParser.VerifiedBootState.VERIFIED, packageName = pkg, signerDigest = null,
+            )
+            assertTrue(bound(genLeaf(root, key, extension = ext), ByteArray(32)) is AttestationVerifier.Verdict.Rejected)
+        }
     }
 
     @Test
@@ -198,7 +383,46 @@ class AttestationVerifierTest {
         val r = v.verify(listOf(leaf, root))
         val d = (r as AttestationVerifier.Verdict.Trusted).description
         val anomalies = v.crossCheck(d, AttestationVerifier.CrossInput(claimedBootloaderLocked = true))
-        assertTrue(anomalies.any { it.kind == "bootloader_lock_mismatch" || it.kind == "verified_boot_state" })
+        assertEquals(listOf("bootloader_lock_mismatch"), anomalies.map { it.kind })
+        for (state in listOf(null, "orange", "unknown")) {
+            assertTrue(v.crossCheck(d, AttestationVerifier.CrossInput.fromSystem(null, "0", null, state)).isEmpty())
+        }
+        val claims = AttestationVerifier.CrossInput.fromSystem(null, "1", null, "green")
+        assertEquals(setOf("verified_boot_state", "bootloader_lock_mismatch"),
+            v.crossCheck(d, claims).map { it.kind }.toSet())
+    }
+
+    @Test
+    fun suspiciousOutcomesRetainCoverageWithoutProductAttribution() {
+        val (root, key) = genCa()
+        val nonce = "nonce-123".toByteArray()
+        val leaf = genLeaf(root, key, serial = BigInteger("abcd", 16), extension = hwExt)
+        val source = object : AttestationSource {
+            override fun attest() = AttestationSource.Result(nonce, listOf(leaf, root))
+            override fun cleanup() = Unit
+        }
+        for (live in listOf(false, true)) {
+            val service = AttestationService(
+                client = source, verifier = AttestationVerifier(listOf(root)),
+                crl = CrlStore(fetcher = {
+                    if (!live) error("offline")
+                    """{"entries":{"abcd":{"status":"REVOKED"}}}""" to 600L
+                }, fetchWaitMs = 2000),
+                firstApiLevel = { 34 }, ownPackageName = "com.detectany.app",
+                ownSignerDigest = { ByteArray(32) },
+                crossInput = AttestationVerifier.CrossInput(claimedPatchLevelYymm = 202601),
+            )
+            val result = AttestationCollector(service).collect(
+                com.detectany.core.model.ScanInput(com.detectany.core.model.ScanTier.L3, 35, 35, "6.1", "arm64-v8a"),
+            )
+            assertEquals("spoof_suspected", result.meta["attest"])
+            assertEquals(if (live) "live" else "unavailable", result.meta["crl"])
+            assertEquals(if (live) "OK" else "DEGRADED", result.status.name)
+            val finding = result.findings.single()
+            assertEquals(if (live) "attest.keybox_revoked" else "attest.cross.patch_level_future", finding.ruleId)
+            assertEquals(null, finding.framework)
+            assertTrue(finding.raw.isEmpty())
+        }
     }
 
     @Test

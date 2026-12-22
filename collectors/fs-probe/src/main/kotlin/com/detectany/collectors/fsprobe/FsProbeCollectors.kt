@@ -11,6 +11,7 @@ import com.detectany.core.nativeplatform.parseStatArray
 import com.detectany.core.nativeplatform.JniSyscallBackend
 import com.detectany.core.nativeplatform.SyscallJni
 import com.detectany.core.nativeplatform.TriplePathExecutor
+import java.security.KeyStore
 
 /**
  * C1 compares path observations and applies signature grades.
@@ -89,7 +90,7 @@ class PathProbeCollector(
 }
 
 /**
- * C2 checks mounts, device numbers and registered filesystems.
+ * C2 checks mounts, device numbers, registered filesystems and system CA profiles.
  */
 class MountCollector(
     private val mountInfoReader: () -> List<String> = { java.io.File("/proc/self/mountinfo").readLines() },
@@ -104,18 +105,43 @@ class MountCollector(
         runCatching { parseStatArray(SyscallJni.statSvc(path)) as? com.detectany.core.nativeplatform.StatOutcome.Ok }
             .getOrNull()?.dev
     },
+    private val pathEntries: List<SignatureEntries.PathEntry> = emptyList(),
+    private val caMatcher: ((javax.security.auth.x500.X500Principal) -> String?)? = null,
+    private val caStore: () -> KeyStore = { KeyStore.getInstance("AndroidCAStore").apply { load(null) } },
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C2_MOUNT
 
-    override fun collect(input: ScanInput): CollectorResult = try {
+    override fun collect(input: ScanInput): CollectorResult {
+        val mounts = collectMounts()
+        val matcher = caMatcher ?: return mounts
+        val cas = try {
+            scanSystemCas(caStore(), matcher)
+        } catch (_: Exception) {
+            // A restricted trust store must not discard the independent mount observations.
+            SystemCaScan(emptyList(), complete = false)
+        }
+        val status = when {
+            mounts.status == CollectorResult.Status.OK && cas.complete -> CollectorResult.Status.OK
+            mounts.status == CollectorResult.Status.BLOCKED && !cas.complete && cas.findings.isEmpty() ->
+                CollectorResult.Status.BLOCKED
+            else -> CollectorResult.Status.DEGRADED
+        }
+        return mounts.copy(
+            status = status,
+            findings = mounts.findings + cas.findings,
+            meta = mounts.meta + ("systemCa" to if (cas.complete) "complete" else "incomplete"),
+        )
+    }
+
+    private fun collectMounts(): CollectorResult = try {
         val entries = MountInfoParser.parse(mountInfoReader())
         val stDevs = stDevPaths.mapNotNull { p -> statSampler(p)?.let { p to it } }.toMap()
         val baseline = baselineLookup(deviceModel())
         val effectiveAnalyzer = baseline?.let {
             MountAnalyzer(baselineMountCount = it.mountCountMin, expectedStDev = it.stDev)
         } ?: analyzer
-        val findings = effectiveAnalyzer.analyze(entries, stDevs).toMutableList()
+        val findings = effectiveAnalyzer.analyze(entries, stDevs, pathEntries).toMutableList()
 
         // Compare filesystem types against mount declarations.
         val tmpfsCount = entries.count { it.fstype == "tmpfs" }

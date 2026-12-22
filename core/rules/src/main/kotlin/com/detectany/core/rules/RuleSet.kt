@@ -71,7 +71,7 @@ class RulesEngine(private val ruleSet: RuleSet) {
 object BundledRuleSet {
 
     val ruleSet = RuleSet(
-        version = 1,
+        version = 3,
         rules = listOf(
             // Magisk evidence.
             RuleSet.RuleDef("rule.magisk", framework = "magisk", matchRuleIdPrefixes = listOf("app.magisk", "mount.source_magisk", "mount.debug_ramdisk", "path.debug_ramdisk", "sock.fs.magisk_socket", "prop.init_svc_magisk", "prop.magisk_version", "mount.stdev_deviation", "behavior.selinux_label.magisk"), weight = 12),
@@ -101,8 +101,11 @@ object BundledRuleSet {
             // Attestation coverage notices carry no attribution.
             RuleSet.RuleDef("rule.attestation_info", category = "ATTESTATION_SPOOF", matchRuleIdPrefixes = listOf("attest.degraded", "attest.rejected"), weight = 6),
 
-            // Attestation chain inconsistencies.
-            RuleSet.RuleDef("rule.trickystore", framework = "trickystore", matchRuleIdPrefixes = listOf("attest.keybox_revoked", "attest.cross.", "attest.software_backed", "path.trickystore"), weight = 18),
+            // Attestation failures do not identify which product caused them.
+            RuleSet.RuleDef("rule.attestation_integrity", category = "ATTESTATION_SPOOF", matchRuleIdPrefixes = listOf(
+                "attest.keybox_revoked", "attest.cross.", "attest.software_backed", "attest.software_root_hardware_claim",
+            ), weight = 18),
+            RuleSet.RuleDef("rule.trickystore", framework = "trickystore", matchRuleIdPrefixes = listOf("path.trickystore."), weight = 18),
 
             // Mount and filesystem observations.
             RuleSet.RuleDef("rule.susfs", framework = "susfs", matchRuleIdPrefixes = listOf("mount.fstype_cross", "fs.susfs"), weight = 16),

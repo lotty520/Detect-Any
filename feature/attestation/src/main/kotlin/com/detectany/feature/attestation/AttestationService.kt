@@ -14,6 +14,7 @@ class AttestationService(
     /** Launch API supplied by the platform adapter. */
     private val firstApiLevel: () -> Int?,
     private val ownPackageName: String? = null,
+    private val ownSignerDigest: () -> ByteArray? = { null },
     private val crossInput: AttestationVerifier.CrossInput = AttestationVerifier.CrossInput(),
 ) {
     sealed interface Outcome {
@@ -26,12 +27,21 @@ class AttestationService(
         ) : Outcome
 
         /** Keep observations with insufficient trust separate from trusted results. */
-        data class Degraded(val reason: String, val findings: List<Finding>) : Outcome
+        data class Degraded(
+            val reason: String,
+            val findings: List<Finding>,
+            val revocation: CrlStore.Revocation? = null,
+        ) : Outcome
 
         /**
          * Report contradictory attestation evidence separately from unavailable checks.
          */
-        data class SpoofSuspected(val reason: String, val findings: List<Finding>) : Outcome
+        data class SpoofSuspected(
+            val reason: String,
+            val findings: List<Finding>,
+            val revocation: CrlStore.Revocation,
+            val chainRejected: Boolean = false,
+        ) : Outcome
     }
 
     fun run(): Outcome {
@@ -46,34 +56,55 @@ class AttestationService(
             )
         }
 
-        val attested = client.attest()
-            ?: return Outcome.Degraded("attestation unavailable (no keymaster or error)", emptyList())
         try {
+            val attested = client.attest()
+                ?: return Outcome.Degraded("attestation unavailable (no keymaster or error)", emptyList())
+            val signer = ownSignerDigest()
+            if (ownPackageName.isNullOrBlank() || signer?.size != 32) {
+                return Outcome.Degraded("application identity unavailable", emptyList())
+            }
             // Preserve the source of revocation data. An unavailable list differs from an empty
             // list.
             val revocation = runCatching { crl.revocation() }.getOrElse {
                 CrlStore.Revocation(emptySet(), CrlStore.Source.UNAVAILABLE, "crl error (${it.javaClass.simpleName})")
             }
-            return when (val v = verifier.verify(attested.chain, attested.challenge, ownPackageName, revocation.revokedSerials, AttestationVerifier.RkpPolicy(fal))) {
+            val verdict = verifier.verify(
+                attested.chain, attested.challenge, ownPackageName, revocation.revokedSerials,
+                AttestationVerifier.RkpPolicy(fal), expectedSignerDigest = signer,
+            )
+            return when (val v = verdict) {
                 is AttestationVerifier.Verdict.Revoked -> Outcome.SpoofSuspected(
-                    "revoked serial ${v.serialHex}",
+                    "revoked attestation certificate",
                     listOf(
                         Finding(
                             ruleId = "attest.keybox_revoked",
                             collector = CollectorId.C13_ATTESTATION, // Use the dedicated attestation collector ID.
                             confidence = Confidence.A,
                             category = Finding.Category.ATTESTATION_SPOOF,
-                            framework = "trickystore",
-                            detail = "Certificate chain serial ${v.serialHex} hit revocation list (note: CRL-clean is not proof of trust — Google has shadow downgrades Strong→Device not in CRL)",
-                            raw = mapOf("serial" to v.serialHex),
+                            framework = null,
+                            detail = "A certificate in the attestation chain is on the revocation list",
+                            raw = emptyMap(),
                         ),
                     ),
+                    revocation,
                 )
 
-                is AttestationVerifier.Verdict.Rejected -> Outcome.Degraded(
-                    "chain rejected: ${v.reason}",
-                    listOf(infoFinding("attest.rejected", v.reason)),
-                )
+                is AttestationVerifier.Verdict.Rejected -> {
+                    val level = v.softwareRootClaim
+                    if (level == null) {
+                        Outcome.Degraded("chain rejected: ${v.reason}", listOf(infoFinding("attest.rejected", v.reason)), revocation)
+                    } else {
+                        val label = if (level == KeyDescriptionParser.SecurityLevel.STRONGBOX) "StrongBox" else "TEE"
+                        val detail = "The leaf claims $label, but the AOSP software attestation chain signed it. Hardware trust rejected."
+                        // Keep provisional confidence until clean-device calibration. Do not count the rejection twice.
+                        Outcome.SpoofSuspected(
+                            detail,
+                            listOf(infoFinding("attest.software_root_hardware_claim", detail)),
+                            revocation,
+                            chainRejected = true,
+                        )
+                    }
+                }
 
                 is AttestationVerifier.Verdict.SoftwareBacked -> Outcome.Degraded(
                     "software-backed attestation (forgeable)",
@@ -98,13 +129,13 @@ class AttestationService(
                             collector = CollectorId.C13_ATTESTATION,
                             confidence = Confidence.A,
                             category = Finding.Category.ATTESTATION_SPOOF,
-                            framework = "trickystore",
+                            framework = null,
                             detail = it.detail,
                             raw = emptyMap(),
                         )
                     }
                     if (findings.isEmpty()) Outcome.Trusted(v.description, emptyList(), revocation)
-                    else Outcome.SpoofSuspected("cross-check anomalies: ${anomalies.size}", findings)
+                    else Outcome.SpoofSuspected("cross-check anomalies: ${anomalies.size}", findings, revocation)
                 }
             }
         } catch (e: Throwable) {

@@ -68,7 +68,9 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
         if (filterConfidence == null) m.findings
         else m.findings.filter { it.confidenceLabel == filterConfidence }
     }
-    val groups = remember(filtered) { groupByThreat(filtered) }
+    val groups = remember(filtered, scrollToThreat) {
+        groupByThreat(filtered).sortedByDescending { it.key == scrollToThreat }
+    }
 
     Column(Modifier.fillMaxSize()) {
         CoverageNotice(m, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -117,14 +119,14 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (filtered.isEmpty()) item { Text(stringResource(R.string.filter_empty)) }
-            items(groups, key = { it.key }) { g -> ThreatCard(g) }
+            items(groups, key = { it.key }) { g -> ThreatCard(g, g.key == scrollToThreat) }
         }
     }
 }
 
 @Composable
-private fun ThreatCard(g: ThreatGroup) {
-    var expanded by remember { mutableStateOf(false) }
+private fun ThreatCard(g: ThreatGroup, initiallyExpanded: Boolean) {
+    var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     val sev = severityColors()
     val catColor = categoryColor(g.category)
     val worstLabel = when (g.worst) { Confidence.A -> "STRONG"; Confidence.B -> "MED"; else -> "WEAK" }
@@ -171,7 +173,9 @@ private fun ThreatCard(g: ThreatGroup) {
                     )
                 }
                 if (expanded) {
-                    g.findings.forEachIndexed { idx, f -> FindingItem(idx, f) }
+                    g.findings.forEachIndexed { idx, f ->
+                        FindingItem(f, initiallyExpanded && (idx == 0 || "evidence" in f.raw))
+                    }
                 }
             }
         }
@@ -179,8 +183,8 @@ private fun ThreatCard(g: ThreatGroup) {
 }
 
 @Composable
-fun FindingItem(idx: Int, f: ReportModel.FindingView) {
-    var expanded by remember { mutableStateOf(false) }
+private fun FindingItem(f: ReportModel.FindingView, initiallyExpanded: Boolean) {
+    var expanded by remember(f, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -191,11 +195,11 @@ fun FindingItem(idx: Int, f: ReportModel.FindingView) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ConfidenceBadge(f.confidenceLabel)
             Text(
-                f.ruleId.substringAfterLast('.'),
+                f.evidenceTitle(),
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
+                maxLines = if ("additionalWifiProxyTypes" in f.raw) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }

@@ -17,6 +17,24 @@ class ExtendedRulesReplayTest {
 
     private val engine = RulesEngine(BundledRuleSet.ruleSet)
 
+    @Test fun systemCaAndMountKeepBothIdsButShareOneWeight() {
+        val mount = f("mount.system_ca_tmpfs", null, Finding.Category.NETWORK_MITM, Confidence.C)
+            .copy(collector = CollectorId.C2_MOUNT)
+        val ca = mount.copy(ruleId = "system_ca.example", framework = "example")
+        fun score(vararg evidence: Finding) = ScoreModel().score(evidence.toList(), engine.evaluate(evidence.toList()))
+        assertEquals(mapOf("NETWORK_MITM" to 5), score(mount).frameworkScores)
+        val onlyCa = score(ca)
+        assertEquals(mapOf("example" to 5), onlyCa.frameworkScores)
+        for (both in listOf(score(mount, ca, ca), score(ca, mount, mount))) {
+            assertEquals(onlyCa.frameworkScores, both.frameworkScores)
+            assertEquals(onlyCa.riskScore, both.riskScore)
+            assertEquals(setOf(mount.ruleId, ca.ruleId), both.evidenceVector.toSet())
+            assertEquals(false, both.conclusive)
+        }
+        val unrelated = ca.copy(collector = CollectorId.C11_BEHAVIORAL)
+        assertEquals(mapOf("NETWORK_MITM" to 5, "example" to 5), score(mount, unrelated).frameworkScores)
+    }
+
     @Test
     fun lsppatchVectorViaRepackagedFindings() {
         // Repackaging evidence includes process mappings.
@@ -31,15 +49,35 @@ class ExtendedRulesReplayTest {
     }
 
     @Test
-    fun trickystoreVectorViaAttestationFindings() {
-        val hits = engine.evaluate(
-            listOf(
-                f("attest.keybox_revoked", "trickystore", Finding.Category.ATTESTATION_SPOOF, Confidence.A),
-                f("attest.cross.bootloader_lock_mismatch", "trickystore", Finding.Category.ATTESTATION_SPOOF, Confidence.A),
-            ),
-        )
-        val hit = hits.first { it.rule.id == "rule.trickystore" }
-        assertEquals("trickystore", hit.rule.framework)
+    fun genericAttestationEvidenceDoesNotIdentifyAProduct() {
+        val findings = listOf("attest.keybox_revoked", "attest.cross.bootloader_lock_mismatch",
+            "attest.cross.verified_boot_state", "attest.software_backed").map {
+            f(it, null, Finding.Category.ATTESTATION_SPOOF)
+        }
+        val hit = engine.evaluate(findings).single()
+        assertEquals("rule.attestation_integrity", hit.rule.id)
+        assertEquals(null, hit.rule.framework)
+        val scores = ScoreModel().score(findings, listOf(hit)).frameworkScores
+        assertEquals(setOf("ATTESTATION_SPOOF"), scores.keys)
+        val path = f("path.trickystore.dir", "trickystore", Finding.Category.ATTESTATION_SPOOF, Confidence.C)
+        val hits = engine.evaluate(findings + path)
+        assertEquals(2, hits.size)
+        assertEquals("trickystore", hits.single { it.rule.id == "rule.trickystore" }.rule.framework)
+        val mixed = ScoreModel().score(findings + path, hits).frameworkScores
+        assertEquals(scores["ATTESTATION_SPOOF"], mixed["ATTESTATION_SPOOF"])
+        assertEquals(5 + 18, mixed["trickystore"])
+    }
+
+    @Test
+    fun softwareRootClaimStaysGenericAndDoesNotConcludeAlone() {
+        val finding = f("attest.software_root_hardware_claim", null, Finding.Category.ATTESTATION_SPOOF, Confidence.C)
+            .copy(collector = CollectorId.C13_ATTESTATION)
+        val findings = listOf(finding, finding)
+        val hits = engine.evaluate(findings)
+        assertEquals("rule.attestation_integrity", hits.single().rule.id)
+        val verdict = ScoreModel().score(findings, hits)
+        assertEquals(mapOf("ATTESTATION_SPOOF" to 5 + 18), verdict.frameworkScores)
+        assertEquals(false, verdict.conclusive)
     }
 
     @Test

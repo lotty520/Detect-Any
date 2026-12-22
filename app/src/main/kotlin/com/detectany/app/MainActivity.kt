@@ -204,7 +204,7 @@ private fun AppNavHost(nav: NavHostController, controller: ScanController, modif
             nav.navigate("evidence" + (threat?.let { "?threat=$it" } ?: "")) {
                 popUpTo(nav.graph.startDestinationId) { saveState = true }
                 launchSingleTop = true
-                restoreState = true
+                restoreState = threat == null
             }
         }, onOpenCapabilities = { navigateTab(nav, "modules") }) }
         composable("evidence" + "?threat={threat}", arguments = listOf(androidx.navigation.navArgument("threat") { nullable = true; defaultValue = null })) { entry ->

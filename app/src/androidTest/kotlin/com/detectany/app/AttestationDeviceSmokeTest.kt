@@ -46,7 +46,10 @@ class AttestationDeviceSmokeTest {
 
     @Test
     fun serviceEndToEndGraciousWithoutAnchors() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
         val service = AttestationService(
+            ownPackageName = context.packageName,
+            ownSignerDigest = { com.detectany.selfguard.SelfGuardService.computeSignatureDigest(context) },
             verifier = AttestationVerifier(emptyList()), // No production anchors in this fixture.
             crl = CrlStore(fetcher = { error("offline") }),
             firstApiLevel = { 35 }, // Exercise the launch API 26+ path.

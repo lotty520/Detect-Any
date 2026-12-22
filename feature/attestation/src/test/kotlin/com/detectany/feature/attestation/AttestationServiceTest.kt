@@ -11,7 +11,8 @@ class AttestationServiceTest {
 
     private class FakeSource(val result: AttestationSource.Result?) : AttestationSource {
         override fun attest(): AttestationSource.Result? = result
-        override fun cleanup() {}
+        var cleaned = false
+        override fun cleanup() { cleaned = true }
     }
 
     private fun cert(): X509Certificate {
@@ -54,6 +55,22 @@ class AttestationServiceTest {
     }
 
     @Test
+    fun missingSignerDegradesWithoutScoringAndCleansUp() {
+        val client = FakeSource(AttestationSource.Result("n".toByteArray(), listOf(cert())))
+        val outcome = AttestationService(
+            client = client,
+            verifier = AttestationVerifier(emptyList()),
+            crl = crl(),
+            firstApiLevel = { 34 },
+            ownPackageName = "com.detectany.app",
+            ownSignerDigest = { null },
+        ).run()
+        assertTrue(outcome is AttestationService.Outcome.Degraded && outcome.reason.contains("identity"))
+        assertTrue(outcome.findings.isEmpty())
+        assertTrue(client.cleaned)
+    }
+
+    @Test
     fun noAnchorsOnModernDeviceIsDegradedNotSpoof() {
         // Without anchors, return a degraded result rather than a spoof finding.
         val service = AttestationService(
@@ -61,8 +78,10 @@ class AttestationServiceTest {
             verifier = AttestationVerifier(emptyList()),
             crl = crl(),
             firstApiLevel = { 33 },
+            ownPackageName = "com.detectany.app",
+            ownSignerDigest = { ByteArray(32) },
         )
         val out = service.run()
-        assertTrue(out is AttestationService.Outcome.Degraded, "Expected graceful degradation without a false positive: $out")
+        assertTrue(out is AttestationService.Outcome.Degraded && out.reason.contains("anchors"), "Expected graceful degradation without a false positive: $out")
     }
 }

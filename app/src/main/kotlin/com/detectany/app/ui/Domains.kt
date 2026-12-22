@@ -10,6 +10,32 @@ import com.detectany.feature.report.ReportModel
  * identity.
  */
 
+internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
+    "network.vpn_active" -> "VPN active"
+    "network.vpn_owner" -> "Always-on VPN configured"
+    "network.global_proxy_set" -> "Global proxy configured"
+    "network.proxy_set" -> {
+        val type = when (raw["linkProxyType"]) {
+            "HTTP" -> "HTTP proxy"
+            "PAC" -> "Automatic proxy (PAC)"
+            else -> "Proxy configured"
+        }
+        val wifiTypes = raw["additionalWifiProxyTypes"]
+        when {
+            wifiTypes == "HTTP" && raw["proxyLink"] == "VPN" && raw["linkProxyType"] == "HTTP" ->
+                "HTTP proxy on VPN and Wi-Fi"
+            wifiTypes != null && raw["proxyLink"] == "VPN" -> "VPN and Wi-Fi proxies"
+            wifiTypes == "HTTP" -> "HTTP proxy on Wi-Fi"
+            wifiTypes == "PAC" -> "Automatic proxy (PAC) on Wi-Fi"
+            wifiTypes != null -> "Wi-Fi proxies"
+            raw["proxyLink"] == "WIFI" -> "$type on Wi-Fi"
+            raw["proxyLink"] == "VPN" -> "$type on VPN"
+            else -> type
+        }
+    }
+    else -> ruleId.substringAfterLast('.')
+}
+
 // Threat groups.
 
 data class ThreatMeta(
@@ -20,6 +46,11 @@ data class ThreatMeta(
     val category: Finding.Category,
 )
 
+private fun systemCaMeta(key: String, name: String) = ThreatMeta(
+    key, name, "System trust store contains a matching CA. Traffic interception is unconfirmed.",
+    Finding.Category.NETWORK_MITM,
+)
+
 val THREATS: Map<String, ThreatMeta> = listOf(
     ThreatMeta("magisk", "Magisk", "Userspace root framework", Finding.Category.ROOT_USERSPACE),
     ThreatMeta("ksu", "KernelSU", "Kernel-space root (supercall)", Finding.Category.ROOT_KERNEL),
@@ -27,6 +58,12 @@ val THREATS: Map<String, ThreatMeta> = listOf(
     ThreatMeta("sukisu", "SukiSU-Ultra", "KSU superset (high hiding)", Finding.Category.ROOT_KERNEL),
     ThreatMeta("apatch", "APatch", "Kernel root (KP + KPM)", Finding.Category.ROOT_KERNEL),
     ThreatMeta("lsposed", "LSPosed", "Hook injection framework", Finding.Category.HOOK),
+    systemCaMeta("reqable", "Reqable CA"),
+    systemCaMeta("charles", "Charles Proxy CA"),
+    systemCaMeta("burp", "Burp Suite CA"),
+    systemCaMeta("fiddler", "Fiddler CA"),
+    systemCaMeta("mitmproxy", "mitmproxy CA"),
+    systemCaMeta("httptoolkit", "HTTP Toolkit CA"),
     ThreatMeta("zygisknext", "Zygisk Next", "Zygisk injection layer", Finding.Category.ZYGISK),
     ThreatMeta("rezygisk", "ReZygisk", "Zygisk injection layer (open fork)", Finding.Category.ZYGISK),
     ThreatMeta("trickystore", "TrickyStore", "Hardware attestation forgery (keybox)", Finding.Category.ATTESTATION_SPOOF),
@@ -72,7 +109,7 @@ private val CATEGORY_FALLBACK = mapOf(
     "INSTRUMENTATION" to "Dynamic Instrumentation",
     "VIRTUAL_ENV" to "Virtual Environment",
     "EMULATOR" to "Emulator",
-    "NETWORK_MITM" to "Network MITM",
+    "NETWORK_MITM" to "Network & Trust Settings",
     "AUTOMATION" to "Automation Tools",
     "SPEED_HACK" to "Speed Hack",
     "OVERLAY_INJECTION" to "Overlay Injection",
@@ -87,12 +124,24 @@ data class ThreatGroup(
     val worst: Confidence,
 )
 
+/** Keep the score key for navigation while describing only the evidence actually present. */
+private fun evidenceMeta(key: String, findings: List<ReportModel.FindingView>): ThreatMeta? {
+    val meta = THREATS[key] ?: return null
+    return when {
+        key == "lsposed" && findings.any { it.ruleId == "mount.art_compiler.lsposed" } ->
+            meta.copy(desc = "ART compiler mounted from the LSPosed module")
+        key == "zygisknext" && findings.isNotEmpty() && findings.all { it.ruleId == "prop.zygisk_denylists" } ->
+            meta.copy(name = "Zygisk signal", desc = "Strong Zygisk family indicator. This shared property cannot identify Zygisk Next on its own.")
+        else -> meta
+    }
+}
+
 /** Group threats with the strongest evidence first. */
 fun groupByThreat(findings: List<ReportModel.FindingView>): List<ThreatGroup> {
     return findings
         .groupBy { f -> f.framework ?: CATEGORY_FALLBACK[f.category] ?: f.category }
         .map { (key, fs) ->
-            val meta = THREATS[key]
+            val meta = evidenceMeta(key, fs)
             val worst = fs.minOf { confRank(it.confidenceLabel) }  // Lower ranks indicate stronger evidence.
             ThreatGroup(
                 key = key,
@@ -113,7 +162,7 @@ private val CONF_RANKS = listOf(Confidence.A, Confidence.B, Confidence.C)  // Ra
 // Capability groups.
 
 enum class CapabilityDomain(val title: String, val desc: String, val members: List<CollectorId>) {
-    ENVIRONMENT("Filesystem & Mounts", "Signature paths, mount forensics, statfs/st_dev cross-checks", listOf(CollectorId.C1_PATH, CollectorId.C2_MOUNT)),
+    ENVIRONMENT("Filesystem & Mounts", "Signature paths, mount checks, system CAs and filesystem metadata", listOf(CollectorId.C1_PATH, CollectorId.C2_MOUNT)),
     PROPERTIES("Property Consistency", "Full property snapshot, area gaps, paired-prop deviation", listOf(CollectorId.C3_PROPERTY)),
     ENDPOINTS("Network Endpoints", "Unix domain sockets, file socket paths (gated)", listOf(CollectorId.C4_ENDPOINT)),
     APPS("App Fingerprints", "Declarative enumeration, cert pinning, DEX content probes", listOf(CollectorId.C5_APP_FINGERPRINT)),
@@ -131,7 +180,7 @@ enum class CapabilityDomain(val title: String, val desc: String, val members: Li
 val CollectorId.shortName: String
     get() = when (this) {
         CollectorId.C1_PATH -> "Path Probing"
-        CollectorId.C2_MOUNT -> "Mount & Device IDs"
+        CollectorId.C2_MOUNT -> "Mounts, Device IDs & System CAs"
         CollectorId.C3_PROPERTY -> "Property Enumeration"
         CollectorId.C4_ENDPOINT -> "Endpoint Probing"
         CollectorId.C5_APP_FINGERPRINT -> "App Fingerprints"

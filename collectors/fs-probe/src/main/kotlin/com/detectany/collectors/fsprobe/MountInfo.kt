@@ -1,5 +1,6 @@
 package com.detectany.collectors.fsprobe
 
+import com.detectany.core.model.CollectorId
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.SignatureEntries
@@ -59,9 +60,11 @@ object MountInfoParser {
         .replace("\\134", "\\")
 }
 
-/**
- * Check mount patterns and compare device numbers with model baselines.
- */
+private val MODULE_DIRECTORY = Regex("/data/adb/modules/[A-Za-z0-9_][A-Za-z0-9._-]*")
+private val ART_COMPILERS = listOf("dex2oat", "dex2oat32", "dex2oat64")
+    .associateBy { "/apex/com.android.art/bin/$it" }
+
+/** Check mount patterns and compare device numbers with model baselines. */
 class MountAnalyzer(
     private val baselineMountCount: Int? = null,
     private val expectedStDev: Map<String, Long> = emptyMap(),
@@ -70,7 +73,50 @@ class MountAnalyzer(
     fun analyze(
         entries: List<MountEntry>,
         stDevSamples: Map<String, Long> = emptyMap(),
+        pathEntries: List<SignatureEntries.PathEntry> = emptyList(),
     ): List<Finding> = buildList {
+        // A bind mount may expose a block device as source. The root identifies the backing file.
+        val reportedModules = mutableSetOf<String>()
+        for (entry in entries) {
+            val binary = ART_COMPILERS[entry.mountPoint] ?: continue
+            val suffix = "/bin/$binary"
+            if (!entry.root.endsWith(suffix)) continue
+            val directory = entry.root.removeSuffix(suffix)
+            val path = if (directory.startsWith("/adb/modules/")) "/data$directory" else directory
+            if (!MODULE_DIRECTORY.matches(path)) continue
+            val signature = pathEntries.firstOrNull { it.path == path && it.framework != null } ?: continue
+            if (!reportedModules.add(path)) continue
+            add(
+                Finding(
+                    ruleId = "mount.art_compiler.${signature.framework}",
+                    collector = CollectorId.C2_MOUNT,
+                    confidence = Confidence.C,
+                    category = signature.category,
+                    framework = signature.framework,
+                    detail = "ART compiler mounted from the ${signature.framework} module at ${entry.mountPoint}. App injection is unconfirmed.",
+                    raw = mapOf("mountPoint" to entry.mountPoint, "pathSignature" to signature.id, "evidence" to "module_art_compiler"),
+                ),
+            )
+        }
+
+        // A directory override alone does not identify the CA issuer or prove traffic interception.
+        val caMount = entries.firstOrNull { it.fstype == "tmpfs" && it.mountPoint == CONSCRYPT_CA }
+            ?: entries.firstOrNull { it.fstype == "tmpfs" && it.mountPoint == PARTITION_CA }
+        if (caMount != null) {
+            val evidence = mapOf("mountPoint" to caMount.mountPoint, "fstype" to caMount.fstype)
+            add(
+                Finding(
+                    ruleId = "mount.system_ca_tmpfs",
+                    collector = CollectorId.C2_MOUNT,
+                    confidence = Confidence.C,
+                    category = Finding.Category.NETWORK_MITM,
+                    framework = null,
+                    detail = "System CA directory mounted on tmpfs at ${caMount.mountPoint}",
+                    raw = evidence,
+                ),
+            )
+        }
+
         // Stock vendor partitions may legitimately use overlayfs. Inspect the backing directories.
         entries.filter { it.fstype == "overlay" }.forEach { e ->
             val opts = e.superOpts.joinToString(",")

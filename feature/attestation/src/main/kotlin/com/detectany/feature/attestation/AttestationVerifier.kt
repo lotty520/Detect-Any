@@ -1,6 +1,7 @@
 package com.detectany.feature.attestation
 
-import java.security.KeyStore
+import java.security.GeneralSecurityException
+import java.security.cert.TrustAnchor
 import java.security.cert.CertPathValidator
 import java.security.cert.CertificateFactory
 import java.security.cert.PKIXParameters
@@ -35,23 +36,14 @@ class RootAnchorStore(private val fetcher: (String) -> String? = { null }) {
         }
         if (roots.isEmpty()) null else AnchorResult(roots, "dynamic")
     }.getOrNull()
-
-    companion object {
-        /**
-         * Apply any legacy validity exception only to eligible chains.
-         */
-        fun isExpiredRootTrusted(cert: java.security.cert.X509Certificate): Boolean {
-            val isRsaRoot = cert.publicKey.algorithm == "RSA"
-            val isGoogleRoot = cert.subjectX500Principal.name.contains("Google")
-            return isRsaRoot && isGoogleRoot && cert.notAfter < java.util.Date()
-        }
-    }
 }
 
-class AttestationVerifier(
+class AttestationVerifier internal constructor(
     /** Inject the trusted Google roots. */
     private val roots: List<X509Certificate>,
+    private val softwareChain: SoftwareAttestationChain,
 ) {
+    constructor(roots: List<X509Certificate>) : this(roots, SoftwareAttestationChain.AOSP_EC)
 
     sealed interface Verdict {
         /** Trusted hardware-backed chain without a known revocation. */
@@ -64,7 +56,11 @@ class AttestationVerifier(
         data class Revoked(val cert: X509Certificate, val serialHex: String) : Verdict
 
         /** Report integrity failures separately from unavailable evidence. */
-        data class Rejected(val reason: String) : Verdict
+        data class Rejected(
+            val reason: String,
+            /** Untrusted declaration from a request-bound leaf on a known software chain. */
+            val softwareRootClaim: KeyDescriptionParser.SecurityLevel? = null,
+        ) : Verdict
     }
 
     /**
@@ -80,17 +76,22 @@ class AttestationVerifier(
         expectedPackageName: String? = null,
         revokedSerials: Set<String> = emptySet(),
         rkpPolicy: RkpPolicy = RkpPolicy(),
+        expectedSignerDigest: ByteArray? = null,
     ): Verdict {
         if (roots.isEmpty()) return Verdict.Rejected("no trust anchors configured")
         if (chain.isEmpty()) return Verdict.Rejected("empty chain")
 
-        // Validate against explicit anchors.
-        val anchorResult = validateChainToAnchors(chain)
-        if (anchorResult != null) return Verdict.Rejected(anchorResult)
+        val pathError = validateChainToAnchors(chain)
+        if (pathError != null) {
+            // Only inspect rejected evidence for the exact software issuer pair and a complete request.
+            if (expectedChallenge == null || expectedChallenge.isEmpty() || expectedPackageName.isNullOrBlank() ||
+                expectedSignerDigest?.size != 32 || !softwareChain.matches(chain) ||
+                chain.count { it.getExtensionValue(KeyDescriptionParser.EXTENSION_OID) != null } != 1
+            ) return Verdict.Rejected(pathError)
+        }
 
-        // Use only the first attestation extension in the chain.
-        val parsed = KeyDescriptionParser.parseFirstFromChain(chain)
-            ?: return Verdict.Rejected("no attestation extension in chain")
+        val parsed = parseExtension(chain)
+            ?: return Verdict.Rejected(pathError ?: "missing or malformed attestation extension")
         val desc = parsed.second
 
         // Compare the returned challenge.
@@ -98,12 +99,22 @@ class AttestationVerifier(
             return Verdict.Rejected("challenge mismatch")
         }
 
-        // Only reject an explicit mismatch in the application identity.
-        val appIdNames = desc.attestationApplicationId?.packageNames?.filter { it.isNotBlank() }
-        if (expectedPackageName != null && !appIdNames.isNullOrEmpty()) {
-            if (appIdNames.none { it == expectedPackageName }) {
+        if (expectedPackageName != null || expectedSignerDigest != null) {
+            val appId = desc.attestationApplicationId
+                ?: return Verdict.Rejected("missing application identity")
+            if (expectedPackageName.isNullOrBlank() || expectedPackageName !in appId.packageNames) {
                 return Verdict.Rejected("attestationApplicationId mismatch (relay suspected)")
             }
+            if (expectedSignerDigest?.size != 32 ||
+                appId.signatureDigests.none { it.contentEquals(expectedSignerDigest) }) {
+                return Verdict.Rejected("missing or mismatched application signer")
+            }
+        }
+
+        // A matched software issuer can explain a rejection, never turn it into a trusted verdict.
+        if (pathError != null) {
+            val claim = desc.attestationSecurityLevel.takeIf { parsed.first == chain.first() && desc.hardwareBacked }
+            return Verdict.Rejected(pathError, claim)
         }
 
         // Check the serial number of every certificate.
@@ -130,6 +141,18 @@ class AttestationVerifier(
         return if (desc.hardwareBacked) Verdict.Trusted(desc) else Verdict.SoftwareBacked(desc)
     }
 
+    private fun parseExtension(chain: List<X509Certificate>) = try {
+        KeyDescriptionParser.parseFirstFromChain(chain)
+    } catch (_: java.io.IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: IndexOutOfBoundsException) {
+        null
+    } catch (_: ArithmeticException) {
+        null
+    }
+
     /** Compare boot state, patch level and StrongBox claims with independent observations. */
     data class CrossInput(
         val claimedBootloaderLocked: Boolean? = null,
@@ -137,9 +160,10 @@ class AttestationVerifier(
         /** Model-specific hardware capability data. */
         val strongBoxCapableModels: Map<String, Boolean> = emptyMap(),
         val claimedModel: String? = null,
+        val claimedBootState: String? = null,
     ) {
         companion object {
-            fun fromSystem(model: String?, flashLocked: String?, patch: String?): CrossInput {
+            fun fromSystem(model: String?, flashLocked: String?, patch: String?, bootState: String? = null): CrossInput {
                 val locked = when (flashLocked) {
                     "1" -> true
                     "0" -> false
@@ -151,7 +175,7 @@ class AttestationVerifier(
                     if (date.parse(it, java.text.ParsePosition(0)) == null) null
                     else it.take(7).replace("-", "").toInt()
                 }
-                return CrossInput(locked, month, claimedModel = model)
+                return CrossInput(locked, month, claimedModel = model, claimedBootState = bootState)
             }
         }
     }
@@ -163,16 +187,16 @@ class AttestationVerifier(
     fun crossCheck(desc: KeyDescriptionParser.KeyDescription, input: CrossInput): List<CrossAnomaly> = buildList {
         val rot = desc.rootOfTrust
         if (rot != null) {
-            if (rot.verifiedBootState !in listOf(
+            if (input.claimedBootState == "green" && rot.verifiedBootState !in listOf(
                     KeyDescriptionParser.VerifiedBootState.VERIFIED,
                     KeyDescriptionParser.VerifiedBootState.SELF_SIGNED,
                 )
             ) {
-                add(CrossAnomaly("verified_boot_state", "verifiedBootState=${rot.verifiedBootState} (expected Verified or SelfSigned)"))
+                add(CrossAnomaly("verified_boot_state", "System reports green boot, but attestation reports ${rot.verifiedBootState}"))
             }
             input.claimedBootloaderLocked?.let { claimed ->
                 if (claimed && !rot.deviceLocked) {
-                    add(CrossAnomaly("bootloader_lock_mismatch", "System reports a locked device, but attestation reports deviceLocked=false (possible leaf substitution)"))
+                    add(CrossAnomaly("bootloader_lock_mismatch", "System reports a locked device, but attestation reports deviceLocked=false"))
                 }
             }
         }
@@ -190,72 +214,49 @@ class AttestationVerifier(
         }
     }
 
-    private fun validateChainToAnchors(chain: List<X509Certificate>): String? = runCatching {
-        val ks = KeyStore.getInstance(KeyStore.getDefaultType())
-        ks.load(null)
-        roots.forEachIndexed { i, r -> ks.setCertificateEntry("attest-root-$i", r) }
-        val cf = CertificateFactory.getInstance("X.509")
-        val cp = cf.generateCertPath(chain)
-        val params = PKIXParameters(ks).apply {
-            isRevocationEnabled = false // Use the separate revocation list check.
-            date = Date()
-        }
-        CertPathValidator.getInstance("PKIX").validate(cp, params)
-        null
-    }.getOrElse { e ->
-        // Account for legacy certificate validity rules without relaxing anchor identity.
-        if (isExpiredRootPolicy(chain, e)) {
-            manualChainValidation(chain) ?: return@getOrElse null
+    /** Older devices can return the previous self-signed certificate for a renewed RSA anchor. */
+    private fun legacyRsaAnchor(
+        tail: X509Certificate,
+        eligible: List<X509Certificate>,
+        now: Date,
+    ): X509Certificate? {
+        if (tail.publicKey.algorithm != "RSA" || !tail.notAfter.before(now) ||
+            tail.subjectX500Principal != tail.issuerX500Principal || tail.basicConstraints < 0 ||
+            tail.keyUsage?.getOrNull(5) == false
+        ) return null
+        val pinned = eligible.firstOrNull {
+            !it.notAfter.before(now) && it.subjectX500Principal == tail.subjectX500Principal &&
+                it.publicKey.encoded.contentEquals(tail.publicKey.encoded)
+        } ?: return null
+        return try {
+            tail.verify(pinned.publicKey)
+            pinned
+        } catch (_: GeneralSecurityException) {
             null
-        } else {
-            "chain validation failed: ${e.message ?: e.javaClass.simpleName}"
         }
     }
 
-    /**
-     * Identify an eligible legacy root by its trusted public key rather than its serial alone.
-     */
-    private fun isExpiredRootPolicy(chain: List<X509Certificate>, e: Throwable): Boolean {
-        val anchor = chain.lastOrNull() ?: return false
-        // A renewed root may retain the same public key.
-        val isOurExpiredRoot = roots.any { root ->
-            root.publicKey.algorithm == "RSA" &&
-                root.publicKey == anchor.publicKey &&
-                root.subjectX500Principal == anchor.subjectX500Principal
+    private fun validateChainToAnchors(chain: List<X509Certificate>): String? {
+        val now = Date()
+        val eligible = roots.filter {
+            !now.before(it.notBefore) && (!now.after(it.notAfter) || it.publicKey.algorithm == "RSA")
         }
-        if (!isOurExpiredRoot) return false
-        // Preserve the underlying certificate failure for diagnostics.
-        var c: Throwable? = e
-        while (c != null) {
-            if (c is java.security.cert.CertificateExpiredException) return true
-            if (c.message?.contains("timestamp", ignoreCase = true) == true ||
-                c.message?.contains("expired", ignoreCase = true) == true) return true
-            c = c.cause
-        }
-        return false
-    }
-
-    /** Verify each signature and check validity windows according to the applicable root policy. */
-    private fun manualChainValidation(chain: List<X509Certificate>): String? {
-        if (chain.size < 2) return "chain too short"
-        for (i in 0 until chain.size - 1) {
-            val issuer = chain[i + 1]
-            val subject = chain[i]
-            // Verify the child signature using its issuer key.
-            runCatching {
-                subject.verify(issuer.publicKey)
-            }.getOrElse { return "signature break at level $i: ${it.javaClass.simpleName}" }
-            // Check validity for leaf and intermediate certificates.
-            val now = Date()
-            if (subject.notBefore.after(now) || subject.notAfter.before(now)) {
-                return "non-root cert outside validity at level $i"
+        val tail = chain.last()
+        val included = eligible.firstOrNull { it == tail } ?: legacyRsaAnchor(tail, eligible, now)
+        // A configured anchor is a PKIX input. Every certificate below it must pass full validation.
+        val path = if (included == null) chain else chain.dropLast(1)
+        if (path.isEmpty() || eligible.isEmpty()) return "missing attested key or eligible trust anchor"
+        val anchors = if (included == null) eligible else listOf(included)
+        return try {
+            val params = PKIXParameters(anchors.map { TrustAnchor(it, null) }.toSet()).apply {
+                isRevocationEnabled = false // CrlStore checks the Android status list separately.
+                date = now
             }
+            val cp = CertificateFactory.getInstance("X.509").generateCertPath(path)
+            CertPathValidator.getInstance("PKIX").validate(cp, params)
+            null
+        } catch (e: GeneralSecurityException) {
+            "chain validation failed (${e.javaClass.simpleName})"
         }
-        // Require the chain tail to match a loaded trust anchor.
-        val last = chain.last()
-        if (roots.none { it.publicKey == last.publicKey && it.subjectX500Principal == last.subjectX500Principal }) {
-            return "anchor not in trust store"
-        }
-        return null
     }
 }

@@ -160,6 +160,7 @@ class SignatureStore(
         properties = mergeById(base.properties, delta.properties) { it.id },
         // Preserve filesystem entries when applying partial updates.
         filesystems = mergeById(base.filesystems, delta.filesystems) { it.id },
+        systemCas = mergeById(base.systemCas, delta.systemCas) { it.framework },
         supercalls = base.supercalls + delta.supercalls.filter { d -> base.supercalls.none { it.family == d.family } },
         keyboxBlacklist = base.keyboxBlacklist + delta.keyboxBlacklist.filterNot { d -> base.keyboxBlacklist.any { it.serialHex == d.serialHex } },
         deviceBaselines = base.deviceBaselines + delta.deviceBaselines.filterNot { d -> base.deviceBaselines.any { it.model == d.model } },

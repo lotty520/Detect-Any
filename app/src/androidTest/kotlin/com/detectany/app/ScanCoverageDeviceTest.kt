@@ -149,7 +149,7 @@ class ScanCoverageDeviceTest {
             visible("11 OK")
             visible("Blocked")
             device.findObject(By.text("Filesystem & Mounts")).click()
-            visible("Mount & Device IDs")
+            visible("Mounts, Device IDs & System CAs")
             assertTrue(device.findObjects(By.text("Blocked")).size >= 2)
             page = 1
             visible("Findings shown are partial")

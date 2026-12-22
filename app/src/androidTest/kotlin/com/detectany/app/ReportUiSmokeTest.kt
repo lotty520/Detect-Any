@@ -4,7 +4,11 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import com.detectany.app.ui.groupByThreat
 import com.detectany.core.model.ScanTier
+import com.detectany.feature.report.ReportExporter
+import com.detectany.feature.report.ReportPresenter
+import org.json.JSONObject
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -117,6 +121,26 @@ class ReportUiSmokeTest {
         val coverage = report.coverage
         val rows = coverage.collectors.joinToString(",") { "${it.id.name}:${it.status.name}:${it.reason.name}" }
         val all = report.collectorResults.flatMap { it.findings } + report.extraFindings
+        // Opt in only for a known fixture. Do not log the exported report or certificate data.
+        InstrumentationRegistry.getArguments().getString("expectedModuleEvidence")?.let { expected ->
+            val model = ReportPresenter.present(report)
+            val groups = groupByThreat(model.findings)
+            val exported = JSONObject(ReportExporter.export(report)).getJSONArray("findings")
+            val rows = (0 until exported.length()).map { exported.getJSONObject(it) }
+            val scoped = rows.filter { it.getJSONObject("raw").has("evidence") && it.getString("collector") == "C2_MOUNT" }
+            val keys = expected.split(',').filter { it.isNotEmpty() }
+            assertEquals(keys.sorted(), scoped.map { it.getString("framework") }.sorted())
+            for (row in scoped) {
+                val key = row.getString("framework")
+                val group = groups.single { it.key == key }
+                val item = group.findings.single { it.ruleId == row.getString("ruleId") }
+                assertTrue(key in model.frameworkScores)
+                assertEquals("C", row.getString("confidence"))
+                assertEquals(item.detail, row.getString("detail"))
+                assertEquals(item.raw["evidence"], row.getJSONObject("raw").getString("evidence"))
+                assertTrue(item.raw.keys.all { it in setOf("evidence", "mountPoint", "fstype", "pathSignature", "networkContext") })
+            }
+        }
         val findings = all.joinToString(";") {
             val key = "${it.ruleId}(${it.confidence})"
             if (it.ruleId.startsWith("mem.") || it.ruleId.startsWith("mount.")) {

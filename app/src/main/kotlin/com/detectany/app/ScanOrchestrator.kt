@@ -20,6 +20,7 @@ import com.detectany.data.signature.BundledSignatureDb
 import com.detectany.data.signature.OnlineChannel
 import com.detectany.data.signature.SignatureStore
 import com.detectany.data.signature.SignedUpdateStore
+import com.detectany.data.signature.SystemCaProfiles
 import com.detectany.selfguard.SelfGuardService
 import java.io.File
 
@@ -82,8 +83,6 @@ class ScanOrchestrator(context: Context) {
     val signatureDbVersion = androidx.compose.runtime.mutableIntStateOf(BundledSignatureDb.db.version.toInt())
     private val selfGuard = SelfGuardService.fromContext(appContext)
 
-    private val entries get() = BundledSignatureDb.toEntries(signatureStore.current())
-
     /**
      * Load both bundled Google trust anchors.
      */
@@ -117,10 +116,12 @@ class ScanOrchestrator(context: Context) {
                 }.getOrNull()
             },
             ownPackageName = appContext.packageName,
+            ownSignerDigest = { com.detectany.selfguard.SelfGuardService.computeSignatureDigest(appContext) },
             crossInput = com.detectany.feature.attestation.AttestationVerifier.CrossInput.fromSystem(
                 model = android.os.Build.MODEL,
                 flashLocked = runCatching { com.detectany.core.nativeplatform.PropJni.propGet("ro.boot.flash.locked") }.getOrNull(),
                 patch = android.os.Build.VERSION.SECURITY_PATCH,
+                bootState = runCatching { com.detectany.core.nativeplatform.PropJni.propGet("ro.boot.verifiedbootstate") }.getOrNull(),
             ),
         ),
     )
@@ -222,22 +223,30 @@ class ScanOrchestrator(context: Context) {
         }.start()
     }
 
-    private fun buildCollectors(): List<Collector> = listOf(
-        PathProbeCollector(paths = entries.paths),
-        MountCollector(fsEntries = entries.filesystems, baselineLookup = { model ->
-                entries.deviceBaselines.firstOrNull { it.model == model }
-            }),
-        PropertyCollector(signatureEntries = entries.properties),
-        EndpointCollector(entries = entries.sockets),
-        AppFingerprintCollector.fromContext(appContext, entries.apps),
-        MemoryMapCollector(),
-        CodeIntegrityCollector(ownLib = { CodeIntegrityCollector.locateOwnLib(appContext) }),
-        BehaviorCollector(BundledSignatureDb.toSupercallSpecs(signatureStore.current())),
-        com.detectany.collectors.instrumentprobe.InstrumentProbeCollector(),
-        com.detectany.collectors.virtualenv.VirtualEnvCollector(appContext),
-        com.detectany.collectors.behaviorcheck.BehaviorCheckCollector(appContext),
-        com.detectany.collectors.screenshare.ScreenShareCollector(appContext),
-    )
+    private fun buildCollectors(): List<Collector> {
+        val db = signatureStore.current()
+        val entries = BundledSignatureDb.toEntries(db)
+        val caProfiles = db.systemCas.takeIf { it.isNotEmpty() }?.let { SystemCaProfiles(it)::match }
+        return listOf(
+            PathProbeCollector(paths = entries.paths),
+            MountCollector(
+                fsEntries = entries.filesystems,
+                pathEntries = entries.paths,
+                baselineLookup = { model -> entries.deviceBaselines.firstOrNull { it.model == model } },
+                caMatcher = caProfiles,
+            ),
+            PropertyCollector(signatureEntries = entries.properties),
+            EndpointCollector(entries = entries.sockets),
+            AppFingerprintCollector.fromContext(appContext, entries.apps),
+            MemoryMapCollector(),
+            CodeIntegrityCollector(ownLib = { CodeIntegrityCollector.locateOwnLib(appContext) }),
+            BehaviorCollector(BundledSignatureDb.toSupercallSpecs(db)),
+            com.detectany.collectors.instrumentprobe.InstrumentProbeCollector(),
+            com.detectany.collectors.virtualenv.VirtualEnvCollector(appContext),
+            com.detectany.collectors.behaviorcheck.BehaviorCheckCollector(appContext),
+            com.detectany.collectors.screenshare.ScreenShareCollector(appContext),
+        )
+    }
 
     val selfGuardConfigured: Boolean get() = selfGuard.integrityConfigured
 

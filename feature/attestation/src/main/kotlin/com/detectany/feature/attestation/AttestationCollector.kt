@@ -56,39 +56,44 @@ class AttestationCollector internal constructor(
                 meta = mapOf("attest" to "timeout", "budgetMs" to timeoutMs.toString()),
             )
             is AttestationService.Outcome.Trusted -> {
-                val revocation = outcome.revocation
-                // Expose an unavailable revocation check as degraded coverage without adding
-                // corroborating evidence.
-                val crlUnavailable = revocation.source == CrlStore.Source.UNAVAILABLE
                 CollectorResult(
                     collector = id,
-                    status = if (crlUnavailable) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
+                    status = coverageStatus(outcome.revocation),
                     findings = outcome.findings,
                     meta = mapOf(
                         "attest" to "trusted",
                         "verdict" to "hardware-backed chain verified",
-                        "crl" to revocation.source.name.lowercase(),
                         "patchLevel" to (outcome.description.rootOfTrust?.verifiedBootState?.toString() ?: "?"),
-                    ) + (revocation.reason?.let { mapOf("crlNote" to it.take(120)) } ?: emptyMap()),
+                    ) + coverageMeta(outcome.revocation),
                 )
             }
             is AttestationService.Outcome.Degraded -> CollectorResult(
                 collector = id,
                 status = CollectorResult.Status.DEGRADED,
                 findings = outcome.findings,
-                meta = mapOf("attest" to "degraded", "reason" to outcome.reason.take(120)),
+                meta = mapOf("attest" to "degraded", "reason" to outcome.reason.take(120)) +
+                    outcome.revocation?.let(::coverageMeta).orEmpty(),
             )
             is AttestationService.Outcome.SpoofSuspected -> CollectorResult(
                 collector = id,
-                status = CollectorResult.Status.OK,
+                status = if (outcome.chainRejected) CollectorResult.Status.DEGRADED else coverageStatus(outcome.revocation),
                 findings = outcome.findings,
-                meta = mapOf("attest" to "spoof_suspected", "reason" to outcome.reason.take(120)),
+                meta = mapOf("attest" to "spoof_suspected", "reason" to outcome.reason.take(120)) +
+                    coverageMeta(outcome.revocation) +
+                    (if (outcome.chainRejected) mapOf("chain" to "rejected") else emptyMap()),
             )
             else -> CollectorResult(collector = id, status = CollectorResult.Status.DEGRADED, meta = mapOf("attest" to "unreachable"))
         }
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
     }
+
+    private fun coverageStatus(revocation: CrlStore.Revocation) =
+        if (revocation.source == CrlStore.Source.UNAVAILABLE) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK
+
+    private fun coverageMeta(revocation: CrlStore.Revocation) =
+        mapOf("crl" to revocation.source.name.lowercase()) +
+            (revocation.reason?.let { mapOf("crlNote" to it.take(120)) } ?: emptyMap())
 
     private fun timeoutInfo() = Finding(
         ruleId = "attest.degraded.timeout",

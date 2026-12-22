@@ -119,7 +119,7 @@ class DetectionEngine(
 
         // Wait only until the shared deadline and mark unfinished work as blocked.
         val timeouts = mutableSetOf<CollectorId>()
-        val results = selected.mapIndexed { index, c ->
+        val collected = selected.mapIndexed { index, c ->
             val future = futures[index]
             try {
                 future.get(maxOf(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)
@@ -135,6 +135,7 @@ class DetectionEngine(
         }
         if (timeouts.isNotEmpty()) synchronized(lock) { recyclePending = true } // Defer replacement to scan cleanup.
 
+        val results = withSystemCaContext(collected)
         val findings = results.flatMap { it.findings } + extraFindings
         val hits = rules.evaluate(findings)
         val verdict = scoreModel.score(findings, hits)
@@ -149,6 +150,33 @@ class DetectionEngine(
             elapsedMs = elapsed,
             extraFindings = extraFindings,
         )
+    }
+
+    /** FR-104: describe co-occurrence within this scan without introducing another scoring input. */
+    private fun withSystemCaContext(results: List<CollectorResult>): List<CollectorResult> {
+        val network = results.singleOrNull { it.collector == CollectorId.C11_BEHAVIORAL }
+            ?.takeUnless { it.status == CollectorResult.Status.BLOCKED } ?: return results
+        val ids = network.findings.filter {
+            it.collector == network.collector && it.category == Finding.Category.NETWORK_MITM
+        }.map { it.ruleId }
+        val context = buildList {
+            if ("network.proxy_set" in ids || "network.global_proxy_set" in ids) add("proxy configured")
+            if ("network.vpn_active" in ids) add("VPN active")
+        }
+        if (context.isEmpty()) return results
+        val summary = context.joinToString(", ")
+        return results.map { row ->
+            if (row.collector != CollectorId.C2_MOUNT || row.status == CollectorResult.Status.BLOCKED) row
+            else row.copy(findings = row.findings.map { hit ->
+                if (hit.collector == row.collector && hit.category == Finding.Category.NETWORK_MITM &&
+                    !hit.framework.isNullOrBlank() && hit.ruleId == "system_ca.${hit.framework}") {
+                    hit.copy(
+                        detail = "${hit.detail} Also observed in this scan ($summary).",
+                        raw = hit.raw + ("networkContext" to summary),
+                    )
+                } else hit
+            })
+        }
     }
 
     private fun blocked(c: Collector, error: String): CollectorResult =

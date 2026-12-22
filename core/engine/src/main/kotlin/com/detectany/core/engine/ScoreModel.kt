@@ -1,5 +1,6 @@
 package com.detectany.core.engine
 
+import com.detectany.core.model.CollectorId
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.rules.RuleHit
@@ -39,7 +40,7 @@ class ScoreModel(
     private enum class CloudPhoneSubsystem { SIM, BATTERY, SENSORS }
     private data class EvidenceDomain(val isFramework: Boolean, val value: String)
     private data class EvidenceKey(
-        val collector: com.detectany.core.model.CollectorId,
+        val collector: CollectorId,
         val ruleId: String,
         val confidence: Confidence,
         val category: Finding.Category,
@@ -56,9 +57,18 @@ class ScoreModel(
         val categories = uniqueFindings.map { it.category }.toSet()
         val antiDetect = Finding.Category.ANTI_DETECT_PRESENT in categories
 
+        // Preserve both observations, but charge the generic mount only without a CA identity.
+        fun isCaTrace(f: Finding) = f.collector == CollectorId.C2_MOUNT &&
+            f.category == Finding.Category.NETWORK_MITM && f.confidence == Confidence.C
+        val namedCa = uniqueFindings.any {
+            isCaTrace(it) && !it.framework.isNullOrBlank() && it.ruleId == "system_ca.${it.framework}"
+        }
+
         // Base weights are 40, 15 and 5. Add each rule weight once.
         val domainScores = mutableMapOf<String, Int>()
         uniqueFindings.forEach { f ->
+            if (namedCa && isCaTrace(f) && f.framework.isNullOrBlank() &&
+                f.ruleId == "mount.system_ca_tmpfs") return@forEach
             val domain = f.framework?.takeIf(String::isNotBlank) ?: f.category.name
             val base = when (f.confidence) {
                 Confidence.A -> 40

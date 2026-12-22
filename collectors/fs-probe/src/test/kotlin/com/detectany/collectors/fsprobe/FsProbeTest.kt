@@ -144,6 +144,78 @@ class FsProbeTest {
     // Avoid native statfs calls in the host fixture.
     private val plainMount = listOf("104 30 253:7 / /mnt/test rw - ext4 /dev/block/... rw")
 
+    private val module = SignatureEntries.PathEntry(
+        "path.example.module_dir", "/data/adb/modules/example", "example", Confidence.C, FindingCategory.HOOK,
+    )
+    private val compilerMount = "2 1 254:1 /adb/modules/example/bin/dex2oat64 " +
+        "/apex/com.android.art/bin/dex2oat64 ro - f2fs /dev/block/dm-1 rw"
+    private val caDir = "/apex/com.android.conscrypt/cacerts"
+    private val caMount = "3 1 0:39 / $caDir rw - tmpfs tmpfs rw"
+
+    @Test
+    fun c2_moduleRootUsesDatabaseWithBaselineAndDeduplicatesArchitectures() {
+        val result = MountCollector(
+            mountInfoReader = { listOf(compilerMount, compilerMount.replace("64", "32"), compilerMount) },
+            filesystemsReader = { cleanFsLines },
+            baselineLookup = { SignatureEntries.DeviceBaselineEntry("test", 1) },
+            deviceModel = { "test" },
+            statSampler = { null },
+            pathEntries = listOf(module),
+        ).collect(input)
+        assertEquals(CollectorResult.Status.OK, result.status)
+        val hit = result.findings.single()
+        assertEquals("mount.art_compiler.example", hit.ruleId)
+        assertEquals(Confidence.C, hit.confidence)
+        assertEquals("example", hit.framework)
+        assertEquals(FindingCategory.HOOK, hit.category)
+        assertEquals(module.id, hit.raw["pathSignature"])
+        val fullRoot = MountInfoParser.parse(listOf(compilerMount.replace("/adb/", "/data/adb/")))
+        assertEquals(hit, MountAnalyzer().analyze(fullRoot, pathEntries = listOf(module)).single())
+    }
+
+    @Test
+    fun c2_rejectsUnregisteredOrUnrelatedCompilerMounts() {
+        val analyzer = MountAnalyzer()
+        assertTrue(analyzer.analyze(MountInfoParser.parse(listOf(compilerMount))).isEmpty())
+        val unrelated = listOf(
+            compilerMount.replace("example", "example_other"),
+            compilerMount.replace("/adb/", "/vendor/adb/"),
+            compilerMount.replaceFirst("64", "32"),
+            compilerMount.replace("/apex/", "/product/"),
+            compilerMount.replace("example/bin", "example/sub/bin"),
+            compilerMount.replace("/adb/modules/example/bin/dex2oat64", "/"),
+            compilerMount.replace("dex2oat64", "dex2oat64.bak"),
+        )
+        assertTrue(analyzer.analyze(MountInfoParser.parse(unrelated), pathEntries = listOf(module)).isEmpty())
+    }
+
+    @Test
+    fun c2_systemCaOverrideIsGenericAndDeduplicated() {
+        val legacy = caMount.replace(caDir, "/system/etc/security/cacerts")
+        val analyzer = MountAnalyzer()
+        for (rows in listOf(listOf(legacy), listOf(caMount, legacy, caMount))) {
+            val hit = analyzer.analyze(MountInfoParser.parse(rows)).single()
+            assertEquals("mount.system_ca_tmpfs", hit.ruleId)
+            assertEquals(Confidence.C, hit.confidence)
+            assertEquals(null, hit.framework)
+            assertEquals(FindingCategory.NETWORK_MITM, hit.category)
+            assertEquals(setOf("mountPoint", "fstype"), hit.raw.keys)
+        }
+    }
+
+    @Test
+    fun c2_ignoresOrdinaryPartitionsAndOtherCertificateDirectories() {
+        val rows = listOf(
+            caMount.replace("tmpfs", "ext4"),
+            caMount.replace(caDir, "/data/misc/user/0/cacerts-added"),
+            caMount.replace(caDir, "$caDir.other"),
+            caMount.replace(caDir, "$caDir/file"),
+            caMount.replace(caDir, "/apex/com.android.conscrypt"),
+            "invalid",
+        )
+        assertTrue(MountAnalyzer().analyze(MountInfoParser.parse(rows)).isEmpty())
+    }
+
     @Test
     fun c2_susfsRegisteredYieldsFinding() {
         val collector = MountCollector(

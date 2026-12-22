@@ -25,6 +25,59 @@ import kotlin.test.assertTrue
 /** Compare evidence across display, export and import paths. */
 class ReportTest {
 
+    @Test fun networkContextIsLocalToThisScanAndNeverScoresAgain() {
+        val mount = CollectorId.C2_MOUNT
+        val network = CollectorId.C11_BEHAVIORAL
+        fun signal(id: String, owner: CollectorId, name: String? = null) =
+            Finding(id, owner, Confidence.C, Finding.Category.NETWORK_MITM, name, "Observed.")
+        val ca = signal("system_ca.example", mount, "example")
+        val directory = signal("mount.system_ca_tmpfs", mount)
+        var caHits = listOf(ca, directory)
+        var networkHits = emptyList<Finding>()
+        fun source(owner: CollectorId, read: () -> List<Finding>) = object : Collector {
+            override val id = owner
+            override fun collect(input: ScanInput) = CollectorResult(id, CollectorResult.Status.OK, read())
+        }
+        val engine = DetectionEngine(listOf(source(mount) { caHits }, source(network) { networkHits }),
+            RulesEngine(BundledRuleSet.ruleSet))
+        val input = ScanInput(ScanTier.L2, 35, 35, null, null)
+        try {
+            for ((ids, expected) in listOf(
+                listOf("network.proxy_set", "network.vpn_active") to "proxy configured, VPN active",
+                listOf("network.global_proxy_set") to "proxy configured",
+                listOf("network.vpn_active") to "VPN active",
+                listOf("network.vpn_owner") to null,
+                emptyList<String>() to null,
+            )) {
+                networkHits = ids.map { signal(it, network) }
+                val report = engine.scan(input)
+                val view = ReportPresenter.present(report)
+                val exported = Json.parseToJsonElement(ReportExporter.export(report)).jsonObject["findings"]!!.jsonArray
+                assertEquals(ids.size + 2, view.findings.size)
+                assertEquals(view.findings.size, exported.size)
+                assertEquals(expected, view.findings.first().raw["networkContext"])
+                assertEquals(expected, exported.first().jsonObject["raw"]!!.jsonObject["networkContext"]?.jsonPrimitive?.content)
+                assertTrue(view.findings.drop(1).none { "networkContext" in it.raw })
+                assertEquals(view.findings.first().detail, exported.first().jsonObject["detail"]!!.jsonPrimitive.content)
+                assertEquals(5, report.verdict.frameworkScores["example"])
+                val networkWeight = if (ids.isEmpty()) null else 8 + 5 * ids.size
+                assertEquals(networkWeight, report.verdict.frameworkScores["NETWORK_MITM"])
+                assertEquals(false, report.verdict.conclusive)
+            }
+            caHits = listOf(directory)
+            networkHits = listOf(signal("network.vpn_active", network))
+            assertTrue(ReportPresenter.present(engine.scan(input)).findings.none { "networkContext" in it.raw })
+            caHits = listOf(ca)
+            networkHits = emptyList()
+            val extra = listOf(signal("network.proxy_set", network))
+            assertTrue(ReportPresenter.present(engine.scan(input, extraFindings = extra)).findings.none {
+                "networkContext" in it.raw
+            })
+        } finally {
+            engine.shutdown()
+        }
+    }
+
     private class FixedCollector : Collector {
         override val id = CollectorId.C8_BEHAVIOR
         override fun collect(input: ScanInput) = CollectorResult(

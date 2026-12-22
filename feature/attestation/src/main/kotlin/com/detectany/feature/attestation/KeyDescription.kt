@@ -54,14 +54,18 @@ object KeyDescriptionParser {
             get() = attestationSecurityLevel != SecurityLevel.SOFTWARE
     }
 
-    /** Use only the first certificate containing an attestation extension. */
+    internal const val PROVISIONING_OID = "1.3.6.1.4.1.11129.2.1.30"
+
+    /** AndroidKeyStore supplies leaf-first chains. Only the root-nearest extension is authoritative. */
     fun parseFirstFromChain(chain: List<X509Certificate>): Pair<X509Certificate, KeyDescription>? {
-        for (cert in chain) {
-            val ext = cert.getExtensionValue(EXTENSION_OID) ?: continue
-            val octets = ASN1OctetString.getInstance(ASN1Primitive.fromByteArray(ext)).octets
-            return cert to parse(octets)
-        }
-        return null
+        val index = chain.indexOfLast { it.getExtensionValue(EXTENSION_OID) != null }
+        if (index < 0) return null
+        val provisioning = chain.indexOfLast { it.getExtensionValue(PROVISIONING_OID) != null }
+        if (provisioning >= 0 && provisioning != index + 1) return null
+        val cert = chain[index]
+        val ext = cert.getExtensionValue(EXTENSION_OID)
+        val octets = ASN1OctetString.getInstance(ASN1Primitive.fromByteArray(ext)).octets
+        return cert to parse(octets)
     }
 
     fun parse(bytes: ByteArray): KeyDescription {
@@ -153,6 +157,7 @@ object KeyDescriptionParser {
         bootState: VerifiedBootState,
         packageName: String? = null,
         osPatchLevel: Int? = null,
+        signerDigest: ByteArray? = ByteArray(32),
     ): ByteArray {
         val v = ASN1EncodableVector()
         v.add(ASN1Integer(300))          // attestationVersion (Keymaster 3+)
@@ -180,7 +185,7 @@ object KeyDescriptionParser {
             pkgInfo.add(ASN1Integer(1))
             pkg.add(DERSequence(pkgInfo))
             val sigs = ASN1EncodableVector()
-            sigs.add(DEROctetString(byteArrayOf(1, 2, 3)))
+            signerDigest?.let { sigs.add(DEROctetString(it)) }
             val appId = ASN1EncodableVector()
             appId.add(DERSet(pkg))
             appId.add(DERSet(sigs))
