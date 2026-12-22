@@ -131,43 +131,48 @@ class DetectionEngineTest {
     // Replay representative observations.
 
     @Test
-    fun replayKsuSupercallPlusManagerIsConclusive() {
-        val report = engine(
-            FixedCollector(
-                CollectorId.C8_BEHAVIOR,
-                CollectorResult(
-                    CollectorId.C8_BEHAVIOR,
-                    CollectorResult.Status.OK,
-                    listOf(
-                        finding("behavior.ksu_supercall", Confidence.B, "ksu"),
-                        finding("app.ksu", Confidence.B, "ksu"),
-                    ),
-                ),
-            ),
-        ).scan(input)
-        assertFalse2(report.verdict.conclusive)
-        assertEquals(12, report.verdict.riskScore)
-        assertTrue((report.verdict.frameworkScores["ksu"] ?: 0) > 0)
+    fun managerDoesNotChangeIndependentRuleOrVerdict() {
+        for ((framework, signal, grade, expected) in listOf(
+            Case("ksu", "behavior.ksu_supercall", Confidence.B, 10),
+            Case("magisk", "path.debug_ramdisk.magisk", Confidence.C, 8),
+        )) {
+            val direct = finding(signal, grade, framework).let {
+                if (signal.startsWith("path.")) it.copy(collector = CollectorId.C1_PATH, category = Finding.Category.ROOT_USERSPACE) else it
+            }
+            val app = finding("app.$framework", Confidence.B, framework).copy(collector = CollectorId.C5_APP_FINGERPRINT)
+            val baseline = replay(direct).verdict
+            val mixed = replay(direct, app).verdict
+            assertEquals(expected, mixed.riskScore)
+            assertFalse2(mixed.conclusive)
+            assertEquals(baseline.copy(evidenceVector = listOf(signal, app.ruleId)), mixed)
+        }
     }
 
-    @Test
-    fun replayMagiskWeakPlusManagerResonates() {
-        val report = engine(
-            FixedCollector(
-                CollectorId.C5_APP_FINGERPRINT,
-                CollectorResult(
-                    CollectorId.C5_APP_FINGERPRINT,
-                    CollectorResult.Status.OK,
-                    listOf(
-                        finding("app.magisk", Confidence.B, "magisk"),
-                        finding("path.debug_ramdisk.magisk", Confidence.C, "magisk", Finding.Category.ROOT_USERSPACE),
-                    ),
-                ),
-            ),
-        ).scan(input)
-        assertFalse2(report.verdict.conclusive)
-        assertEquals(10, report.verdict.riskScore)
-        assertTrue((report.verdict.frameworkScores["magisk"] ?: 0) > 0)
+    private data class Case(val framework: String, val signal: String, val grade: Confidence, val expected: Int)
+
+    private fun replay(vararg observations: Finding): DetectionEngine.ScanReport {
+        val probes = observations.groupBy { it.collector }.map { (id, rows) ->
+            FixedCollector(id, CollectorResult(id, CollectorResult.Status.OK, rows))
+        }
+        val subject = engine(*probes.toTypedArray())
+        return try { subject.scan(input) } finally { subject.shutdown() }
+    }
+
+    @Test fun installationEvidenceCannotScoreOrConfirmAnotherDomain() {
+        val apps = listOf(
+            finding("app.magisk", Confidence.B, "magisk").copy(collector = CollectorId.C5_APP_FINGERPRINT),
+            finding("app.ksu", Confidence.B, "ksu").copy(collector = CollectorId.C5_APP_FINGERPRINT),
+            finding("path.hma.test", Confidence.C, "hma", Finding.Category.ANTI_DETECT_PRESENT)
+                .copy(collector = CollectorId.C1_PATH, raw = mapOf("path" to "/data/data/org.example.tool")),
+            finding("screenshare.remote_desktop.demo", Confidence.B, "demo", Finding.Category.REMOTE_CONTROL)
+                .copy(collector = CollectorId.C12_SCREEN_SHARE),
+        )
+        val result = replay(*apps.toTypedArray())
+        assertEquals(apps, result.findings)
+        assertEquals(apps.map { it.ruleId }, result.verdict.evidenceVector)
+        assertEquals(0, result.verdict.riskScore)
+        assertFalse2(result.verdict.conclusive || result.verdict.antiDetectPresent)
+        assertTrue(result.verdict.frameworkScores.isEmpty() && result.verdict.categories.isEmpty())
     }
 
     @Test

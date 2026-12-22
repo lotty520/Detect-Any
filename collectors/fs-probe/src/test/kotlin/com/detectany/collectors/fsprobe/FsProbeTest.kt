@@ -142,6 +142,57 @@ class FsProbeTest {
 
     // ---- C2 mountinfo ----
 
+    // FR-001: replay the observed read-only lower chains, independent of the device model.
+    private val vendorOverlays = listOf(
+        "/system/app" to "/mnt/vendor/mi_ext/system/app/:/product/pangu/system/app/:/system/app",
+        "/system/priv-app" to "/mnt/vendor/mi_ext/system/priv-app/:/product/pangu/system/priv-app/:/system/priv-app",
+        "/system/framework" to "/product/pangu/system/framework/:/system/framework",
+        "/system/etc/sysconfig" to "/mnt/vendor/mi_ext/system/etc/sysconfig/:/system/etc/sysconfig",
+        "/system/etc/permissions" to "/mnt/vendor/mi_ext/system/etc/permissions/:/product/pangu/system/etc/permissions/:/system/etc/permissions",
+        "/system_ext/etc/permissions" to "/mnt/vendor/mi_ext/system_ext/etc/permissions:/system_ext/etc/permissions",
+    ).mapIndexed { i, (target, layers) ->
+        "${50 + i} 30 0:60 / $target ro,relatime - overlay overlay ro,seclabel,lowerdir=$layers"
+    }
+
+    @Test fun stockSystemOverlaysKeepMountCountWithoutFindings() {
+        val result = MountCollector(
+            mountInfoReader = { vendorOverlays }, filesystemsReader = { emptyList() },
+            deviceModel = { "unspecified" }, statSampler = { null }, baselineLookup = { null },
+        ).collect(input)
+        assertEquals(CollectorResult.Status.OK, result.status)
+        assertEquals("6", result.meta["mounts"])
+        assertEquals(emptyList(), result.findings)
+    }
+
+    @Test fun stockOverlayExceptionRequiresExactReadOnlyLayout() {
+        val row = vendorOverlays.first()
+        fun analyze(other: String) = MountAnalyzer().analyze(
+            MountInfoParser.parse(listOf(row, other)), overlaySources = mapOf("APatch" to "apatch"),
+        ).single()
+        for (other in listOf(
+            row.replace(" / /system/app ", " /sub /system/app "),
+            row.replace("/system/app", "/system/other"),
+            row.replace("ro,relatime", "rw,relatime"),
+            row.replace("ro,seclabel", "rw,seclabel"),
+            row.replace("overlay overlay", "overlay unknown"),
+            row.replace("mi_ext", "mi_ext_other"),
+            row.replace("lowerdir=", "lowerdir=/unrecognized:"),
+            row.replace("/product/pangu/system/app/:", ""),
+            row.substringBefore("lowerdir="),
+            row + ":/system/other",
+            row + ",lowerdir=/other",
+            row + ",upperdir=/data/local/tmp",
+            row + ",workdir=/data/local/tmp",
+        )) assertEquals(Confidence.C, analyze(other).confidence, other)
+        val provider = analyze(row.replace("overlay overlay", "overlay APatch"))
+        assertEquals("apatch", provider.framework)
+        assertEquals(Confidence.C, provider.confidence)
+        val module = analyze(row + ",upperdir=/data/adb/modules/demo")
+        assertEquals(Confidence.B, module.confidence)
+        assertEquals(provider.ruleId, module.ruleId)
+        assertEquals("mount.overlay.2084400048", module.ruleId)
+    }
+
     private val etcOverlay = "393 40 0:40 / /system/etc rw - overlay APatch " +
         "ro,lowerdir=/mnt/staging/reqable-magisk/system/etc:/system/etc"
 

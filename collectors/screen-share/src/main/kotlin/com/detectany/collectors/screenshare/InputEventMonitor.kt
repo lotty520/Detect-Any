@@ -1,99 +1,135 @@
 package com.detectany.collectors.screenshare
 
+import android.os.Build
+import android.os.SystemClock
 import android.view.MotionEvent
 
-/**
- * Track input timing and event flags. Legitimate accessibility tools can generate synthetic input.
- */
+/** Only copy scalar observations. MotionEvent is recycled after dispatch. */
 object InputEventMonitor {
+    private val window = TouchWindow()
 
-    private const val WINDOW_SIZE = 200
-    private const val WINDOW_MS = 60_000L
-
-    private data class Window(
-        val total: Int = 0,
-        val accessibilityInjected: Int = 0,
-        val virtualDevice: Int = 0,
-        val syntheticId: Int = 0,
-        val downTimestamps: LongArray = longArrayOf(),
-    )
-
-    @Volatile
-    private var window: Window = Window()
-
-    /** Called from the activity on the main thread. */
     fun onMotionEvent(event: MotionEvent) {
-        val w = window
-        // Use the flag value to support older SDKs.
-        val injected = runCatching { (event.flags and 0x40000000) != 0 }.getOrDefault(false)
-        val virtual = runCatching { event.device?.isVirtual == true }.getOrDefault(false)
-        val synthetic = event.deviceId == 0
-        val downs = if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            w.downTimestamps + event.eventTime
-        } else {
-            w.downTimestamps
-        }
-        window = w.copy(
-            total = w.total + 1,
-            accessibilityInjected = w.accessibilityInjected + if (injected) 1 else 0,
-            virtualDevice = w.virtualDevice + if (virtual) 1 else 0,
-            syntheticId = w.syntheticId + if (synthetic) 1 else 0,
-            downTimestamps = downs,
+        window.record(
+            event.eventTime, event.downTime, event.actionMasked == MotionEvent.ACTION_DOWN,
+            event.flags, Build.VERSION.SDK_INT,
+            virtual = runCatching { event.device?.isVirtual == true }.getOrDefault(false),
+            synthetic = event.deviceId == 0,
         )
-        trim()
     }
 
-    private fun trim() {
-        val w = window
-        if (w.total > WINDOW_SIZE || (w.downTimestamps.size > 2 &&
-                w.downTimestamps.last() - w.downTimestamps.first() > WINDOW_MS)
-        ) {
-            window = w.copy(
-                total = (w.total / 2).coerceAtLeast(1),
-                accessibilityInjected = w.accessibilityInjected / 2,
-                virtualDevice = w.virtualDevice / 2,
-                syntheticId = w.syntheticId / 2,
-                downTimestamps = w.downTimestamps.copyOfRange(w.downTimestamps.size / 2, w.downTimestamps.size),
-            )
-        }
-    }
-
-    /** Snapshot consumed by C12. */
     data class Snapshot(
         val total: Int,
         val accessibilityRatio: Float,
         val virtualRatio: Float,
         val syntheticRatio: Float,
-        /** Variation of intervals between ACTION_DOWN events. Report as metadata only. */
         val downIntervalCv: Float?,
+        val directEvents: Int,
+        val partialEvents: Int,
+        val gestures: Int,
+        val directGestures: Int,
+        val partialGestures: Int,
+        val directDurationMs: Long,
+        val partialDurationMs: Long,
     )
 
-    fun snapshot(): Snapshot {
-        val w = window
-        val cv = if (w.downTimestamps.size >= 8) {
-            val gaps = ArrayList<Float>(w.downTimestamps.size - 1)
-            for (i in 1 until w.downTimestamps.size) gaps.add((w.downTimestamps[i] - w.downTimestamps[i - 1]).toFloat())
-            var mean = 0.0
-            for (g in gaps) mean += g
-            mean /= gaps.size
+    fun snapshot(): Snapshot = window.snapshot(SystemClock.uptimeMillis())
+
+    fun reset() = window.reset()
+}
+
+internal class TouchWindow {
+    private enum class Obscuration { NONE, DIRECT, PARTIAL }
+
+    private companion object {
+        const val MAX_EVENTS = 200
+        const val MAX_AGE_MS = 60_000L
+    }
+
+    private data class Sample(
+        val time: Long,
+        val downTime: Long,
+        val down: Boolean,
+        val accessibility: Boolean,
+        val virtual: Boolean,
+        val synthetic: Boolean,
+        val obscuration: Obscuration,
+    )
+
+    private val samples = ArrayDeque<Sample>(MAX_EVENTS)
+
+    @Synchronized
+    fun record(
+        time: Long, downTime: Long, down: Boolean, flags: Int, sdk: Int,
+        virtual: Boolean, synthetic: Boolean,
+    ) {
+        val obscuration = when {
+            flags and MotionEvent.FLAG_WINDOW_IS_OBSCURED != 0 -> Obscuration.DIRECT
+            sdk >= 29 && flags and MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED != 0 -> Obscuration.PARTIAL
+            else -> Obscuration.NONE
+        }
+        // AOSP IInputConstants.INPUT_EVENT_FLAG_IS_ACCESSIBILITY_EVENT is hidden.
+        // 0x40000000 targets accessibility focus and says nothing about event origin.
+        if (samples.size == MAX_EVENTS) samples.removeFirst()
+        samples.addLast(Sample(time, downTime, down, flags and 0x800 != 0, virtual, synthetic, obscuration))
+    }
+
+    fun snapshot(now: Long): InputEventMonitor.Snapshot {
+        val events = synchronized(this) { samples.filter { now - it.time in 0L..MAX_AGE_MS } }
+        val direct = Observations()
+        val partial = Observations()
+        var gestures = 0
+        for ((index, event) in events.withIndex()) {
+            val previous = events.getOrNull(index - 1)
+            // A sliding window can begin partway through a gesture.
+            val start = previous == null || event.down || event.downTime != previous.downTime
+            if (start) gestures++
+            val observed = when (event.obscuration) {
+                Obscuration.DIRECT -> direct
+                Obscuration.PARTIAL -> partial
+                Obscuration.NONE -> continue
+            }
+            observed.events++
+            if (observed.lastGesture != gestures) {
+                observed.gestures++
+                observed.lastGesture = gestures
+            }
+            if (!start && previous != null && previous.obscuration == event.obscuration) {
+                observed.durationMs += (event.time - previous.time).coerceAtLeast(0)
+            }
+        }
+        fun ratio(count: Int) = count.toFloat() / events.size.coerceAtLeast(1)
+        val downs = events.filter { it.down }.map { it.time }
+        val cv = if (downs.size >= 8) {
+            val gaps = downs.zipWithNext { a, b -> (b - a).toDouble() }
+            val mean = gaps.average()
             if (mean > 0) {
-                var varr = 0.0
-                for (g in gaps) varr += (g - mean) * (g - mean)
-                varr /= gaps.size
-                kotlin.math.sqrt(varr).toFloat() / mean.toFloat()
+                val variance = gaps.sumOf { (it - mean) * (it - mean) } / gaps.size
+                (kotlin.math.sqrt(variance) / mean).toFloat()
             } else null
         } else null
-        return Snapshot(
-            total = w.total,
-            accessibilityRatio = if (w.total > 0) w.accessibilityInjected.toFloat() / w.total else 0f,
-            virtualRatio = if (w.total > 0) w.virtualDevice.toFloat() / w.total else 0f,
-            syntheticRatio = if (w.total > 0) w.syntheticId.toFloat() / w.total else 0f,
+        return InputEventMonitor.Snapshot(
+            total = events.size,
+            accessibilityRatio = ratio(events.count { it.accessibility }),
+            virtualRatio = ratio(events.count { it.virtual }),
+            syntheticRatio = ratio(events.count { it.synthetic }),
             downIntervalCv = cv,
+            directEvents = direct.events,
+            partialEvents = partial.events,
+            gestures = gestures,
+            directGestures = direct.gestures,
+            partialGestures = partial.gestures,
+            directDurationMs = direct.durationMs,
+            partialDurationMs = partial.durationMs,
         )
     }
 
-    /** Reset state for tests. */
-    fun reset() {
-        window = Window()
+    private class Observations {
+        var events = 0
+        var gestures = 0
+        var lastGesture = 0
+        var durationMs = 0L
     }
+
+    @Synchronized
+    fun reset() = samples.clear()
 }

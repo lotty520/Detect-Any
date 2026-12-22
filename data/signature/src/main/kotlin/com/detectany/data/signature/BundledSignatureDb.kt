@@ -86,7 +86,7 @@ object BundledSignatureDb {
 
     private val JSON_TEXT = """
     {
-      "version": 23,
+      "version": 24,
       "overlaySources": {"APatch": "apatch"},
       "systemCas": [
         {"framework": "reqable", "commonName": "Reqable CA", "organization": "Reqable, LLC", "organizationalUnit": "https://reqable.com/"},
@@ -129,39 +129,7 @@ object BundledSignatureDb {
         {"id": "path.frida.server", "path": "/data/local/tmp/frida-server", "framework": "frida", "confidence": "B", "category": "INSTRUMENTATION"},
         {"id": "path.frida.hkuda", "path": "/data/local/tmp/hluda-server", "framework": "frida", "confidence": "B", "category": "INSTRUMENTATION"},
         {"id": "path.frida.florida", "path": "/data/local/tmp/florida-server", "framework": "frida", "confidence": "B", "category": "INSTRUMENTATION"},
-        {"id": "path.frida.gadget", "path": "/data/local/tmp/frida-gadget.so", "framework": "frida", "confidence": "B", "category": "INSTRUMENTATION"},
-        {"id": "path.hma.datadir", "path": "/data/data/com.tsng.hidemyapplist", "framework": "hma", "confidence": "C", "category": "ANTI_DETECT_PRESENT"}
-      ],
-      "apps": [
-        {"id": "app.magisk", "packageNames": ["com.topjohnwu.magisk"], "dexStrings": ["libmagisk", "magiskinit", "magiskpolicy"], "framework": "magisk", "confidence": "B", "category": "ROOT_USERSPACE"},
-        {"id": "app.magiskdelta", "packageNames": ["io.github.huskydg.magisk"], "dexStrings": ["huskydg", "Magisk"], "framework": "magisk", "confidence": "B", "category": "ROOT_USERSPACE"},
-        {"id": "app.ksu", "packageNames": ["me.weishu.kernelsu", "me.weishu.kernelsu.pr"], "dexStrings": ["ksu_driver", "KernelSU"], "framework": "ksu", "confidence": "B", "category": "ROOT_KERNEL"},
-        {"id": "app.ksunext", "packageNames": ["com.rifsxd.ksunext"], "dexStrings": ["rifsxd", "KernelSU"], "framework": "ksunext", "confidence": "B", "category": "ROOT_KERNEL"},
-        {"id": "app.sukisu", "packageNames": ["com.sukisu.ultra", "io.sukisu.ultra", "com.sukisu.zako"], "dexStrings": ["sukisu", "KernelSU"], "framework": "sukisu", "confidence": "B", "category": "ROOT_KERNEL"},
-        {"id": "app.apatch", "packageNames": ["me.bmax.apatch"], "dexStrings": ["superkey", "KernelPatch"], "framework": "apatch", "confidence": "B", "category": "ROOT_KERNEL"},
-        {"id": "app.lspatch", "packageNames": ["org.lsposed.lspatch"], "dexStrings": ["LSPatch", "metaloader"], "framework": "lspatch", "confidence": "B", "category": "REPACKAGED"},
-        {"id": "app.trustmealready", "packageNames": ["mfsx.xposed.trustmealready", "io.github.vvb2060.trustmealready"], "dexStrings": [], "framework": "trustmealready", "confidence": "C", "category": "HOOK"},
-        {"id": "app.zygiskdetect", "packageNames": ["com.example.zygiskdetect"], "dexStrings": ["zygisk", "ZygiskDetect"], "framework": "zygiskdetect", "confidence": "B", "category": "ZYGISK"},
-        {"id": "app.vector", "packageNames": ["org.lsposed.vector"], "dexStrings": ["Vector", "lsposed"], "framework": "vector", "confidence": "B", "category": "HOOK"},
-        {"id": "app.neozygisk", "packageNames": ["moe.neozygisk"], "dexStrings": ["NeoZygisk", "zygiskd"], "framework": "neozygisk", "confidence": "B", "category": "ZYGISK"},
-        {"id": "app.nyazygisk", "packageNames": ["nk.be.nyazygisk"], "dexStrings": ["NyaZygisk", "zygiskd"], "framework": "nyazygisk", "confidence": "B", "category": "ZYGISK"},
-        {"id": "app.fakegps", "packageNames": ["com.lexa.fakegps", "com.theappninjas.fakegpsjoystick", "com.theappninjas.gpsjoystick"], "dexStrings": [], "framework": "fakegps", "confidence": "C", "category": "GPS_SPOOF"},
-        {"id": "app.fakecamera", "packageNames": ["com.droidrooter.virtualcamera", "com.adriangl.pict2cam"], "dexStrings": [], "framework": "fakecamera", "confidence": "C", "category": "CAMERA_SPOOF"},
-        {"id": "app.deviceidchanger", "packageNames": ["com.aksym.androiddeviceidchanger"], "dexStrings": [], "framework": "deviceidchanger", "confidence": "C", "category": "DEVICE_SPOOF"},
-        {"id": "app.virtualnet", "packageNames": ["com.droidrooter.virtualnet"], "dexStrings": [], "framework": "virtualnet", "confidence": "C", "category": "DEVICE_SPOOF"},
-        {"id": "app.appenv", "packageNames": ["com.sollyu.xposed.hook.model", "com.variable.apkhook"], "dexStrings": [], "framework": "appenv", "confidence": "C", "category": "DEVICE_SPOOF"},
-        {"id": "app.screenrecorder", "packageNames": ["com.hecorat.screenrecorder.free", "com.hecorat.screenrecorder.premium", "com.du.screenrecorder", "videoeditor.videorecorder.screenrecorder", "videoeditor.videorecorder.screenrecorder.lite"], "dexStrings": [], "framework": "screenrecorder", "confidence": "C", "category": "SCREEN_SHARE"},
-        {"id": "app.appium", "packageNames": ["io.appium.uiautomator2.server", "io.appium.uiautomator2.server.test", "io.appium.settings"], "dexStrings": ["appium", "uiautomator2"], "framework": "appium", "confidence": "B", "category": "AUTOMATION"},
-        {"id": "app.test_orchestrator", "packageNames": ["androidx.test.orchestrator"], "dexStrings": [], "framework": "androidx_test", "confidence": "C", "category": "AUTOMATION"},
-        {"id": "app.hma", "packageNames": ["com.tsng.hidemyapplist"], "dexStrings": ["hidemyapplist"], "framework": "hma", "confidence": "B", "category": "ANTI_DETECT_PRESENT"},
-        {"id": "app.lsposed_manager", "packageNames": ["org.lsposed.manager"], "dexStrings": ["LSPosed"], "framework": "lsposed", "confidence": "C", "category": "HOOK"},
-        {"id": "app.dual_space", "packageNames": ["com.excelliance.dualizer"], "dexStrings": ["dualizer"], "framework": "dual_space", "confidence": "C", "category": "VIRTUAL_ENV"},
-        {"id": "app.parallel_space", "packageNames": ["com.lbe.parallel.intl", "com.lbe.parallel"], "dexStrings": [], "framework": "parallel_space", "confidence": "C", "category": "VIRTUAL_ENV"},
-        {"id": "app.vmos", "packageNames": ["com.vmos.pro", "com.vmos.google", "com.vmos.glb"], "dexStrings": ["vmos"], "framework": "vmos", "confidence": "C", "category": "VIRTUAL_ENV"},
-        {"id": "app.x8_sandbox", "packageNames": ["com.x8zs.sandbox"], "dexStrings": ["x8zs"], "framework": "x8_sandbox", "confidence": "C", "category": "VIRTUAL_ENV"},
-        {"id": "app.vphoneos", "packageNames": ["com.vphonegaga.titan", "com.yoyo.snake.rush"], "dexStrings": ["vphonegaga"], "framework": "vphoneos", "confidence": "C", "category": "VIRTUAL_ENV"},
-        {"id": "app.f1_vm", "packageNames": ["com.f1player"], "dexStrings": [], "framework": "f1_vm", "confidence": "C", "category": "VIRTUAL_ENV"},
-        {"id": "app.virtual_master", "packageNames": ["com.clone.android.dual.space"], "dexStrings": [], "framework": "virtual_master", "confidence": "C", "category": "VIRTUAL_ENV"}
+        {"id": "path.frida.gadget", "path": "/data/local/tmp/frida-gadget.so", "framework": "frida", "confidence": "B", "category": "INSTRUMENTATION"}
       ],
       "sockets": [
         {"id": "sock.ksud", "name": "ksud", "framework": "ksu", "confidence": "C", "category": "ROOT_KERNEL"},

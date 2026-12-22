@@ -35,6 +35,8 @@ import androidx.compose.ui.unit.sp
 import com.detectany.app.R
 import com.detectany.core.engine.ScanCoverage
 import com.detectany.feature.report.ReportModel
+import com.detectany.feature.report.RiskRating
+import com.detectany.feature.report.RiskSummary
 import com.detectany.app.ui.theme.LocalSeverityColors
 import com.detectany.app.ui.theme.MonoEmphasis
 import com.detectany.app.ui.theme.SeverityColors
@@ -43,23 +45,17 @@ import com.detectany.app.ui.theme.SeverityColors
 @Composable
 fun severityColors(): SeverityColors = LocalSeverityColors.current
 
-/** Map risk score bands to severity colors. */
+/** Use the same rating as the exported report, including insufficient coverage. */
 @Composable
-fun scoreColor(score: Int): Color = with(severityColors()) {
-    when {
-        score >= 70 -> critical
-        score >= 40 -> warning
-        else -> clean
+fun ScoreGauge(summary: RiskSummary, partial: Boolean, modifier: Modifier = Modifier) {
+    val animated by animateIntAsState(summary.score, animationSpec = tween(700), label = "score")
+    val sev = severityColors()
+    val (color, rating) = when (summary.rating) {
+        RiskRating.HIGH -> sev.critical to R.string.risk_high
+        RiskRating.MEDIUM -> sev.warning to R.string.risk_medium
+        RiskRating.LOW -> sev.clean to R.string.risk_low
+        RiskRating.INSUFFICIENT -> sev.warning to R.string.risk_insufficient
     }
-}
-
-/**
- * Draw the score inside a round-ended progress arc.
- */
-@Composable
-fun ScoreGauge(score: Int, conclusive: Boolean, partial: Boolean, modifier: Modifier = Modifier) {
-    val animated by animateIntAsState(score, animationSpec = tween(700), label = "score")
-    val color = if (partial && score < 40) severityColors().warning else scoreColor(score)
     val track = MaterialTheme.colorScheme.surfaceVariant
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -98,7 +94,7 @@ fun ScoreGauge(score: Int, conclusive: Boolean, partial: Boolean, modifier: Modi
                         color = color,
                     )
                     Text(
-                        stringResource(R.string.risk_score),
+                        stringResource(rating),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -106,7 +102,7 @@ fun ScoreGauge(score: Int, conclusive: Boolean, partial: Boolean, modifier: Modi
             }
         }
         Spacer(Modifier.height(10.dp))
-        VerdictBadge(conclusive, partial)
+        VerdictBadge(summary.conclusive, partial)
     }
 }
 

@@ -11,6 +11,8 @@ import com.detectany.feature.report.ReportModel
  */
 
 internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
+    "overlay.touch_obscured" -> "Obscured touch events"
+    "input.accessibility_ratio" -> "Accessibility event ratio"
     "path.hybridmount.module_dir" -> "Kernel module directory"
     "network.vpn_active" -> "VPN active"
     "network.vpn_owner" -> "Always-on VPN configured"
@@ -34,9 +36,12 @@ internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
             else -> type
         }
     }
-    else -> if (ruleId.startsWith("mount.overlay.") && raw["source"] != null) {
-        "${raw["source"]} mount source"
-    } else ruleId.substringAfterLast('.')
+    else -> when {
+        ruleId.startsWith("mount.overlay.") && raw["source"] != null -> "${raw["source"]} mount source"
+        ruleId.startsWith("automation.") && raw["component"] != null ->
+            raw.getValue("component").substringAfterLast('.')
+        else -> ruleId.substringAfterLast('.')
+    }
 }
 
 // Threat groups.
@@ -115,7 +120,6 @@ private val CATEGORY_FALLBACK = mapOf(
     "EMULATOR" to "Emulator",
     "NETWORK_MITM" to "Network & Trust Settings",
     "AUTOMATION" to "Automation Tools",
-    "SPEED_HACK" to "Speed Hack",
     "OVERLAY_INJECTION" to "Overlay Injection",
 )
 
@@ -130,6 +134,10 @@ data class ThreatGroup(
 
 /** Keep the score key for navigation while describing only the evidence actually present. */
 private fun evidenceMeta(key: String, findings: List<ReportModel.FindingView>): ThreatMeta? {
+    if (findings.isNotEmpty() && findings.all { it.ruleId == "overlay.touch_obscured" }) {
+        return ThreatMeta(key, "Touch obscuration", "A window covered part of this app during touch input.",
+            Finding.Category.OVERLAY_INJECTION)
+    }
     val meta = THREATS[key] ?: return null
     return when {
         key == "apatch" && findings.any { it.ruleId.startsWith("mount.overlay.") && it.raw["source"] != null } &&
@@ -141,6 +149,31 @@ private fun evidenceMeta(key: String, findings: List<ReportModel.FindingView>): 
             meta.copy(name = "Zygisk signal", desc = "Strong Zygisk family indicator. This shared property cannot identify Zygisk Next on its own.")
         else -> meta
     }
+}
+
+internal const val APP_LIST_GROUP = "APP_LIST"
+
+/** Filter existing references without losing equal observations or renumbering the report. */
+internal fun ReportModel.evidenceGroups(filter: String? = null, focus: String? = null): List<ThreatGroup> {
+    fun group(key: String, title: String, indices: List<Int>): ThreatGroup? {
+        val rows = indices.map { findings[it] }.filter { filter == null || it.confidenceLabel == filter }
+        if (rows.isEmpty()) return null
+        val description = if (key == APP_LIST_GROUP) {
+            "Local package matches only. Excluded from the score and verdict."
+        } else {
+            val frameworks = rows.map { it.framework }.distinct()
+            val common = frameworks.singleOrNull()?.let { evidenceMeta(it, rows) }
+            common?.let { "${it.name} · ${it.desc}" }.orEmpty()
+        }
+        return ThreatGroup(key, title, description, Finding.Category.valueOf(rows.first().category),
+            rows, CONF_RANKS[rows.minOf { confRank(it.confidenceLabel) }])
+    }
+    return buildList {
+        for (type in riskTypes) {
+            group(type.code, "${type.code} · ${type.name}", type.evidenceIndices)?.let { add(it) }
+        }
+        group(APP_LIST_GROUP, "App list · unscored", appListEvidence)?.let { add(it) }
+    }.sortedByDescending { it.key == focus }
 }
 
 /** Group threats with the strongest evidence first. */
@@ -179,8 +212,8 @@ enum class CapabilityDomain(val title: String, val desc: String, val members: Li
     KERNEL("Kernel Interface Behavior", "supercall probes, SELinux errno semantics, triple-path diff", listOf(CollectorId.C8_BEHAVIOR)),
     INSTRUMENTATION("Instrumentation Detection", "Frida defenses: strings / D-Bus protocol / RWX pages", listOf(CollectorId.C9_INSTRUMENTATION)),
     VIRTUAL_ENV("Virtual Environment", "4-dimension emulator cross: props/hardware/sensors/GL", listOf(CollectorId.C10_VIRTUAL_ENV)),
-    BEHAVIORAL("Behavioral Anomalies", "VPN/proxy/accessibility automation/clock consistency", listOf(CollectorId.C11_BEHAVIORAL)),
-    SCREEN_SHARE("Screen Share Detection", "scrcpy sockets/HID, ADB session, remote desktop, overlay", listOf(CollectorId.C12_SCREEN_SHARE)),
+    BEHAVIORAL("Behavioral Anomalies", "VPN/proxy/accessibility automation/battery", listOf(CollectorId.C11_BEHAVIORAL)),
+    SCREEN_SHARE("Screen Share Detection", "scrcpy sockets/HID, virtual displays, remote desktop, touch obscuration", listOf(CollectorId.C12_SCREEN_SHARE)),
 }
 
 /** Short collector names for evidence and capability rows. */

@@ -25,6 +25,31 @@ import kotlin.test.assertTrue
 /** Compare evidence across display, export and import paths. */
 class ReportTest {
 
+    @Test fun debuggingMetadataAddsNoThreatOrRiskPoints() {
+        val screen = object : Collector {
+            override val id = CollectorId.C12_SCREEN_SHARE
+            override fun collect(input: ScanInput) = CollectorResult(
+                id, CollectorResult.Status.OK, meta = mapOf("adbEnabled" to "true"),
+            )
+        }
+        val engine = DetectionEngine(listOf(screen), RulesEngine(BundledRuleSet.ruleSet))
+        try {
+            val report = engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+            assertEquals("true", report.collectorResults.single().meta["adbEnabled"])
+            assertEquals(0, report.verdict.riskScore)
+            assertEquals(false, report.verdict.conclusive)
+            assertTrue(report.verdict.frameworkScores.isEmpty())
+            assertTrue(report.verdict.categories.isEmpty())
+            assertTrue(ReportPresenter.present(report).findings.isEmpty())
+            assertTrue(ReportPresenter.present(report).riskTypes.isEmpty())
+            val json = Json.parseToJsonElement(ReportExporter.export(report)).jsonObject
+            assertTrue(json.getValue("findings").jsonArray.isEmpty())
+            assertTrue(json.getValue("evidenceVector").jsonArray.isEmpty())
+        } finally {
+            engine.shutdown()
+        }
+    }
+
     @Test fun networkContextIsLocalToThisScanAndNeverScoresAgain() {
         val mount = CollectorId.C2_MOUNT
         val network = CollectorId.C11_BEHAVIORAL
@@ -169,7 +194,7 @@ class ReportTest {
         val json = ReportExporter.export(report)
         assertTrue("/private/secret" !in json && "unixGate" !in json)
         val obj = Json.parseToJsonElement(json).jsonObject
-        assertEquals(2, obj.getValue("schemaVersion").jsonPrimitive.int)
+        assertEquals(3, obj.getValue("schemaVersion").jsonPrimitive.int)
         val coverage = obj.getValue("coverage").jsonObject
         assertEquals(setOf("state", "planValid", "collectors"), coverage.keys)
         assertEquals("INCOMPLETE", coverage.getValue("state").jsonPrimitive.content)
@@ -182,7 +207,18 @@ class ReportTest {
             assertEquals(row.status.name, fields.getValue("status").jsonPrimitive.content)
             assertEquals(row.reason.name, fields.getValue("reason").jsonPrimitive.content)
         }
-        val legacy = obj - "coverage" - "schemaVersion"
+        val v2 = obj - "summary" - "riskTypes" - "appListEvidence" - "schemaVersion"
+        val prior = Json.decodeFromJsonElement(ReportExporter.ExportedReport.serializer(), JsonObject(
+            v2 + ("schemaVersion" to JsonPrimitive(2)) + ("findings" to JsonArray(
+                obj.getValue("findings").jsonArray.map { JsonObject(it.jsonObject - "source") }
+            ))
+        ))
+        assertNull(prior.summary)
+        assertNull(prior.riskTypes)
+        assertNull(prior.appListEvidence)
+        assertTrue(prior.findings.all { it.source == null })
+        assertEquals("INCOMPLETE", prior.coverage?.state)
+        val legacy = v2 - "coverage"
         for (sample in listOf(legacy, legacy + ("schemaVersion" to JsonPrimitive(1)))) {
             val old = Json.decodeFromJsonElement(ReportExporter.ExportedReport.serializer(), JsonObject(sample))
             assertEquals(1, old.schemaVersion)

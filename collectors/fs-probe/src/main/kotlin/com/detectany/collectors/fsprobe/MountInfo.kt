@@ -64,6 +64,20 @@ private val MODULE_DIRECTORY = Regex("/data/adb/modules/[A-Za-z0-9_][A-Za-z0-9._
 private val ART_COMPILERS = listOf("dex2oat", "dex2oat32", "dex2oat64")
     .associateBy { "/apex/com.android.art/bin/$it" }
 
+/** Match only verified read-only vendor layouts. Extra layers or options retain normal scoring. */
+private fun MountEntry.isStockSystemOverlay(): Boolean {
+    if (source != "overlay" || root != "/" || mountOpts != listOf("ro", "relatime")) return false
+    val layers = when (mountPoint) {
+        "/system/app", "/system/priv-app", "/system/etc/permissions" ->
+            "/mnt/vendor/mi_ext$mountPoint/:/product/pangu$mountPoint/:$mountPoint"
+        "/system/framework" -> "/product/pangu$mountPoint/:$mountPoint"
+        "/system/etc/sysconfig" -> "/mnt/vendor/mi_ext$mountPoint/:$mountPoint"
+        "/system_ext/etc/permissions" -> "/mnt/vendor/mi_ext$mountPoint:$mountPoint"
+        else -> return false
+    }
+    return superOpts == listOf("ro", "seclabel", "lowerdir=$layers")
+}
+
 /** Check mount patterns and compare device numbers with model baselines. */
 class MountAnalyzer(
     private val baselineMountCount: Int? = null,
@@ -124,7 +138,8 @@ class MountAnalyzer(
             val moduleOverlay = e.superOpts.any { it.contains("/data/adb") }
             val oemStock = provider == null && !moduleOverlay && (
                 e.mountPoint == "/product" || e.mountPoint.startsWith("/product/") ||
-                    e.mountPoint == "/oem" || e.mountPoint.startsWith("/oem/")
+                    e.mountPoint == "/oem" || e.mountPoint.startsWith("/oem/") ||
+                    e.isStockSystemOverlay()
                 )
             if (oemStock) return@forEach
             val evidence = buildMap {

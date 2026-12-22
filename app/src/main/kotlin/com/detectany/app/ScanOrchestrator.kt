@@ -2,6 +2,7 @@ package com.detectany.app
 
 import android.content.Context
 import com.detectany.collectors.appfp.AppFingerprintCollector
+import com.detectany.collectors.behaviorcheck.AccessibilityPolicy
 import com.detectany.collectors.behavior.BehaviorCollector
 import com.detectany.collectors.codeintegrity.CodeIntegrityCollector
 import com.detectany.collectors.endpoints.EndpointCollector
@@ -17,6 +18,7 @@ import com.detectany.core.model.ScanTier
 import com.detectany.core.rules.BundledRuleSet
 import com.detectany.core.rules.RulesEngine
 import com.detectany.data.signature.BundledSignatureDb
+import com.detectany.data.signature.LocalAppLists
 import com.detectany.data.signature.OnlineChannel
 import com.detectany.data.signature.SignatureStore
 import com.detectany.data.signature.SignedUpdateStore
@@ -49,6 +51,11 @@ class ScanOrchestrator(context: Context) {
     }
 
     private val appContext = context.applicationContext
+    private val localLists = if (BuildConfig.DEBUG &&
+        appContext.assets.list("")?.contains("risk-apps.json") == true
+    ) {
+        appContext.assets.open("risk-apps.json").bufferedReader().use { LocalAppLists.parse(it.readText()) }
+    } else LocalAppLists.EMPTY
 
     /**
      * Start from bundled data and enable signed updates only with a configured trust key.
@@ -225,7 +232,7 @@ class ScanOrchestrator(context: Context) {
 
     private fun buildCollectors(): List<Collector> {
         val db = signatureStore.current()
-        val entries = BundledSignatureDb.toEntries(db)
+        val entries = localLists.collectorEntries(db)
         val caProfiles = db.systemCas.takeIf { it.isNotEmpty() }?.let { SystemCaProfiles(it)::match }
         return listOf(
             PathProbeCollector(paths = entries.paths),
@@ -244,8 +251,11 @@ class ScanOrchestrator(context: Context) {
             BehaviorCollector(BundledSignatureDb.toSupercallSpecs(db)),
             com.detectany.collectors.instrumentprobe.InstrumentProbeCollector(),
             com.detectany.collectors.virtualenv.VirtualEnvCollector(appContext),
-            com.detectany.collectors.behaviorcheck.BehaviorCheckCollector(appContext),
-            com.detectany.collectors.screenshare.ScreenShareCollector(appContext),
+            com.detectany.collectors.behaviorcheck.BehaviorCheckCollector(
+                appContext,
+                AccessibilityPolicy(localLists.automationPackages, localLists.componentMarkers, localLists.accessibilityAllowlist),
+            ),
+            com.detectany.collectors.screenshare.ScreenShareCollector(appContext, localLists.remoteDesktop),
         )
     }
 

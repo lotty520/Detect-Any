@@ -113,7 +113,6 @@ val categoryLabel: (String) -> String = {
         "EMULATOR" -> "Emulator"
         "NETWORK_MITM" -> "Network & Trust Settings"
         "AUTOMATION" -> "Automation"
-        "SPEED_HACK" -> "Speed Hack"
         "GPS_SPOOF" -> "GPS Spoofing"
         "SCREEN_SHARE" -> "Screen Sharing"
         "REMOTE_CONTROL" -> "Remote Control"

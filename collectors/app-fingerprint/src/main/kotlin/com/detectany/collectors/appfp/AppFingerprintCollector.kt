@@ -17,7 +17,7 @@ import java.security.MessageDigest
 class AppFingerprintCollector(
     private val packageQuery: (String) -> PackageHit? = { null },
     private val apkStringProbe: (String, List<String>) -> Set<String> = { _, _ -> emptySet() },
-    private val entries: List<SignatureEntries.AppEntry> = defaultAppEntries(),
+    private val entries: List<SignatureEntries.AppEntry> = emptyList(),
 ) : Collector {
 
     /** Observations for one package. */
@@ -41,7 +41,10 @@ class AppFingerprintCollector(
             AppFingerprintMatcher.match(entry, hit.first, hit.second.certSha256Hex, present)
                 ?.let { findings.add(it) }
         }
-        CollectorResult(collector = id, status = CollectorResult.Status.OK, findings = findings)
+        CollectorResult(
+            collector = id, status = CollectorResult.Status.OK, findings = findings,
+            meta = mapOf("appFingerprints" to if (entries.isEmpty()) "not configured" else entries.size.toString()),
+        )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
     }
@@ -50,7 +53,7 @@ class AppFingerprintCollector(
         /** Production PackageManager adapter with injectable signature entries. */
         fun fromContext(
             context: Context,
-            entries: List<SignatureEntries.AppEntry> = defaultAppEntries(),
+            entries: List<SignatureEntries.AppEntry> = emptyList(),
         ): AppFingerprintCollector {
             val pm = context.packageManager
             val query: (String) -> PackageHit? = { name ->
@@ -173,51 +176,3 @@ object AppFingerprintMatcher {
         )
     }
 }
-
-internal fun defaultAppEntries(): List<SignatureEntries.AppEntry> = listOf(
-    // Magisk 31.1 restored the standard package name.
-    SignatureEntries.AppEntry(
-        id = "app.magisk",
-        packageNames = listOf("com.topjohnwu.magisk"),
-        dexStrings = listOf("com.topjohnwu.magisk", "libmagisk"),
-        framework = "magisk",
-        confidence = Confidence.B,
-        category = Finding.Category.ROOT_USERSPACE,
-    ),
-    // KernelSU package names can vary by build.
-    SignatureEntries.AppEntry(
-        id = "app.ksu",
-        packageNames = listOf("me.weishu.kernelsu", "me.weishu.kernelsu.pr"),
-        dexStrings = listOf("me.weishu.kernelsu", "ksu_driver"),
-        framework = "ksu",
-        confidence = Confidence.B,
-        category = Finding.Category.ROOT_KERNEL,
-    ),
-    // KernelSU-Next variants may require content evidence.
-    SignatureEntries.AppEntry(
-        id = "app.ksunext",
-        packageNames = listOf("com.rifsxd.ksunext"),
-        dexStrings = listOf("com.rifsxd.ksunext", "KernelSU"),
-        framework = "ksunext",
-        confidence = Confidence.B,
-        category = Finding.Category.ROOT_KERNEL,
-    ),
-    // SukiSU variants can retain characteristic library names.
-    SignatureEntries.AppEntry(
-        id = "app.sukisu",
-        packageNames = listOf("com.sukisu.ultra", "io.sukisu.ultra", "com.sukisu.zako"),
-        dexStrings = listOf("sukisu", "KernelSU"),
-        framework = "sukisu",
-        confidence = Confidence.B,
-        category = Finding.Category.ROOT_KERNEL,
-    ),
-    // APatch manager visibility varies.
-    SignatureEntries.AppEntry(
-        id = "app.apatch",
-        packageNames = listOf("me.bmax.apatch"),
-        dexStrings = listOf("me.bmax.apatch", "superkey"),
-        framework = "apatch",
-        confidence = Confidence.B,
-        category = Finding.Category.ROOT_KERNEL,
-    ),
-)

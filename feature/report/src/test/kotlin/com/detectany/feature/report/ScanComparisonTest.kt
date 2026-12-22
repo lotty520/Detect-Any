@@ -72,9 +72,12 @@ class ScanComparisonTest {
         assertEquals<ScanComparison>(Unavailable.UNKNOWN_SOURCE, compare(hit, hit))
     }
 
-    @Test fun frameworksDeduplicateAcrossSources() {
+    @Test fun compareOnlyRiskTypesAcrossSources() {
         val a = report(hits = mapOf(C1_PATH to "kept", C2_MOUNT to "kept", C5_APP_FINGERPRINT to "old"))
         val b = report(hits = mapOf(C2_MOUNT to "kept", C3_PROPERTY to "new"))
-        assertEquals<ScanComparison>(ScanComparison.Delta(b.riskScore - a.riskScore, listOf("new"), listOf("old")), compare(a, b))
+        assertEquals<ScanComparison>(ScanComparison.Delta(b.riskScore - a.riskScore, emptyList(), emptyList()), compare(a, b))
+        val empty = report()
+        assertEquals<ScanComparison>(ScanComparison.Delta(a.riskScore, listOf("R201"), emptyList()), compare(empty, a))
+        assertEquals<ScanComparison>(ScanComparison.Delta(-a.riskScore, emptyList(), listOf("R201")), compare(a, empty))
     }
 }

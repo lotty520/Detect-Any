@@ -32,8 +32,8 @@ sealed interface ScanComparison {
             if (previous.findings.any { it.collector !in sources } || current.findings.any { it.collector !in sources }) {
                 return Unavailable.UNKNOWN_SOURCE
             }
-            val old = previous.findings.mapNotNull { it.framework }.toSet()
-            val now = current.findings.mapNotNull { it.framework }.toSet()
+            val old = previous.riskTypes.map { it.code }.toSet()
+            val now = current.riskTypes.map { it.code }.toSet()
             return Delta(current.riskScore - previous.riskScore, (now - old).toList(), (old - now).toList())
         }
 

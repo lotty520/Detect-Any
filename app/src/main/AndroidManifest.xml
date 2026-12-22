@@ -9,63 +9,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Declare individual visible packages instead of requesting QUERY_ALL_PACKAGES. -->
-    <queries>
-        <package android:name="com.topjohnwu.magisk" />
-        <package android:name="io.github.huskydg.magisk" />
-        <package android:name="me.weishu.kernelsu" />
-        <package android:name="me.weishu.kernelsu.pr" />
-        <package android:name="com.rifsxd.ksunext" />
-        <package android:name="com.sukisu.ultra" />
-        <package android:name="io.sukisu.ultra" />
-        <package android:name="com.sukisu.zako" />
-        <package android:name="me.bmax.apatch" />
-        <package android:name="org.lsposed.lspatch" />
-        <package android:name="mfsx.xposed.trustmealready" />
-        <package android:name="io.github.vvb2060.trustmealready" />
-        <package android:name="com.example.zygiskdetect" />
-        <package android:name="org.lsposed.vector" />
-        <package android:name="moe.neozygisk" />
-        <package android:name="nk.be.nyazygisk" />
-        <!-- Mock location tools. -->
-        <package android:name="com.lexa.fakegps" />
-        <package android:name="com.theappninjas.fakegpsjoystick" />
-        <package android:name="com.theappninjas.gpsjoystick" />
-        <!-- Virtual cameras and device identity tools. -->
-        <package android:name="com.droidrooter.virtualcamera" />
-        <package android:name="com.adriangl.pict2cam" />
-        <package android:name="com.aksym.androiddeviceidchanger" />
-        <package android:name="com.droidrooter.virtualnet" />
-        <package android:name="com.sollyu.xposed.hook.model" />
-        <package android:name="com.variable.apkhook" />
-        <!-- Third-party screen recorders. -->
-        <package android:name="com.hecorat.screenrecorder.free" />
-        <package android:name="com.hecorat.screenrecorder.premium" />
-        <package android:name="com.du.screenrecorder" />
-        <package android:name="videoeditor.videorecorder.screenrecorder" />
-        <package android:name="videoeditor.videorecorder.screenrecorder.lite" />
-        <!-- Automation test frameworks. -->
-        <package android:name="io.appium.uiautomator2.server" />
-        <package android:name="io.appium.uiautomator2.server.test" />
-        <package android:name="io.appium.settings" />
-        <package android:name="androidx.test.orchestrator" />
-        <!-- Package visibility tools and older LSPosed managers. -->
-        <package android:name="com.tsng.hidemyapplist" />
-        <package android:name="org.lsposed.manager" />
-        <!-- Cloning and virtualization packages. -->
-        <package android:name="com.excelliance.dualizer" />
-        <package android:name="com.lbe.parallel.intl" />
-        <package android:name="com.lbe.parallel" />
-        <package android:name="com.vmos.pro" />
-        <package android:name="com.vmos.google" />
-        <package android:name="com.vmos.glb" />
-        <package android:name="com.x8zs.sandbox" />
-        <package android:name="com.vphonegaga.titan" />
-        <package android:name="com.yoyo.snake.rush" />
-        <package android:name="com.f1player" />
-        <package android:name="com.clone.android.dual.space" />
-    </queries>
-
     <application
         android:name=".DetectAnyApp"
         android:allowBackup="false"

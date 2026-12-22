@@ -12,6 +12,10 @@ Before committing a change to a probe, signature or evidence grade, test a clean
 
 ## Run the physical-device checks
 
+The host package check needs Python 3 and a private `local/fp-package-markers.json`. Supply a nonempty JSON array of case-insensitive package substrings, for example `["org.example.fixture"]`. Missing markers or an unavailable package inventory stop certification with exit code 3. This file never goes into the APK.
+
+Match the [local app list](detection.md#local-app-lists) configuration to the baseline. A positive profile that requires installed-app findings needs the corresponding local debug build.
+
 Build both APKs and set the local shell variable `SERIAL` to the selected test device. The certification script installs both APKs on that device.
 
 ```bash

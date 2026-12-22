@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        com.detectany.collectors.screenshare.InputEventMonitor.reset()
         screenRecordingHandle?.close()
         screenRecordingHandle = null
         super.onStop()

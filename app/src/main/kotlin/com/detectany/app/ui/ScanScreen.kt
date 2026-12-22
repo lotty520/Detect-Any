@@ -222,20 +222,12 @@ private fun ResultHero(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val partial = m.coverage.state != ScanCoverage.State.COMPLETE
-            ScoreGauge(score = m.riskScore, conclusive = m.conclusive, partial = partial)
+            ScoreGauge(m.summary, partial)
             CoverageNotice(m)
             if (partial) {
                 androidx.compose.material3.TextButton(onClick = onOpenCapabilities) {
                     Text(stringResource(R.string.browse_capabilities))
                 }
-            }
-
-            if (m.antiDetectPresent) {
-                Text(
-                    stringResource(R.string.hiding_stack),
-                    color = severityColors().critical,
-                    style = MaterialTheme.typography.titleSmall,
-                )
             }
 
             // Compare with the previous scan.
@@ -259,24 +251,18 @@ private fun ResultHero(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (m.frameworkScores.isNotEmpty()) {
-                val labels = remember(m) { groupByThreat(m.findings).associate { it.key to it.name } }
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionHeader(stringResource(R.string.framework_hits))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        m.frameworkScores.entries.sortedByDescending { it.value }.forEach { (fw, score) ->
+            if (m.riskTypes.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth()) {
+                    SectionHeader(stringResource(R.string.risk_types, m.riskTypes.size))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        m.riskTypes.forEach { type ->
                             AssistChip(
-                                onClick = { onOpenEvidence(fw) },
-                                label = { Text(labels[fw] ?: fw) },
+                                onClick = { onOpenEvidence(type.code) },
+                                label = { Text("${type.name} (${type.evidenceIndices.size})") },
                                 leadingIcon = {
-                                    Text(
-                                        "$score",
-                                        color = if (partial && score < 40) MaterialTheme.colorScheme.onSurfaceVariant else scoreColor(score),
-                                        fontFamily = FontFamily.Monospace,
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
+                                    Text(type.code, fontFamily = FontFamily.Monospace,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.labelMedium)
                                 },
                                 shape = MaterialTheme.shapes.small,
                                 colors = AssistChipDefaults.assistChipColors(
@@ -286,6 +272,13 @@ private fun ResultHero(
                         }
                     }
                 }
+            }
+            if (m.appListEvidence.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = { onOpenEvidence(APP_LIST_GROUP) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                ) { Text(stringResource(R.string.app_list_count, m.appListEvidence.size)) }
             }
 
             if (m.findings.isNotEmpty()) {

@@ -14,14 +14,14 @@ class AppFingerprintMatcherTest {
     fun spoofedPackageCaughtByDexStringFingerprint() {
         // Matching content with a modified package name.
         val entry = SignatureEntries.AppEntry(
-            id = "app.sukisu",
-            packageNames = listOf("com.sukisu.ultra"),
-            dexStrings = listOf("sukisu", "KernelSU"),
-            framework = "sukisu",
+            id = "app.sample",
+            packageNames = listOf("org.example.manager"),
+            dexStrings = listOf("sample", "MockMarker"),
+            framework = "sample",
             confidence = Confidence.B,
             category = Finding.Category.ROOT_KERNEL,
         )
-        val f = AppFingerprintMatcher.match(entry, "aaaaaa.bbbbbb.cccccc", certSha256Hex = null, presentStrings = setOf("sukisu", "KernelSU", "unrelated text"))
+        val f = AppFingerprintMatcher.match(entry, "aaaaaa.bbbbbb.cccccc", certSha256Hex = null, presentStrings = setOf("sample", "MockMarker", "unrelated text"))
         assertEquals(Confidence.B, f?.confidence)
         assertTrue(f!!.detail.contains("double hit"))  // 2026-11-11 i18n: package + content double hit
     }
@@ -49,23 +49,33 @@ class AppFingerprintMatcherTest {
     @Test
     fun certPinMatchUpgradesAndMismatchExcludes() {
         val entry = SignatureEntries.AppEntry(
-            id = "app.magisk", packageNames = listOf("com.topjohnwu.magisk"),
-            certPins = listOf("aa".repeat(32)), dexStrings = listOf("libmagisk"),
-            framework = "magisk", confidence = Confidence.B, category = Finding.Category.ROOT_USERSPACE,
+            id = "app.signed", packageNames = listOf("org.example.signed"),
+            certPins = listOf("aa".repeat(32)), dexStrings = listOf("libfixture"),
+            framework = "signed", confidence = Confidence.B, category = Finding.Category.ROOT_USERSPACE,
         )
-        val hit = AppFingerprintMatcher.match(entry, "com.topjohnwu.magisk", "AA".repeat(32), emptySet())
+        val hit = AppFingerprintMatcher.match(entry, "org.example.signed", "AA".repeat(32), emptySet())
         assertEquals(Confidence.B, hit?.confidence)
         // Reject a matching name signed by another certificate.
-        assertNull(AppFingerprintMatcher.match(entry, "com.topjohnwu.magisk", "ff".repeat(32), emptySet()))
+        assertNull(AppFingerprintMatcher.match(entry, "org.example.signed", "ff".repeat(32), emptySet()))
     }
 
     @Test
     fun nameOnlyEntryIsWeak() {
         val entry = SignatureEntries.AppEntry(
-            id = "x", packageNames = listOf("com.kingroot"),
-            framework = "kingroot", confidence = Confidence.C, category = Finding.Category.ROOT_USERSPACE,
+            id = "x", packageNames = listOf("org.example.plain"),
+            framework = "plain", confidence = Confidence.C, category = Finding.Category.ROOT_USERSPACE,
         )
-        assertEquals(Confidence.C, AppFingerprintMatcher.match(entry, "com.kingroot", null, emptySet())?.confidence)
+        assertEquals(Confidence.C, AppFingerprintMatcher.match(entry, "org.example.plain", null, emptySet())?.confidence)
+    }
+
+    @Test fun emptyDefaultDoesNotQueryPackageManager() {
+        var calls = 0
+        val result = AppFingerprintCollector(packageQuery = { calls++; null }).collect(
+            com.detectany.core.model.ScanInput(com.detectany.core.model.ScanTier.L2, 35, 35, null, null),
+        )
+        assertEquals(0, calls)
+        assertEquals("not configured", result.meta["appFingerprints"])
+        assertTrue(result.findings.isEmpty())
     }
 
     private fun assertTrue(b: Boolean) = kotlin.test.assertTrue(b)

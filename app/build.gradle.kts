@@ -78,6 +78,37 @@ android {
     }
 }
 
+// Only local debug builds consume this optional input. Keep the generator off the app classpath.
+abstract class GenerateLocalAppLists : JavaExec() {
+    @get:OutputFile abstract val manifestFile: RegularFileProperty
+    @get:OutputDirectory abstract val assetsDir: DirectoryProperty
+}
+
+val localListsFile = rootProject.layout.projectDirectory.file("local/risk-apps.json")
+val localListsEnabled = providers.gradleProperty("DA_LOCAL_APP_LISTS").orNull?.toBooleanStrict() ?: true
+if (localListsEnabled && localListsFile.asFile.isFile) {
+    val generator = configurations.create("localAppListGenerator") {
+        isCanBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        }
+    }
+    dependencies.add(generator.name, project(":tools:sigdb"))
+    androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+        val task = tasks.register<GenerateLocalAppLists>("generateLocalAppLists") {
+            classpath = generator
+            mainClass.set("com.detectany.tools.sigdb.LocalAppAssets")
+            inputs.file(localListsFile)
+            // AGP assigns the output paths when it wires the variant sources.
+            args(localListsFile.asFile)
+            doFirst { args(manifestFile.get().asFile, assetsDir.get().asFile) }
+        }
+        variant.sources.manifests.addGeneratedManifestFile(task, GenerateLocalAppLists::manifestFile)
+        requireNotNull(variant.sources.assets).addGeneratedSourceDirectory(task, GenerateLocalAppLists::assetsDir)
+    }
+}
+
 // P0-FR-006. AGP renumbers DEX files while packaging. Preserve multiplicity, not filenames.
 fun guardDexCrc(values: List<Long>): Long {
     require(values.isNotEmpty()) { "No DEX inputs for SelfGuard" }

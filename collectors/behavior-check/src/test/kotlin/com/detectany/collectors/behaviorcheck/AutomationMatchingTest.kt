@@ -7,33 +7,29 @@ import kotlin.test.assertTrue
 /** Include truncated thread names and services hosted by other apps. */
 class AutomationMatchingTest {
 
-    private val known = setOf(
-        "org.autojs.autojs", "com.arlosoft.macrodroid", "com.touchsprite.android",
-        "com.example.easyclick", "ieasyclick.app",
-    )
-    private val markers = setOf("uiautomator", "appium")
+    private val known = setOf("org.example.runner", "org.example.embedded")
+    private val markers = setOf("mockdriver", "fixturebot")
 
     @Test
     fun knownPackagesHit() {
         // Automation tool with a variable package name.
-        assertTrue(AutomationMatching.isKnownAutomation("org.autojs.autojs/.Service", known, markers))
-        assertTrue(AutomationMatching.isKnownAutomation("com.touchsprite.android/org.autojs.ApiService", known, markers))
+        assertTrue(AutomationMatching.isKnownAutomation("org.example.runner/.Service", known, markers))
+        assertTrue(AutomationMatching.isKnownAutomation("org.example.embedded/org.example.ApiService", known, markers))
     }
 
     @Test
     fun componentMarkersCatchArbitraryTestPackages() {
-        // Embedded UI Automator service.
-        assertTrue(AutomationMatching.isKnownAutomation("com.example.mytest/androidx.test.uiautomator.UiAutomatorService", known, markers))
-        assertTrue(AutomationMatching.isKnownAutomation("io.appium.uiautomator2.server/.server.AccessibilityService", known, markers))
+        assertTrue(AutomationMatching.isKnownAutomation("org.example.mytest/org.example.MockDriverService", known, markers))
+        assertTrue(AutomationMatching.isKnownAutomation("org.example.fixturebot2/.server.AccessibilityService", known, markers))
     }
 
     @Test
     fun oemAndNormalServicesNotFlagged() {
-        // Legitimate Xiaomi CarWith service.
-        assertFalse(AutomationMatching.isKnownAutomation("com.miui.carlink/com.carwith.common.accessibility.FocusAccessibilityService", known, markers))
-        assertFalse(AutomationMatching.isKnownAutomation("com.android.settings/.accessibility.accessibilitymenu.AccessibilityMenuService", known, markers))
+        // Legitimate vendor service.
+        assertFalse(AutomationMatching.isKnownAutomation("org.example.car/.FocusAccessibilityService", known, markers))
+        assertFalse(AutomationMatching.isKnownAutomation("org.example.settings/.AccessibilityMenuService", known, markers))
         // The collector separately handles unknown packages.
-        assertFalse(AutomationMatching.isKnownAutomation("processor.harmonizerx.assembler/processor.harmonizerx.assembler.psszinjixsbadbvpjaj", known, markers))
+        assertFalse(AutomationMatching.isKnownAutomation("org.example.unknown/.Obfuscated", known, markers))
     }
 
     @Test

@@ -2,7 +2,6 @@ package com.detectany.collectors.screenshare
 
 import android.content.Context
 import android.hardware.input.InputManager
-import android.os.BatteryManager
 import android.provider.Settings
 import com.detectany.core.model.Collector
 import com.detectany.core.model.CollectorId
@@ -17,90 +16,39 @@ import java.io.File
  */
 class ScreenShareCollector(
     private val context: Context,
+    private val remoteDesktopPackages: Map<String, String> = emptyMap(),
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C12_SCREEN_SHARE
-
-    /** Known remote desktop packages. */
-    private val remoteDesktopPackages = mapOf(
-        "com.anydesk.anydeskandroid" to "anydesk",
-        "com.teamviewer.quicksupport.market" to "teamviewer",
-        "com.teamviewer.host.market" to "teamviewer",
-        "com.teamviewer.teamviewer.market.mobile" to "teamviewer",
-        "com.sand.airdroid" to "airdroid",
-        "com.sand.airmirror" to "airmirror",
-        "com.koushikdutta.vysor" to "vysor",
-        "com.google.chromeremotedesktop" to "chromeremote",
-    )
-
-    /** Allow known display filters and assistive overlays. */
-    private val overlayWhitelist = setOf(
-        "com.urbandroid.lux", // Twilight
-        "com.justgetflux.flux", // f.lux
-        "net.dinglisch.android.taskerm", // Tasker (overlay)
-    )
 
     override fun collect(input: ScanInput): CollectorResult = try {
         val findings = mutableListOf<Finding>()
         findings += checkScrcpySockets()
         findings += checkInputDevices()
-        findings += checkAdbSession()
-        findings += checkRemoteDesktop()
-        findings += checkOverlay()
+        // The debugging switch is context only, even while charging in the foreground.
+        val adb = isAdbEnabled()
+        val installed = findRemoteDesktopApps()
+        findings += checkRemoteDesktop(installed)
         findings += checkScreenRecordingState()
-        findings += checkInputBehavior()
-        findings += checkVirtualDisplays()
+        val touch = InputEventMonitor.snapshot()
+        findings += touch.findings()
+        findings += checkVirtualDisplays(adb)
         CollectorResult(
             collector = id,
             status = CollectorResult.Status.OK,
             findings = findings,
             meta = mapOf(
                 "scrcpySockets" to findings.count { it.ruleId.startsWith("screenshare.scrcpy") }.toString(),
-                "adbEnabled" to isAdbEnabled().toString(),
-                "remoteDesktopApps" to findRemoteDesktopApps().size.toString(),
+                "adbEnabled" to adb.toString(),
+                "remoteDesktopApps" to if (remoteDesktopPackages.isEmpty()) "not configured" else installed.size.toString(),
                 "screenRecording" to (ScreenRecordingMonitor.stateVisible?.toString() ?: "unknown"),
-                "inputEvents" to InputEventMonitor.snapshot().total.toString(),
+                "inputEvents" to touch.total.toString(),
                 "selfDisplayId" to SelfDisplayTracker.displayId.toString(),
                 "virtualDisplays" to findings.count { it.ruleId.startsWith("screenshare.virtual_display") }.toString(),
             ),
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
-    }
-
-    // Input observations require enough samples to interpret.
-
-    private fun checkInputBehavior(): List<Finding> {
-        val snap = InputEventMonitor.snapshot()
-        if (snap.total < 30) return emptyList() // A cold start may have only metadata.
-        val findings = mutableListOf<Finding>()
-        if (snap.accessibilityRatio > 0.3f) {
-            findings.add(
-                Finding(
-                    ruleId = "input.accessibility_ratio",
-                    collector = id,
-                    confidence = Confidence.C, // Allow legitimate accessibility input.
-                    category = Finding.Category.AUTOMATION,
-                    framework = null,
-                    detail = "Input events: ${(snap.accessibilityRatio * 100).toInt()}% accessibility-injected over last ${snap.total} events (auto-clicker / remote-control signature; also legitimate for accessibility users)",
-                    raw = mapOf("ratio" to snap.accessibilityRatio.toString(), "total" to snap.total.toString()),
-                ),
-            )
-        }
-        if (snap.syntheticRatio > 0.5f || snap.virtualRatio > 0.5f) {
-            findings.add(
-                Finding(
-                    ruleId = "input.synthetic_ratio",
-                    collector = id,
-                    confidence = Confidence.C,
-                    category = Finding.Category.AUTOMATION,
-                    framework = null,
-                    detail = "Input events: synthetic/virtual-device source ${(maxOf(snap.syntheticRatio, snap.virtualRatio) * 100).toInt()}% (Instrumentation/adb injection or virtual HID)",
-                    raw = mapOf("synthetic" to snap.syntheticRatio.toString(), "virtual" to snap.virtualRatio.toString()),
-                ),
-            )
-        }
-        return findings
     }
 
     // Use the system recording callback on supported versions.
@@ -191,53 +139,6 @@ class ScreenShareCollector(
         Settings.Global.getInt(context.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
     }.getOrDefault(false)
 
-    private fun isUsbPlugged(): Boolean = runCatching {
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return false
-        bm.isCharging && bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_STATUS) == BatteryManager.BATTERY_STATUS_CHARGING
-    }.getOrDefault(false)
-
-    private fun isAppInForeground(): Boolean = runCatching {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        val pid = android.os.Process.myPid()
-        am?.runningAppProcesses?.firstOrNull { it.pid == pid }?.importance ==
-            android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
-    }.getOrDefault(false)
-
-    private fun checkAdbSession(): List<Finding> = buildList {
-        val adb = isAdbEnabled()
-        if (!adb) return@buildList
-
-        val usb = isUsbPlugged()
-        val fg = isAppInForeground()
-
-        // ADB availability alone cannot establish an active remote session.
-        if (adb && usb && fg) {
-            add(
-                Finding(
-                    ruleId = "screenshare.adb_session",
-                    collector = id,
-                    confidence = Confidence.C, // Treat device state as weak evidence.
-                    category = Finding.Category.REMOTE_CONTROL,
-                    framework = null,
-                    detail = "Debug surface open: ADB + USB + foreground (possible scrcpy session; direct verdict comes from socket/HID A-grade probes)",
-                    raw = mapOf("adb" to "1", "usb" to "1", "foreground" to "1"),
-                ),
-            )
-        } else {
-            add(
-                Finding(
-                    ruleId = "screenshare.adb_enabled",
-                    collector = id,
-                    confidence = Confidence.C,
-                    category = Finding.Category.REMOTE_CONTROL,
-                    framework = null,
-                    detail = "ADB debugging enabled (device posture factor, not a remote-control verdict basis)",
-                    raw = mapOf("adb" to "1", "usb" to usb.toString()),
-                ),
-            )
-        }
-    }
-
     // Remote assistance packages.
 
     private fun findRemoteDesktopApps(): List<Pair<String, String>> {
@@ -249,8 +150,7 @@ class ScreenShareCollector(
         }
     }
 
-    private fun checkRemoteDesktop(): List<Finding> = buildList {
-        val installed = findRemoteDesktopApps()
+    private fun checkRemoteDesktop(installed: List<Pair<String, String>>): List<Finding> = buildList {
         if (installed.isEmpty()) return@buildList
 
         // Check whether the corresponding service is enabled.
@@ -283,17 +183,15 @@ class ScreenShareCollector(
     /**
      * Classify secondary displays separately. Debugging alone is insufficient to establish control.
      */
-    private fun checkVirtualDisplays(): List<Finding> = runCatching {
+    private fun checkVirtualDisplays(adb: Boolean): List<Finding> = runCatching {
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
             ?: return emptyList()
         val self = SelfDisplayTracker.displayId
         val overlaySetting = Settings.Global.getString(context.contentResolver, "overlay_display_devices")
         val castRoutes = castRouteNames()
-        val adb = isAdbEnabled()
         val ctx = VirtualDisplayClassifier.ClassifyContext(overlaySetting, adb, castRoutes)
 
         val findings = mutableListOf<Finding>()
-        var selfClass: VirtualDisplayClassifier.DisplayClass? = null
         for (display in dm.getDisplays()) {
             val dId = display.displayId
             if (dId == android.view.Display.DEFAULT_DISPLAY) continue
@@ -304,7 +202,6 @@ class ScreenShareCollector(
                 isSelf = dId == self,
             )
             val c = VirtualDisplayClassifier.classify(snapshot, ctx)
-            if (snapshot.isSelf) selfClass = c.cls
             val evidenceBase = mapOf(
                 "displayId" to dId.toString(),
                 "name" to (display.name ?: ""),
@@ -315,14 +212,14 @@ class ScreenShareCollector(
                 "self" to snapshot.isSelf.toString(),
             )
             when {
-                snapshot.isSelf && c.cls == VirtualDisplayClassifier.DisplayClass.SHELL_OWNED && adb -> findings.add(
+                snapshot.isSelf && VirtualDisplayClassifier.compositeShellControl(c.cls, adb) -> findings.add(
                     Finding(
                         ruleId = "screenshare.virtual_display_shell_control",
                         collector = id,
                         confidence = Confidence.B, // Shell ownership and ADB together support a composite finding.
                         category = Finding.Category.SCREEN_SHARE,
                         framework = "scrcpy",
-                        detail = "App is running on a shell-created virtual display with ADB posture present (scrcpy --new-display class remote control; physical screen shows nothing)",
+                        detail = "App is running on a virtual display matching scrcpy while USB debugging is enabled.",
                         raw = evidenceBase + ("adb" to "1"),
                     ),
                 )
@@ -367,29 +264,58 @@ class ScreenShareCollector(
             }
         }
     }.getOrDefault(emptySet())
+}
 
-    // Overlay permissions.
-
-    private fun checkOverlay(): List<Finding> = buildList {
-        val canDraw = Settings.canDrawOverlays(context)
-        if (!canDraw) return@buildList
-
-        // Exclude trusted overlay providers.
-        val selfPkg = context.packageName
-        val isWhitelisted = overlayWhitelist.any { selfPkg.startsWith(it) }
-
-        if (!isWhitelisted) {
-            add(
-                Finding(
-                    ruleId = "screenshare.overlay_permission",
-                    collector = id,
-                    confidence = Confidence.C, // Display filters and floating controls can be legitimate.
-                    category = Finding.Category.OVERLAY_INJECTION,
-                    framework = null,
-                    detail = "An app holds overlay permission (possibly GameGuardian/Mod Menu, possibly a legitimate filter)",
-                    raw = mapOf("canDrawOverlays" to "true"),
+internal fun InputEventMonitor.Snapshot.findings(): List<Finding> = buildList {
+    if (directEvents + partialEvents > 0) {
+        add(
+            Finding(
+                ruleId = "overlay.touch_obscured",
+                collector = CollectorId.C12_SCREEN_SHARE,
+                confidence = Confidence.C,
+                category = Finding.Category.OVERLAY_INJECTION,
+                framework = null,
+                detail = "Of $gestures sampled gestures, $directGestures were obscured at the touch point " +
+                    "($directDurationMs ms observed) and $partialGestures elsewhere ($partialDurationMs ms observed). " +
+                    "A gesture can appear in both counts. The covering app is unknown.",
+                raw = mapOf(
+                    "directEvents" to directEvents.toString(),
+                    "partialEvents" to partialEvents.toString(),
+                    "gestures" to gestures.toString(),
+                    "directGestures" to directGestures.toString(),
+                    "partialGestures" to partialGestures.toString(),
+                    "directDurationMs" to directDurationMs.toString(),
+                    "partialDurationMs" to partialDurationMs.toString(),
+                    "total" to total.toString(),
                 ),
-            )
-        }
+            ),
+        )
+    }
+    if (total < 30) return@buildList
+    if (accessibilityRatio > 0.3f) {
+        add(
+            Finding(
+                ruleId = "input.accessibility_ratio",
+                collector = CollectorId.C12_SCREEN_SHARE,
+                confidence = Confidence.C, // Allow legitimate accessibility input.
+                category = Finding.Category.AUTOMATION,
+                framework = null,
+                detail = "Input events: ${(accessibilityRatio * 100).toInt()}% marked as generated or modified by accessibility services over last ${total} events",
+                raw = mapOf("ratio" to accessibilityRatio.toString(), "total" to total.toString()),
+            ),
+        )
+    }
+    if (syntheticRatio > 0.5f || virtualRatio > 0.5f) {
+        add(
+            Finding(
+                ruleId = "input.synthetic_ratio",
+                collector = CollectorId.C12_SCREEN_SHARE,
+                confidence = Confidence.C,
+                category = Finding.Category.AUTOMATION,
+                framework = null,
+                detail = "Input events: synthetic/virtual-device source ${(maxOf(syntheticRatio, virtualRatio) * 100).toInt()}% (Instrumentation/adb injection or virtual HID)",
+                raw = mapOf("synthetic" to syntheticRatio.toString(), "virtual" to virtualRatio.toString()),
+            ),
+        )
     }
 }

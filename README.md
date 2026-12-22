@@ -23,9 +23,9 @@ Download the APK from https://github.com/lotty520/Detect-Any/releases/latest and
 | L2 Full | Twelve collectors, including process memory and device settings | Inspect the environment and review individual findings |
 | L3 Deep | L2 plus Android key attestation | Check the certificate chain and compare attested fields with local observations |
 
-1. Check **Capabilities** for coverage. A limited scan can still contain useful evidence. Retry an incomplete scan.
-2. Open **Threats** to inspect each rule ID and its evidence. For example, USB debugging can be legitimate on a developer device.
-3. Read the score alongside the verdict. The 0–100 score summarizes evidence strength. It does not estimate the probability that someone has compromised the device.
+1. Read the 0–100 score, risk rating and verdict alongside coverage. The score summarizes evidence strength. Retry an incomplete scan.
+2. Tap a [risk type](site/detection.md#risk-report) to see its evidence in **Threats**. The number in parentheses counts observations. Installed-app matches appear separately and carry no points.
+3. Expand a finding to inspect the rule, collector, evidence grade and observations. USB debugging alone appears only in **Capabilities**.
 
 L1 and L2 can run offline. Some checks contact services on the device over loopback. Builds with signed updates enabled can check GitHub at startup. L3 can request Google's public attestation revocation list. Review exported reports for personal information before sharing.
 
@@ -39,6 +39,8 @@ cd Detect-Any
 ./gradlew :app:assembleDebug
 ./gradlew test :app:verify16kAlignment
 ```
+
+Installed-app checks are optional. Debug builds read [local app lists](site/detection.md#local-app-lists) when present. Use `-PDA_LOCAL_APP_LISTS=false` to omit them. Release builds always exclude the lists. Keep configured debug APKs and build outputs private.
 
 ## Documentation
 

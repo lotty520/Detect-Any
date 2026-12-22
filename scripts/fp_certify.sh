@@ -36,7 +36,21 @@ l1() { # $1=name $2=expected(ABSENT/EMPTY/ZERO) $3=observed
   else echo "  [FAIL] $name ($expect) → observed: $(echo "$val" | head -c 120)"; L1_FAIL=1; fi
 }
 
-pkgs=$($A shell pm list packages 2>/dev/null | tr -d '\r' | grep -iE "magisk|kernelsu|me\.weishu|sukisu|apatch|lsposed|lspatch|appium|hidemyapplist|autojs|zygisk|riru" | head -5)
+# Keep the host control independent of the app under test. Never print the device inventory.
+pkgs=$(set -o pipefail
+  $A shell pm list packages | python3 -c '
+import json, sys
+with open("local/fp-package-markers.json", encoding="utf-8") as source:
+    markers = json.load(source)
+if not isinstance(markers, list) or not markers or not all(isinstance(v, str) and v.strip() for v in markers):
+    sys.exit("Invalid local package markers")
+names = [line.lower() for line in sys.stdin if line.startswith("package:")]
+if not names:
+    sys.exit("Package inventory unavailable")
+matches = sum(any(marker.lower() in name for marker in markers) for name in names)
+if matches:
+    print(f"{matches} matching packages")
+') || { echo "ENV-ERROR: Check local/fp-package-markers.json and device access"; exit 3; }
 l1 "root/hook/automation packages" ABSENT "$pkgs"
 
 qemu=$($A shell getprop ro.kernel.qemu 2>/dev/null | tr -d '\r' | grep -x "1")

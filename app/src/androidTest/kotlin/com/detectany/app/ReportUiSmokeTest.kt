@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.detectany.app.ui.groupByThreat
+import com.detectany.app.ui.evidenceGroups
 import com.detectany.core.model.ScanTier
 import com.detectany.feature.report.ReportExporter
 import com.detectany.feature.report.ReportPresenter
@@ -91,12 +92,16 @@ class ReportUiSmokeTest {
         val orchestrator = ScanOrchestrator(InstrumentationRegistry.getInstrumentation().targetContext)
         assertTrue("Signed builds must load an independent baseline", orchestrator.selfGuardConfigured)
         val report = orchestrator.scan(ScanTier.L2)
+        val screen = report.collectorResults.single { it.collector == com.detectany.core.model.CollectorId.C12_SCREEN_SHARE }
+        assertTrue("Missing debugging metadata", screen.meta.containsKey("adbEnabled"))
+        assertTrue("Debugging alone must not produce a finding", screen.findings.none {
+            it.ruleId == "screenshare.adb_enabled" || it.ruleId == "screenshare.adb_session"
+        })
         val isEmu = android.os.Build.FINGERPRINT.contains("generic") || android.os.Build.PRODUCT.contains("sdk_gphone")
         if (isEmu) {
             // Emulator indicators are expected on emulator hardware.
             val nonEmulatorFindings = report.collectorResults.flatMap { it.findings }
                 .filter { it.category != com.detectany.core.model.Finding.Category.EMULATOR }
-                .filter { it.ruleId != "screenshare.adb_enabled" } // The emulator has ADB enabled.
                 .filter { it.ruleId != "automation.instrumented" } // The test runner itself triggers this finding.
             assertEquals(
                 "Unexpected findings outside the emulator category: ${nonEmulatorFindings.map { it.ruleId }}",
@@ -120,12 +125,23 @@ class ReportUiSmokeTest {
         require(runId.matches(Regex("[A-Za-z0-9_-]{1,48}")))
         val coverage = report.coverage
         val rows = coverage.collectors.joinToString(",") { "${it.id.name}:${it.status.name}:${it.reason.name}" }
-        val all = report.collectorResults.flatMap { it.findings } + report.extraFindings
+        val all = report.findings
+        // Validate the actual UI and JSON paths without logging private evidence.
+        val model = ReportPresenter.present(report)
+        val document = JSONObject(ReportExporter.export(report))
+        assertEquals(3, document.getInt("schemaVersion"))
+        assertEquals(model.summary.score, document.getJSONObject("summary").getInt("score"))
+        assertEquals(model.summary.rating.name, document.getJSONObject("summary").getString("rating"))
+        assertEquals(model.riskTypes.size, document.getJSONArray("riskTypes").length())
+        assertEquals(model.appListEvidence.size, document.getJSONArray("appListEvidence").length())
+        assertEquals(all.size, model.evidenceGroups().sumOf { it.findings.size })
+        assertEquals(all.size, document.getJSONArray("findings").length())
+        val refs = model.riskTypes.flatMap { it.evidenceIndices } + model.appListEvidence
+        assertEquals(all.indices.toList(), refs.sorted())
         // Opt in only for a known fixture. Do not log the exported report or certificate data.
         InstrumentationRegistry.getArguments().getString("expectedModuleEvidence")?.let { expected ->
-            val model = ReportPresenter.present(report)
             val groups = groupByThreat(model.findings)
-            val exported = JSONObject(ReportExporter.export(report)).getJSONArray("findings")
+            val exported = document.getJSONArray("findings")
             val rows = (0 until exported.length()).map { exported.getJSONObject(it) }
             val scoped = rows.filter { it.getJSONObject("raw").has("evidence") && it.getString("collector") == "C2_MOUNT" }
             val keys = expected.split(',').filter { it.isNotEmpty() }

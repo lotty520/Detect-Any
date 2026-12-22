@@ -68,6 +68,8 @@ class DetectionEngine(
         val extraFindings: List<Finding> = emptyList(),
     ) {
         val l1Boolean: Boolean get() = verdict.conclusive
+        /** Stable order for report-local evidence indices, including duplicate observations. */
+        val findings: List<Finding> get() = collectorResults.flatMap { it.findings } + extraFindings
     }
 
     fun scan(input: ScanInput, tier: ScanTier = ScanTier.L2, extraFindings: List<Finding> = emptyList()): ScanReport {
@@ -137,8 +139,11 @@ class DetectionEngine(
 
         val results = withSystemCaContext(collected)
         val findings = results.flatMap { it.findings } + extraFindings
-        val hits = rules.evaluate(findings)
-        val verdict = scoreModel.score(findings, hits)
+        // FR-001. Exclude installation signals before bonuses and independent-domain checks.
+        val core = findings.filterNot { it.isAppListEvidence }
+        val verdict = scoreModel.score(core, rules.evaluate(core)).copy(
+            evidenceVector = findings.map { it.ruleId }.distinct(),
+        )
         val coverage = ScanCoverage.summarize(expected, scheduled, results, timeouts)
         val elapsed = (System.nanoTime() - start) / 1_000_000
         return ScanReport(

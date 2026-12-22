@@ -48,15 +48,17 @@ class ScanPlanTest {
         }
     }
 
-    @Test fun bundledWeakFingerprintsNeverExceedTheirConfiguredGrade() {
-        val entries = com.detectany.data.signature.BundledSignatureDb.toEntries().apps
-        for (name in listOf("lsposed_manager", "dual_space", "vmos", "x8_sandbox", "vphoneos")) {
-            val entry = entries.single { it.id == "app.$name" }
-            val pkg = entry.packageNames.first()
-            val matcher = com.detectany.collectors.appfp.AppFingerprintMatcher
-            assertEquals(Confidence.C, matcher.match(entry.copy(dexStrings = emptyList()), pkg, null, emptySet())?.confidence)
-            assertEquals(Confidence.C, matcher.match(entry, pkg, null, setOf(entry.dexStrings.first()))?.confidence)
-            assertEquals(Confidence.C, matcher.match(entry, pkg, null, emptySet())?.confidence)
-        }
+    @Test fun localWeakFingerprintsNeverExceedTheirConfiguredGrade() {
+        val lists = com.detectany.data.signature.LocalAppLists.parse(
+            """{"schemaVersion":1,"apps":[{"id":"app.sample","packageNames":["org.example.app"],
+                "framework":"sample","category":"VIRTUAL_ENV","confidence":"C","dexStrings":["sample"]}]}""",
+        )
+        val entries = lists.collectorEntries(com.detectany.data.signature.BundledSignatureDb.db).apps
+        val entry = entries.single()
+        val pkg = entry.packageNames.first()
+        val matcher = com.detectany.collectors.appfp.AppFingerprintMatcher
+        assertEquals(Confidence.C, matcher.match(entry.copy(dexStrings = emptyList()), pkg, null, emptySet())?.confidence)
+        assertEquals(Confidence.C, matcher.match(entry, pkg, null, setOf(entry.dexStrings.first()))?.confidence)
+        assertEquals(Confidence.C, matcher.match(entry, pkg, null, emptySet())?.confidence)
     }
 }

@@ -22,9 +22,9 @@
     <string name="stat_frameworks">25+ frameworks</string>
     <string name="stat_signals">90+ signals</string>
     <string name="browse_capabilities">Browse capabilities</string>
-    <string name="hiding_stack">⚠ Hiding stack detected (anti-detection module active)</string>
     <string name="scan_meta">%1$dms</string>
-    <string name="framework_hits">Framework Hits</string>
+    <string name="risk_types">Risk types (%1$d)</string>
+    <string name="app_list_count">App list (%1$d) · Not scored</string>
     <string name="view_findings">View %1$d findings</string>
     <string name="clean_no_findings">No findings in this scan</string>
     <string name="limited_empty">No findings in the checks performed. Some checks were limited.</string>
@@ -43,10 +43,13 @@
     <string name="delta_no_change">no change</string>
     <string name="delta_new">New: %1$s</string>
     <string name="delta_gone">Not detected this time: %1$s</string>
-    <string name="delta_stable">Same detected frameworks</string>
+    <string name="delta_stable">Same risk types</string>
 
     <!-- Shared components -->
-    <string name="risk_score">Risk Score</string>
+    <string name="risk_low">Low risk</string>
+    <string name="risk_medium">Medium risk</string>
+    <string name="risk_high">High risk</string>
+    <string name="risk_insufficient">Unrated</string>
     <string name="verdict_detected">Detected · conclusive evidence</string>
     <string name="verdict_inconclusive">Inconclusive · insufficient evidence</string>
     <string name="status_degraded">Degraded</string>
@@ -58,7 +61,7 @@
     <string name="filter_strong">STRONG %1$d</string>
     <string name="filter_med">MED %1$d</string>
     <string name="filter_weak">WEAK %1$d</string>
-    <string name="threats_count">%1$d threats · %2$d findings</string>
+    <string name="threats_count">%1$d risk types · %2$d findings</string>
     <string name="finding_source">Source: %1$s · Rule %2$s · Category %3$s</string>
     <string name="raw_observations">Raw observations:</string>
 

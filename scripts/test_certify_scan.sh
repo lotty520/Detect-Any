@@ -10,10 +10,18 @@ cp scripts/fixtures/mock-baseline.json "$tmp/scripts/baselines/Mock Device.json"
 cp scripts/fixtures/mock-serial.json "$tmp/scripts/tp-profiles/"
 cd "$tmp"
 export PATH="$tmp:$PATH" tmp
+mkdir local
+printf '%s\n' '["org.example.fixture"]' > local/fp-package-markers.json
 cat > "$tmp/adb" <<'MOCK'
 #!/usr/bin/env bash
 set -eu
 case "$*" in
+  *"pm list packages"*)
+    case "$sample" in
+      marked) echo "package:org.example.Fixture" ;;
+      unavailable) exit 1 ;;
+      *) echo "package:org.example.control" ;;
+    esac ;;
   *"getprop ro.product.model"*) echo "$model" ;;
   *"getprop ro.build.version.sdk"*) echo 35 ;;
   *"am instrument"*)
@@ -84,4 +92,20 @@ for kind in fp tp; do
     if [[ "$sample" = limited* ]]; then [[ "$output" = *PLATFORM_LIMIT* ]]; fi
     echo "$kind/$sample exit=$rc"
   done
+done
+
+model="Mock Device"
+result='score=36 conclusive=false findings=3 automation.instrumented(B);screenshare.adb_enabled(C);mount.overlay.test(C)[test detail]'
+for sample in marked unavailable invalid_markers missing_markers; do
+  expected=3
+  case "$sample" in
+    marked) expected=1 ;;
+    invalid_markers) echo '[]' > local/fp-package-markers.json ;;
+    missing_markers) mv local/fp-package-markers.json local/disabled.json ;;
+  esac
+  rc=0
+  output=$(bash scripts/fp_certify.sh offline 2>&1) || rc=$?
+  [ "$rc" = "$expected" ] && [[ "$output" != *org.example* ]] && [[ "$output" != *PASS* ]] ||
+    { echo "fp/$sample expected=$expected actual=$rc"; exit 1; }
+  echo "fp/$sample exit=$rc"
 done

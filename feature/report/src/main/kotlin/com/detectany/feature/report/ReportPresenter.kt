@@ -2,7 +2,7 @@ package com.detectany.feature.report
 
 import com.detectany.core.engine.DetectionEngine
 import com.detectany.core.engine.ScanCoverage
-import com.detectany.core.model.CollectorResult
+import com.detectany.core.engine.isAppListEvidence
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import kotlinx.serialization.Serializable
@@ -12,6 +12,8 @@ import kotlinx.serialization.json.Json
  * Map the engine report directly into UI state without modifying scores or findings.
  */
 data class ReportModel(
+    val riskTypes: List<RiskTypeHit>,
+    val appListEvidence: List<Int>,
     val coverage: ScanCoverage,
     val tier: String,
     val riskScore: Int,
@@ -23,6 +25,7 @@ data class ReportModel(
     val degradedCollectors: List<String>,
     val elapsedMs: Long,
 ) {
+    val summary: RiskSummary get() = RiskSummary(riskScore, conclusive, coverage.state)
     val emptyState: ScanCoverage.State? get() = coverage.state.takeIf { findings.isEmpty() }
 
     data class FindingView(
@@ -40,19 +43,24 @@ data class ReportModel(
 
 object ReportPresenter {
 
-    fun present(report: DetectionEngine.ScanReport): ReportModel = ReportModel(
-        coverage = report.coverage,
-        tier = report.tier.name,
-        riskScore = report.verdict.riskScore,
-        conclusive = report.verdict.conclusive,
-        categories = report.verdict.categories.map { it.name },
-        frameworkScores = report.verdict.frameworkScores,
-        antiDetectPresent = report.verdict.antiDetectPresent,
-        // Include self-protection observations so the evidence explains the score.
-        findings = (report.collectorResults.flatMap { r -> r.findings } + report.extraFindings).map { it.toView() },
-        degradedCollectors = report.degradedCollectors.map { it.name },
-        elapsedMs = report.elapsedMs,
-    )
+    fun present(report: DetectionEngine.ScanReport): ReportModel {
+        val observations = report.findings
+        val index = EvidenceIndex.build(observations)
+        return ReportModel(
+            riskTypes = index.riskTypes,
+            appListEvidence = index.appListEvidence,
+            coverage = report.coverage,
+            tier = report.tier.name,
+            riskScore = report.verdict.riskScore,
+            conclusive = report.verdict.conclusive,
+            categories = report.verdict.categories.map { it.name },
+            frameworkScores = report.verdict.frameworkScores,
+            antiDetectPresent = report.verdict.antiDetectPresent,
+            findings = observations.map { it.toView() },
+            degradedCollectors = report.degradedCollectors.map { it.name },
+            elapsedMs = report.elapsedMs,
+        )
+    }
 
     private fun Finding.toView() = ReportModel.FindingView(
         ruleId = ruleId,
@@ -112,6 +120,9 @@ object ReportExporter {
         val exportedAtMs: Long,
         val appVersion: String,
         val schemaVersion: Int = 1, // Let readers distinguish report schemas.
+        val summary: RiskSummary? = null,
+        val riskTypes: List<RiskTypeHit>? = null,
+        val appListEvidence: List<Int>? = null,
         val tier: String,
         val riskScore: Int,
         val conclusive: Boolean,
@@ -132,6 +143,7 @@ object ReportExporter {
             val framework: String?,
             val detail: String,
             val raw: Map<String, String>,
+            val source: String? = null,
         )
     }
 
@@ -140,11 +152,15 @@ object ReportExporter {
         appVersion: String = "0.1.0",
         nowMs: Long = System.currentTimeMillis(),
     ): String {
-        val findings = report.collectorResults.flatMap { r -> r.findings } + report.extraFindings // Include self-protection observations used for scoring.
+        val findings = report.findings
+        val index = EvidenceIndex.build(findings)
         val model = ExportedReport(
             exportedAtMs = nowMs,
             appVersion = appVersion,
-            schemaVersion = 2,
+            schemaVersion = 3,
+            summary = RiskSummary(report.verdict.riskScore, report.verdict.conclusive, report.coverage.state),
+            riskTypes = index.riskTypes,
+            appListEvidence = index.appListEvidence,
             coverage = report.coverage.run {
                 Coverage(state.name, planValid, collectors.map { row ->
                     Coverage.Entry(row.id.name, row.status.name, row.reason.name, row.paths?.run {
@@ -159,14 +175,18 @@ object ReportExporter {
             frameworkScores = report.verdict.frameworkScores,
             evidenceVector = report.verdict.evidenceVector,
             findings = findings.map {
+                val appList = it.isAppListEvidence
                 ExportedReport.ExportedFinding(
+                    source = if (appList) "APP_LIST" else "DIRECT",
                     ruleId = it.ruleId,
                     collector = it.collector.name,
                     confidence = it.confidence.name,
                     category = it.category.name,
                     framework = it.framework,
-                    detail = Redactor.redactDetail(it.ruleId, it.detail, it.raw),
-                    raw = it.raw.mapValues { v -> Redactor.redactValue(it.ruleId, v.key, v.value) },
+                    detail = if (appList) "Local app list match" else Redactor.redactDetail(it.ruleId, it.detail, it.raw),
+                    raw = if (appList) it.raw.filterKeys { key ->
+                        key in setOf("pinned", "contentVerified", "accessibility", "kind")
+                    } else it.raw.mapValues { v -> Redactor.redactValue(it.ruleId, v.key, v.value) },
                 )
             },
             degradedCollectors = report.degradedCollectors.map { it.name },

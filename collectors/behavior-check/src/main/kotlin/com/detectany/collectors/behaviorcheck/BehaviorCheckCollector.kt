@@ -1,7 +1,6 @@
 package com.detectany.collectors.behaviorcheck
 
 import android.content.Context
-import android.provider.Settings
 import com.detectany.core.model.Collector
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
@@ -10,115 +9,39 @@ import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
 
 /**
- * C11 observes network settings, accessibility, telephony, battery and clock consistency.
+ * C11 observes network settings, accessibility, telephony and battery.
  */
 class BehaviorCheckCollector(
     private val context: Context,
+    private val accessibilityPolicy: AccessibilityPolicy = AccessibilityPolicy(),
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C11_BEHAVIORAL
-
-    /** Signature updates can extend the known tool list. */
-    private val knownAutomationPackages = setOf(
-        "org.autojs.autojs", "org.autojs.autoxjs.v6",
-        "com.stardust.autojs", "io.github.autojs",
-        "com.arlosoft.macrodroid",
-        "net.dinglisch.android.taskerm",
-        "com.touchsprite.android", "com.lrappsoft.lanren",
-        "com.example.easyclick", "ieasyclick.app",
-    )
-
-    /**
-     * Check the full component because a service may run inside another package.
-     */
-    private val automationComponentMarkers = setOf(
-        "uiautomator", // UI Automator service host.
-        "appium",
-    )
-
-    /** Exclude common system services, password managers and assistive tools. */
-    private val accessibilityWhitelist = setOf(
-        "com.google.android.marvin", // TalkBack
-        "com.google.android.accessibility", // Select to Speak / Switch Access / Sound Amplifier
-        "com.android.accessibilityservice",
-        "com.android.settings", // System settings.
-        "com.android.systemui", // Android accessibility menu.
-        "com.lastpass.lpandroid", "com.agilebits.onepassword",
-        "com.bitwarden", "com.dashlane",
-        "com.samsung.android.accessibility",
-        "com.miui.accessibility", "com.vivo.accessibility", // Vendor system services.
-        "com.oplus.accessibility", "com.huawei.accessibility",
-        // Huawei distributed clipboard.
-        "com.huawei.distributedpasteboard", "com.huawei.screenreader",
-        "com.coloros.accessibility", "com.heytap.accessibility",
-        // Xiaomi in-car connectivity.
-        "com.miui.carlink",
-        // Xiaomi system screenshot service.
-        "com.miui.screenshot",
-    )
 
     override fun collect(input: ScanInput): CollectorResult = try {
         val findings = mutableListOf<Finding>()
         val network = networkEvidence(context)
         findings += network.findings()
-        findings += checkAccessibility()
+        val accessibility = AccessibilityEvidence.read(context, accessibilityPolicy)
+        findings += accessibility.findings
         findings += checkInstrumentationPosture()
-        findings += checkClockConsistency()
         findings += checkSimStatus()
         findings += checkBatteryIntegrity()
         findings += checkGeoConsistency()
         CollectorResult(
             collector = id,
-            status = if (network.incomplete) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
+            status = if (network.incomplete || accessibility.settingsUnavailable) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
             findings = findings,
             meta = mapOf(
+                "accessibilitySettings" to if (accessibility.settingsUnavailable) "unavailable" else "read",
                 "vpn" to (network.vpnActive?.toString() ?: "unknown"),
                 "proxySources" to network.sources.joinToString(",") { it.name },
-                "clockDriftMs" to lastClockDriftMs.toString(),
                 "simState" to (lastSimStates.joinToString(",")).ifEmpty { "n/a" },
                 "battery" to (lastBatterySummary ?: "n/a"),
             ),
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
-    }
-
-    // Classify enabled accessibility services after excluding known legitimate components.
-
-    private fun checkAccessibility(): List<Finding> = buildList {
-        val enabledServices = runCatching {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-        }.getOrDefault("")
-
-        if (enabledServices.isBlank()) return@buildList
-
-        val services = enabledServices.split(":").filter { it.isNotBlank() }
-
-        for (svc in services) {
-            val svcLower = svc.lowercase()
-            val pkg = svc.substringBefore("/").lowercase()
-
-            // Skip known accessibility providers.
-            if (accessibilityWhitelist.any { pkg.startsWith(it.lowercase()) }) continue
-
-            // Known automation packages or components supply behavioral evidence.
-            val isKnownAutomation = AutomationMatching.isKnownAutomation(svc, knownAutomationPackages, automationComponentMarkers)
-            add(
-                Finding(
-                    ruleId = if (isKnownAutomation) "automation.known.$pkg" else "automation.unknown.$pkg",
-                    collector = id,
-                    confidence = if (isKnownAutomation) Confidence.B else Confidence.C,
-                    category = Finding.Category.AUTOMATION,
-                    framework = if (isKnownAutomation) pkg.substringAfterLast(".") else null,
-                    detail = if (isKnownAutomation) {
-                        "Accessibility service enabled for known automation tool $pkg"
-                    } else {
-                        "Accessibility service outside the allowlist: $pkg (grade C, inconclusive on its own)"
-                    },
-                    raw = mapOf("pkgHash" to pkg.hashCode().toString(), "known" to isKnownAutomation.toString()),
-                ),
-            )
-        }
     }
 
     // Thread names, argv0 and the instrumentation instance provide separate observations. Reflection
@@ -360,43 +283,4 @@ class BehaviorCheckCollector(
         }
         // Unreadable directories provide no evidence.
     }
-    // Compare elapsed clocks over a 500 ms interval.
-
-    private var lastClockDriftMs: Long = 0
-
-    private fun checkClockConsistency(): List<Finding> {
-        val windowMs = 500L // Other collectors run concurrently.
-        val boottimeStart = android.os.SystemClock.elapsedRealtimeNanos()
-        val monotonicStart = System.nanoTime()
-
-        // Keep the CPU active during the measurement.
-        while (System.nanoTime() - monotonicStart < windowMs * 1_000_000) {
-            // busy-wait
-        }
-
-        val boottimeElapsed = android.os.SystemClock.elapsedRealtimeNanos() - boottimeStart
-        val monotonicElapsed = System.nanoTime() - monotonicStart
-        val driftNs = boottimeElapsed - monotonicElapsed
-        lastClockDriftMs = driftNs / 1_000_000
-
-        // Allow a wide margin above typical clock drift.
-        return if (kotlin.math.abs(lastClockDriftMs) > 100) {
-            listOf(
-                Finding(
-                    ruleId = "speedhack.clock_drift",
-                    collector = id,
-                    confidence = Confidence.B,
-                    category = Finding.Category.SPEED_HACK,
-                    framework = null,
-                    detail = "Clock-source inconsistency: BOOTTIME drift ${lastClockDriftMs}ms (>100ms threshold) — speed-hack signature",
-                    raw = mapOf(
-                        "boottimeMs" to (boottimeElapsed / 1_000_000).toString(),
-                        "monotonicMs" to (monotonicElapsed / 1_000_000).toString(),
-                        "driftMs" to lastClockDriftMs.toString(),
-                    ),
-                ),
-            )
-        } else emptyList()
-    }
-
 }

@@ -12,13 +12,13 @@ L1 Quick runs C1 and C3. L2 Full runs C1 through C12. L3 Deep adds C13. Individu
 | C2 | Mounts and system CAs | Overlay mounts, backing directories and matching system certificate authorities |
 | C3 | Properties | Boot state, build fields and framework properties |
 | C4 | Endpoints | Visible local sockets associated with known tools |
-| C5 | Applications | Visible package signatures and APK contents |
+| C5 | Applications | Visible package signatures and APK contents when configured locally |
 | C6 | Process memory | Loaded libraries and differences between memory maps and the loader's view |
 | C7 | Code integrity | Function entry bytes and imported function addresses |
 | C8 | Runtime behavior | Differences between operating system interfaces and security policy observations |
 | C9 | Instrumentation | Local service responses, thread names and executable mappings |
 | C10 | Virtual environments | Emulator properties, sensors, graphics and container traces |
-| C11 | Device settings and behavior | VPN, proxy, accessibility, SIM state and clock differences |
+| C11 | Device settings and behavior | VPN, proxy, accessibility, SIM and battery state |
 | C12 | Screen sharing | Debugging state, virtual displays, overlays and remote desktop indicators |
 | C13 | Key attestation | Certificate chain, revocation information and consistency of attested fields |
 
@@ -27,6 +27,8 @@ C1 counts scheduled paths as present, absent or inaccessible. Open **Capabilitie
 At L2 and L3, C1 reports a visible Hybrid Mount kernel module directory as weak evidence. That directory alone cannot identify the host framework or the active mount mode.
 
 C2 matches the exact `APatch` source label on an overlay mount. A module directory name containing `magisk` cannot establish Magisk attribution. For an overlay at `/system/etc`, the `statfs` field shows whether the filesystem type agrees with the mount table (`match`, `mismatch` or `unavailable`). This check adds no extra points. A mount label alone cannot establish kernel interface access.
+
+C2 excludes six verified read-only vendor overlay layouts from R104. The mount point, root, source, flags and ordered lower directories must match the observed layout. The entries still count toward total mounts. An extra layer, a writable mount or a recognized provider keeps the original evidence checks. The exception is independent of the device brand and model.
 
 C2 checks system certificate authorities (CAs) visible to the app even when the mount table is unavailable. It skips user certificate entries. A match such as `system_ca.reqable` identifies a certificate profile. It cannot establish whether traffic is being intercepted. If the scan also reports a temporary CA directory mount, both findings appear in the report and only the profile contributes weight.
 
@@ -39,6 +41,77 @@ For a proxy on the app's current link, the report includes `proxyLink` (WIFI, VP
 When the app uses a VPN, C11 also checks separate Wi-Fi networks visible to the app. The optional `additionalWifiProxyTypes` field lists their proxy settings (HTTP, PAC or both). A VPN advertising Wi-Fi transport alone cannot produce this field. Both links share one proxy finding and score. The scan cannot tell which Wi-Fi connection, if any, carries the VPN traffic.
 
 When a system CA profile and a proxy configuration or active VPN appear in the same scan, the CA details and JSON `networkContext` field show which conditions co-occurred. This adds no score and does not tie the connection to the certificate or product.
+
+### USB debugging and remote control
+
+C12 shows the USB debugging setting under **Capabilities**. Enabling or connecting ADB adds no finding or risk points, including while the device is charging and the app is in the foreground. The setting cannot confirm a connection. A scrcpy socket or input device remains separate evidence. When the app runs on a virtual display matching scrcpy and debugging is enabled, C12 reports one combined grade B finding.
+
+### Local app lists
+
+An optional, Git-ignored `local/risk-apps.json` configures debug builds. This example uses fictional packages. Only `schemaVersion` is required.
+
+```json
+{
+  "schemaVersion": 1,
+  "apps": [
+    {"id": "app.demo", "packageNames": ["org.example.demo"], "framework": "demo", "category": "AUTOMATION", "confidence": "C"}
+  ],
+  "appPaths": [
+    {"id": "path.demo", "path": "/data/data/org.example.demo", "category": "AUTOMATION", "confidence": "C"}
+  ],
+  "remoteDesktop": {"org.example.remote": "Demo"},
+  "automationPackages": ["org.example.service"],
+  "componentMarkers": ["exampleservice"],
+  "accessibilityAllowlist": ["org.example.trusted"]
+}
+```
+
+Rebuild after editing. C5 accepts optional `dexStrings` and `certPins` arrays on each app. Only C5 package names generate Android visibility queries. C12 can recognize remote desktop packages already visible to the app. C1 uses the configured data paths. C11 matches enabled services against the last three lists. Use lowercase substrings for `componentMarkers`.
+
+Without the file, with `-PDA_LOCAL_APP_LISTS=false`, or in release builds, C5 reports that it is unconfigured. C11 can still observe enabled services and skips identified system services when the allowlist is empty. Touch, display and mount observations remain available. Signed updates cannot activate these lists. The JSON and generated manifest can be extracted from a configured debug APK. Keep those APKs, merged manifests and reports private.
+
+### Accessibility and touch evidence
+
+For each enabled accessibility service outside the allowlist, C11 shows the component and, when available, its ability to retrieve window content, dispatch gestures and take screenshots. The event mask and package scope describe subscriptions. The report includes the scope count without listing subscribed packages. Missing service details appear as unknown. Capabilities do not change the grade or establish what a service did.
+
+C12 samples up to 200 touch events received by this activity in the last 60 seconds. Leaving the activity clears the sample when it stops. With at least 30 events, C12 reports a grade C observation if more than 30% carry the accessibility event flag. The flag cannot identify the originating service.
+
+One obscured event can produce a single grade C finding (`overlay.touch_obscured`). It separates touches through an obscured area from touches elsewhere on a partly obscured window (Android 10 and later). Each type counts a gesture once, even if it includes many moves. A gesture may appear in both counts. Duration sums milliseconds between consecutive samples of the same type in the same gesture. A single sample contributes zero milliseconds. These observations cannot identify the covering app or measure how long its window was visible. Android may block touches before the app receives them.
+
+## Risk report
+
+1. **Summary** shows a score, rating, verdict and coverage. Ratings follow the gauge bands. Low covers 0–39, medium 40–69 and high 70–100. A score below 40 with limited or incomplete coverage appears as unrated. A medium rating can include conclusive evidence. The verdict depends on evidence independence.
+2. **Risk types** lists only observed types. Tap a code to inspect its findings. The types describe observations and do not establish intent. The scan comparison uses the codes and the score.
+3. **Direct evidence** includes the rule ID, collector, grade, framework when available, details and observations. Multiple observations can share one rule ID.
+
+The **App list** section keeps C5, local app data directories and C12 installed remote support packages separate. These observations cannot create a risk type, add rule bonuses or change the verdict. An enabled accessibility service observed in system settings remains direct evidence. An enabled service alone cannot establish remote control.
+
+### JSON version 3
+
+| Field | Contents |
+| --- | --- |
+| `summary` | `score`, `rating` (LOW, MEDIUM, HIGH or INSUFFICIENT), `conclusive`, `coverage` |
+| `riskTypes[]` | Stable `code`, display `name` and zero-based `evidenceIndices` into `findings` |
+| `appListEvidence[]` | Zero-based indices of unscored observations in the same array |
+| `findings[]` | Observations with `source` set to DIRECT or APP_LIST |
+
+Each finding has exactly one reference. For example, `riskTypes[0].evidenceIndices = [1, 3]` selects the second and fourth findings. Never resolve indices against the deduplicated `evidenceVector`. Export hides installed package names, local path values and content probes in app-list evidence. Rule IDs and framework names can still identify a product. Review service details before sharing.
+
+The export retains the earlier top-level score, verdict and diagnostic fields. Framework weights and categories reflect scoring inputs. Readers with strict schemas need the new fields. Reports from versions 1 and 2 lack the type index and source labels. The device certification log retains its independent version 2 format.
+
+### Risk codes
+
+| Codes | Observations |
+| --- | --- |
+| R101–R107 | R101 kernel root, R102 userspace root, R103 boot integrity, R104 system mounts, R105 concealment, R106 attestation, R107 development build |
+| R201–R206 | R201 hook, R202 Zygisk, R203 dynamic instrumentation, R204 debugger or tracer, R205 app integrity, R206 memory mappings |
+| R301–R305 | R301 emulator, R302 virtual environment, R303 cloned user, R304 sensors, R305 battery telemetry |
+| R401–R405 | R401 enabled accessibility services, R402 automation, R403 accessibility input, R404 synthetic input, R405 test instrumentation |
+| R501–R505 | R501 screen sharing, R502 recording, R503 remote control indicators, R504 virtual display, R505 obscured touch |
+| R601–R604 | R601 VPN, R602 proxy, R603 system certificates, R604 other network trust indicators |
+| R701–R704 | R701 device identity, R702 location, R703 camera, R704 time zone and SIM mismatch |
+| R801, R803 | R801 SIM state, R803 SIM country mismatch |
+| R999 | Other historical observations |
 
 ## How the verdict works
 

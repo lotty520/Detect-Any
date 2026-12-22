@@ -165,6 +165,7 @@ private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, m
                         )
                     } else r.meta.filterKeys { it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") }.entries.take(3).forEach { (k, v) ->
                         val humanKey = when (k) {
+                            "adbEnabled" -> "USB debugging enabled"
                             "unixGate" -> "socket gate"
                             "probed" -> "paths probed"
                             "count" -> "properties"

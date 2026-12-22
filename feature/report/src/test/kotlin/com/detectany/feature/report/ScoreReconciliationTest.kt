@@ -58,7 +58,11 @@ class ScoreReconciliationTest {
         val ui = ReportPresenter.present(report)
         val json = ReportExporter.export(report, appVersion = "fixture", nowMs = 42)
         val out = Json.decodeFromString(ReportExporter.ExportedReport.serializer(), json)
-        assertEquals(2, out.schemaVersion)
+        assertEquals(3, out.schemaVersion)
+        assertEquals(ui.summary, out.summary)
+        assertEquals(ui.riskTypes, out.riskTypes)
+        assertEquals(ui.appListEvidence, out.appListEvidence)
+        assertEquals(ui.findings.indices.toList(), (ui.riskTypes.flatMap { it.evidenceIndices } + ui.appListEvidence).sorted())
         assertEquals("fixture", out.appVersion)
         assertEquals(42L, out.exportedAtMs)
         assertEquals(report.tier.name, ui.tier)
@@ -92,8 +96,10 @@ class ScoreReconciliationTest {
                 it.category.name, it.framework, it.detail, it.raw)
         }, ui.findings)
         assertEquals(all.map {
+            val app = it.collector == C5_APP_FINGERPRINT
             ReportExporter.ExportedReport.ExportedFinding(it.ruleId, it.collector.name, it.confidence.name,
-                it.category.name, it.framework, it.detail, it.raw)
+                it.category.name, it.framework, if (app) "Local app list match" else it.detail, it.raw,
+                if (app) "APP_LIST" else "DIRECT")
         }, out.findings)
         return ui
     }
@@ -146,8 +152,10 @@ class ScoreReconciliationTest {
         val weak = Finding("app.hma", C5_APP_FINGERPRINT, C, ANTI_DETECT_PRESENT, "hma", "test")
         val ui = reconcile(scan(listOf(manager, manager, weak), listOf(guard)))
         assertEquals(4, ui.findings.size)
-        assertTrue(ui.antiDetectPresent)
-        assertEquals(27, ui.frameworkScores["magisk"]) // Count the repeated evidence key and matching rule only once.
+        assertEquals(false, ui.antiDetectPresent)
+        assertNull(ui.frameworkScores["magisk"])
+        assertEquals(listOf(0, 1, 2), ui.appListEvidence)
+        assertEquals(listOf(RiskTypeHit("R205", "App integrity mismatch", listOf(3))), ui.riskTypes)
     }
 
     @Test fun emptyScansKeepTheirOwnCoverage() {

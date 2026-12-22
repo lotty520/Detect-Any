@@ -64,12 +64,8 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
     }
     var filterConfidence by remember(m) { mutableStateOf<String?>(null) }
 
-    val filtered = remember(m, filterConfidence) {
-        if (filterConfidence == null) m.findings
-        else m.findings.filter { it.confidenceLabel == filterConfidence }
-    }
-    val groups = remember(filtered, scrollToThreat) {
-        groupByThreat(filtered).sortedByDescending { it.key == scrollToThreat }
+    val groups = remember(m, filterConfidence, scrollToThreat) {
+        m.evidenceGroups(filterConfidence, scrollToThreat)
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -106,7 +102,8 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
                 shape = MaterialTheme.shapes.small,
             )
             Text(
-                stringResource(R.string.threats_count, groups.size, filtered.size),
+                stringResource(R.string.threats_count, groups.count { it.key != APP_LIST_GROUP },
+                    groups.sumOf { it.findings.size }),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 12.dp),
@@ -118,7 +115,7 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (filtered.isEmpty()) item { Text(stringResource(R.string.filter_empty)) }
+            if (groups.isEmpty()) item { Text(stringResource(R.string.filter_empty)) }
             items(groups, key = { it.key }) { g -> ThreatCard(g, g.key == scrollToThreat) }
         }
     }
@@ -205,6 +202,7 @@ private fun FindingItem(f: ReportModel.FindingView, initiallyExpanded: Boolean) 
         }
         if (expanded) {
             Column(Modifier.padding(top = 6.dp, start = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                f.framework?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                 Text(f.detail, style = MaterialTheme.typography.bodySmall)
                 val src = runCatching { CollectorId.valueOf(f.collector).shortName }.getOrDefault(f.collector)
                 Text(

@@ -5,6 +5,18 @@ import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.rules.RuleHit
 
+/** Installed-app lookups include local package paths and remote support package matches.
+ * Enabled services observed through system settings remain direct observations. */
+val Finding.isAppListEvidence: Boolean
+    get() = when (collector) {
+        CollectorId.C5_APP_FINGERPRINT -> true
+        CollectorId.C1_PATH -> raw["path"]?.let {
+            it.startsWith("/data/data/") || it.startsWith("/data/user/")
+        } == true
+        CollectorId.C12_SCREEN_SHARE -> ruleId.startsWith("screenshare.remote_desktop.")
+        else -> false
+    }
+
 /**
  * Return the score, verdict and evidence together.
  */
