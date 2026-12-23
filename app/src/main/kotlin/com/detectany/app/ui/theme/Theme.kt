@@ -25,26 +25,26 @@ import androidx.compose.ui.unit.sp
  * Use dynamic Material colors where supported and a fallback palette elsewhere.
  */
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF1B6EF3),
+    primary = Color(0xFF006D65),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD8E2FF),
-    onPrimaryContainer = Color(0xFF001A41),
+    primaryContainer = Color(0xFFCAEFE8),
+    onPrimaryContainer = Color(0xFF003933),
     secondary = Color(0xFF575E71),
     secondaryContainer = Color(0xFFDBE2F9),
     tertiary = Color(0xFF705575),
-    surface = Color(0xFFF9F9FF),
-    surfaceVariant = Color(0xFFE1E2EC),
-    onSurface = Color(0xFF191C20),
-    onSurfaceVariant = Color(0xFF44474E),
-    background = Color(0xFFF9F9FF),
+    surface = Color(0xFFF4F7F8),
+    surfaceVariant = Color(0xFFE4EAEC),
+    onSurface = Color(0xFF17242B),
+    onSurfaceVariant = Color(0xFF4B5C63),
+    background = Color(0xFFF4F7F8),
     outline = Color(0xFF74777F),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFAEC6FF),
-    onPrimary = Color(0xFF002D6D),
-    primaryContainer = Color(0xFF00419B),
-    onPrimaryContainer = Color(0xFFD8E2FF),
+    primary = Color(0xFF82D7C8),
+    onPrimary = Color(0xFF003731),
+    primaryContainer = Color(0xFF005048),
+    onPrimaryContainer = Color(0xFFCAEFE8),
     secondary = Color(0xFFBFC6DC),
     secondaryContainer = Color(0xFF3F4759),
     surface = Color(0xFF111318),
@@ -59,7 +59,7 @@ private val DarkColors = darkColorScheme(
 private val AppTypography = Typography(
     headlineMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 26.sp, lineHeight = 32.sp),
     headlineSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp),
-    titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp),
+    titleLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 23.sp, lineHeight = 30.sp),
     titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
     titleSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
     bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 24.sp),
@@ -123,9 +123,14 @@ fun DetectAnyTheme(
         darkTheme -> DarkColors
         else -> LightColors
     }
+    // Keep system accents, with a consistent contrast between panels and the page.
+    val surfaces = colorScheme.copy(
+        background = if (darkTheme) Color(0xFF101519) else Color(0xFFF4F7F8),
+        surface = if (darkTheme) Color(0xFF1B2227) else Color.White,
+    )
     CompositionLocalProvider(LocalSeverityColors provides if (darkTheme) SeverityDark else SeverityLight) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = surfaces,
             typography = AppTypography,
             shapes = AppShapes,
             content = content,

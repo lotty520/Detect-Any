@@ -72,18 +72,24 @@ class ScanController internal constructor(
 
     /** Export the current report and return a status message. */
     fun exportReport(context: Context): String {
-        val raw = rawReport ?: return "No report to export yet (run a scan first)"
+        val raw = rawReport ?: return context.getString(R.string.empty_export)
         return runCatching {
             val json = ReportExporter.export(raw, appVersion = com.detectany.app.BuildConfig.VERSION_NAME)
             val dir = context.getExternalFilesDir(null) ?: context.cacheDir
             val out = File(dir, "detectany_report_${System.currentTimeMillis()}.json")
             out.writeText(json)
             out.absolutePath
-        }.fold({ "Exported: $it" }, { "Export failed" })
+        }.fold({ context.getString(R.string.exported, it) }, { context.getString(R.string.export_failed) })
     }
 
-    fun importSignature(jsonText: String) {
-        statusLine = importUpdate(jsonText)
+    fun importSignature(context: Context, jsonText: String) {
+        val message = importUpdate(jsonText)
+        statusLine = when {
+            message.startsWith("Import rejected: ") ->
+                context.getString(R.string.import_rejected, message.substringAfter(": "))
+            message.startsWith("Signatures updated to v") -> context.getString(R.string.import_success, signatureDbVersion)
+            else -> message
+        }
     }
 
     /** Observe the effective version, including applied updates. */
@@ -96,27 +102,4 @@ class ScanController internal constructor(
     }
 
     val hasFindings: Boolean get() = (reportModel?.findings?.size ?: 0) > 0
-}
-
-/** Display names for finding categories. */
-val categoryLabel: (String) -> String = {
-    when (it) {
-        "ROOT_KERNEL" -> "Kernel Root"
-        "ROOT_USERSPACE" -> "Userspace Root"
-        "HOOK" -> "Hook Injection"
-        "ZYGISK" -> "Zygisk Injection"
-        "ATTESTATION_SPOOF" -> "Attestation Spoofing"
-        "REPACKAGED" -> "Repackaged"
-        "ANTI_DETECT_PRESENT" -> "Hiding Stack"
-        "INSTRUMENTATION" -> "Dynamic Instrumentation"
-        "VIRTUAL_ENV" -> "Virtual Environment"
-        "EMULATOR" -> "Emulator"
-        "NETWORK_MITM" -> "Network & Trust Settings"
-        "AUTOMATION" -> "Automation"
-        "GPS_SPOOF" -> "GPS Spoofing"
-        "SCREEN_SHARE" -> "Screen Sharing"
-        "REMOTE_CONTROL" -> "Remote Control"
-        "OVERLAY_INJECTION" -> "Overlay Injection"
-        else -> it
-    }
 }

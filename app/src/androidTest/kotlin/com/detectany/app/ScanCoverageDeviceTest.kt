@@ -4,9 +4,13 @@ import android.os.Bundle
 
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,6 +49,7 @@ class ScanCoverageDeviceTest {
         paths: PathCoverage? = null,
         tier: ScanTier = ScanTier.L2,
         recording: String? = null,
+        extra: List<Finding> = emptyList(),
     ): DetectionEngine.ScanReport {
         val probes = ScanOrchestrator.expectedCollectors(tier).map { key ->
             object : Collector {
@@ -62,7 +67,7 @@ class ScanCoverageDeviceTest {
                     ) else emptyList()
                     val meta = if (id == C12_SCREEN_SHARE && recording != null)
                         mapOf("screen.recording" to recording) else mapOf("unixGate" to "BLOCKED")
-                    return CollectorResult(id, status, findings, meta)
+                    return CollectorResult(id, status, findings + extra.filter { it.collector == id }, meta)
                 }
             }
         }
@@ -72,7 +77,7 @@ class ScanCoverageDeviceTest {
             collectorTimeoutMs = 800,
         )
         return try {
-            engine.scan(ScanInput(tier, 35, 35, null, null))
+            engine.scan(ScanInput(tier, 35, 35, null, null), tier)
         } finally {
             engine.shutdown()
         }
@@ -103,7 +108,7 @@ class ScanCoverageDeviceTest {
         controller.runScan(ScanTier.L2)
         assertTrue(controller.scanning)
         assertNull(controller.reportModel)
-        assertTrue(controller.exportReport(inst.targetContext).startsWith("No report"))
+        assertEquals(inst.targetContext.getString(R.string.empty_export), controller.exportReport(inst.targetContext))
         resume.countDown()
         assertTrue(done.await(10, TimeUnit.SECONDS))
         assertTrue(controller.failed)
@@ -124,6 +129,12 @@ class ScanCoverageDeviceTest {
             inst.waitForIdleSync()
             assertTrue("Missing: $text", device.findObjects(By.textContains("")).any { it.text?.contains(text) == true })
         }
+        device.waitForIdle(1200)
+    }
+
+    private fun tapLabel(text: String) {
+        val target = checkNotNull(device.wait(Until.findObject(By.text(text)), 6000)) { "Missing button: $text" }
+        target.click()
         device.waitForIdle(1200)
     }
 
@@ -158,10 +169,12 @@ class ScanCoverageDeviceTest {
             var page by androidx.compose.runtime.mutableIntStateOf(0)
             scenario.onActivity { activity ->
                 activity.setContent {
-                    DetectAnyTheme {
-                        Box(Modifier.systemBarsPadding()) {
-                            if (page == 0) ScanScreen(controller, {}, { page = 1 })
-                            else ModulesScreen(controller)
+                    WithLanguage(AppLanguage.ENGLISH) {
+                        DetectAnyTheme {
+                            Box(Modifier.systemBarsPadding()) {
+                                if (page == 0) ScanScreen(controller, {}, { page = 1 })
+                                else ModulesScreen(controller)
+                            }
                         }
                     }
                 }
@@ -173,6 +186,7 @@ class ScanCoverageDeviceTest {
             assertEquals(0, controller.reportModel?.riskScore)
             assertFalse(ReportExporter.export(report).contains("screen."))
             controller.runAndWait(ScanTier.L1)
+            visible("L1 · Total")
             visible("2 collectors")
             expandObservations()
             visible("Not run")
@@ -191,12 +205,14 @@ class ScanCoverageDeviceTest {
             controller.runAndWait()
             scenario.onActivity { activity ->
                 activity.setContent {
-                    DetectAnyTheme {
-                        Box(Modifier.systemBarsPadding()) {
-                            when (page) {
-                                0 -> ScanScreen(controller, {}, { page = 2 })
-                                1 -> EvidenceScreen(controller)
-                                else -> ModulesScreen(controller)
+                    WithLanguage(AppLanguage.ENGLISH) {
+                        DetectAnyTheme {
+                            Box(Modifier.systemBarsPadding()) {
+                                when (page) {
+                                    0 -> ScanScreen(controller, {}, { page = 2 })
+                                    1 -> EvidenceScreen(controller)
+                                    else -> ModulesScreen(controller)
+                                }
                             }
                         }
                     }
@@ -223,7 +239,8 @@ class ScanCoverageDeviceTest {
             assertTrue(device.findObjects(By.text("Blocked")).size >= 2)
             page = 1
             visible("Findings shown are partial")
-            device.findObject(By.textContains("WEAK 0")).click()
+            tapLabel("Filter")
+            tapLabel("Weak 0")
             visible("No findings match this filter")
             page = 0
             visible("Detected · conclusive evidence")
@@ -256,6 +273,151 @@ class ScanCoverageDeviceTest {
             assertTrue(controller.lastDelta is ScanComparison.Delta)
         } finally {
             scenario.close()
+        }
+    }
+
+    // UI-FR-002: a focused risk opens its direct evidence on the Threats tab.
+    @Test fun reportLinksKeepThreatsSelectedAndFiltersCanBeCleared() {
+        device.wakeUp()
+        val controller = ScanController({ replay(hit = C9_INSTRUMENTATION, tier = it) }, { 19 }, { it })
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent { DetectAnyTheme(darkTheme = false) { AppShell(controller, AppLanguage.ENGLISH) } }
+            }
+            visible("L2 Full")
+            device.findObject(By.text("Start Scan")).click()
+            visible("Dynamic instrumentation")
+            visible("View 1 finding")
+            assertTrue(device.hasObject(By.res("start_scan")))
+            assertEquals("L2", controller.reportModel?.tier)
+            device.findObject(By.text("Dynamic instrumentation")).click()
+            visible("strong")
+            assertFalse(device.hasObject(By.text("test.strong")))
+            tapLabel("strong")
+            visible("test.strong")
+            device.pressBack()
+            visible("1 risk type · 1 finding")
+            assertTrue(device.findObjects(By.text("Threats")).size >= 2)
+            tapLabel("Filter")
+            tapLabel("Weak 0")
+            visible("No findings match")
+            tapLabel("Clear filter")
+            visible("strong")
+            device.findObject(By.text("Capabilities")).click()
+            visible("12 collectors")
+            device.findObject(By.text("Settings")).click()
+            visible("Redacted JSON")
+        }
+    }
+
+    // UI-FR-001/003 and UI-NFR-001: scoped overrides leave system settings untouched.
+    @Test fun narrowDarkShellCanBrowseChecksBeforeScanning() {
+        device.wakeUp()
+        val controller = ScanController({ replay(tier = it) }, { 19 }, { it })
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    val scale = androidx.compose.ui.platform.LocalDensity.current.density
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(scale, 1.3f)
+                    ) {
+                        Box(Modifier.widthIn(max = 320.dp)) {
+                            DetectAnyTheme(darkTheme = true) { AppShell(controller, AppLanguage.ENGLISH) }
+                        }
+                    }
+                }
+            }
+            visible("L2 Full")
+            device.findObject(By.text("L1 Quick")).click()
+            visible("system properties")
+            device.findObject(By.text("Capabilities")).click()
+            visible("Filesystem & Mounts")
+            assertFalse(device.hasObject(By.textContains("12 collectors")))
+            device.findObject(By.text("Settings")).click()
+            visible("Run a scan to enable JSON export")
+            device.findObject(By.text("Scan")).click()
+            visible("system properties")
+            device.findObject(By.text("Start Scan")).click()
+            visible("No findings in this scan")
+            assertEquals("L1", controller.reportModel?.tier)
+            device.findObject(By.text("L1 Quick")).click()
+            visible("L3 Deep")
+            device.findObject(By.text("L3 Deep")).click()
+            visible("L3 Deep")
+            assertEquals("L1", controller.reportModel?.tier)
+            val elapsed = requireNotNull(controller.reportModel).elapsedMs
+            visible("Total $elapsed ms")
+            assertEquals(1, device.findObjects(By.text("Browse capabilities")).size)
+            val summary = device.findObject(By.res("scan_summary")).visibleBounds
+            val score = device.findObject(By.text("Risk score")).visibleBounds
+            for (label in listOf("Total $elapsed ms", "Browse capabilities")) {
+                val bounds = device.findObject(By.text(label)).visibleBounds
+                assertTrue(summary.contains(bounds) && score.bottom <= bounds.top)
+            }
+            assertTrue(summary.contains(score))
+            assertTrue(summary.bottom <= device.findObject(By.text("L3 Deep")).visibleBounds.top)
+            assertTrue(summary.bottom <= device.findObject(By.res("start_scan")).visibleBounds.top)
+            tapLabel("Browse capabilities")
+            visible("L1 · Total $elapsed ms")
+            visible("2 collectors")
+        }
+    }
+
+    @Test fun languageChangesKeepTheReportAndOnlyOneExpandedRisk() {
+        device.wakeUp()
+        val controller = ScanController({ replay(tier = it, extra = listOf(
+            Finding("hosting.droidplugin", C6_MEMORY_MAP, Confidence.C, Finding.Category.VIRTUAL_ENV,
+                null, "Synthetic hosting", emptyMap()),
+            Finding("network.vpn_active", C11_BEHAVIORAL, Confidence.C, Finding.Category.NETWORK_MITM,
+                null, "Synthetic VPN", emptyMap()),
+        )) }, { 19 }, { it })
+        controller.runAndWait()
+        val original = requireNotNull(controller.reportModel)
+        val config = android.content.res.Configuration(inst.targetContext.resources.configuration)
+        config.setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
+        val cn = inst.targetContext.createConfigurationContext(config)
+        fun zh(id: Int) = cn.getString(id)
+        assertNotEquals("Settings", zh(R.string.tab_settings))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    var language by remember { mutableStateOf(AppLanguage.ENGLISH) }
+                    DetectAnyTheme { AppShell(controller, language) { language = it } }
+                }
+            }
+            tapLabel("Settings")
+            tapLabel("Language")
+            tapLabel(zh(R.string.language_chinese))
+            visible(zh(R.string.settings_language))
+            assertTrue(device.hasObject(By.res("export_report")))
+            assertTrue(device.hasObject(By.res("tab_settings")))
+            assertTrue(device.hasObject(By.res("tab_evidence")))
+            tapLabel(zh(R.string.tab_threats))
+            visible(zh(R.string.risk_r302))
+            tapLabel(zh(R.string.select_grade))
+            tapLabel(cn.getString(R.string.filter_weak, 2))
+            visible(zh(R.string.grade_weak))
+            tapLabel(zh(R.string.risk_r302))
+            visible(zh(R.string.obs_hosted))
+            tapLabel(zh(R.string.risk_r601))
+            visible(zh(R.string.obs_vpn))
+            assertFalse(device.hasObject(By.text(zh(R.string.obs_hosted))))
+            tapLabel(zh(R.string.obs_vpn))
+            visible("network.vpn_active")
+            visible(zh(R.string.rule))
+            device.pressBack()
+            device.waitForIdle(1200)
+            tapLabel(zh(R.string.tab_capabilities))
+            visible(zh(R.string.obs_screen))
+            tapLabel(zh(R.string.tab_scan))
+            visible(zh(R.string.risk_score))
+            visible(cn.getString(R.string.modules_total_ms, original.elapsedMs))
+            assertEquals(1, device.findObjects(By.text(zh(R.string.browse_capabilities))).size)
+            tapLabel(zh(R.string.tab_settings))
+            tapLabel(zh(R.string.settings_language))
+            tapLabel("English")
+            visible("Online updates")
+            assertSame(original, controller.reportModel)
         }
     }
 

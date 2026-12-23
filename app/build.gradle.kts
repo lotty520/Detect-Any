@@ -37,6 +37,11 @@ android {
         }
     }
 
+    // The in-app picker must also work offline after a bundle install.
+    bundle {
+        language { enableSplit = false }
+    }
+
     buildTypes {
         debug {
             val marker = providers.gradleProperty("DA_RI_BUILD").orNull.orEmpty()

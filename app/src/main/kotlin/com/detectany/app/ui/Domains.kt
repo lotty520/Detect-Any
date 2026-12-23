@@ -1,5 +1,6 @@
 package com.detectany.app.ui
 
+import com.detectany.app.R
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
@@ -202,35 +203,35 @@ private val CONF_RANKS = listOf(Confidence.A, Confidence.B, Confidence.C)  // Ra
 
 // Capability groups.
 
-enum class CapabilityDomain(val title: String, val desc: String, val members: List<CollectorId>) {
-    ENVIRONMENT("Filesystem & Mounts", "Signature paths, mount checks, system CAs and filesystem metadata", listOf(CollectorId.C1_PATH, CollectorId.C2_MOUNT)),
-    PROPERTIES("Property Consistency", "Full property snapshot, area gaps, paired-prop deviation", listOf(CollectorId.C3_PROPERTY)),
-    ENDPOINTS("Network Endpoints", "Unix domain sockets, file socket paths (gated)", listOf(CollectorId.C4_ENDPOINT)),
-    APPS("App Fingerprints", "Declarative enumeration, cert pinning, DEX content probes", listOf(CollectorId.C5_APP_FINGERPRINT)),
-    MEMORY("Memory & Injection Traces", "maps/smaps/solist cross-checks, RWX self-probe, fd linkage", listOf(CollectorId.C6_MEMORY_MAP)),
-    INTEGRITY("Integrity & Self-Protection", "prologue/GOT verification, signature digest, anti-debug", listOf(CollectorId.C7_CODE_INTEGRITY)),
-    ATTEST("Hardware Attestation (L3)", "Keymaster chain, CRL, field cross-checks", listOf(CollectorId.C13_ATTESTATION)),
-    KERNEL("Kernel Interface Behavior", "supercall probes, SELinux errno semantics, triple-path diff", listOf(CollectorId.C8_BEHAVIOR)),
-    INSTRUMENTATION("Instrumentation Detection", "Frida defenses: strings / D-Bus protocol / RWX pages", listOf(CollectorId.C9_INSTRUMENTATION)),
-    VIRTUAL_ENV("Virtual Environment", "4-dimension emulator cross: props/hardware/sensors/GL", listOf(CollectorId.C10_VIRTUAL_ENV)),
-    BEHAVIORAL("Behavioral Anomalies", "VPN/proxy/accessibility automation/battery", listOf(CollectorId.C11_BEHAVIORAL)),
-    SCREEN_SHARE("Screen Share Detection", "scrcpy sockets/HID, virtual displays, remote desktop, touch obscuration", listOf(CollectorId.C12_SCREEN_SHARE)),
+enum class CapabilityDomain(val title: Int, val desc: Int, val members: List<CollectorId>) {
+    ENVIRONMENT(R.string.area_environment, R.string.about_environment, listOf(CollectorId.C1_PATH, CollectorId.C2_MOUNT)),
+    PROPERTIES(R.string.area_properties, R.string.about_properties, listOf(CollectorId.C3_PROPERTY)),
+    ENDPOINTS(R.string.area_endpoints, R.string.about_endpoints, listOf(CollectorId.C4_ENDPOINT)),
+    APPS(R.string.area_apps, R.string.about_apps, listOf(CollectorId.C5_APP_FINGERPRINT)),
+    MEMORY(R.string.area_memory, R.string.about_memory, listOf(CollectorId.C6_MEMORY_MAP)),
+    INTEGRITY(R.string.area_integrity, R.string.about_integrity, listOf(CollectorId.C7_CODE_INTEGRITY)),
+    ATTEST(R.string.area_attest, R.string.about_attest, listOf(CollectorId.C13_ATTESTATION)),
+    KERNEL(R.string.area_kernel, R.string.about_kernel, listOf(CollectorId.C8_BEHAVIOR)),
+    INSTRUMENTATION(R.string.area_instrumentation, R.string.about_instrumentation, listOf(CollectorId.C9_INSTRUMENTATION)),
+    VIRTUAL_ENV(R.string.area_virtual_env, R.string.about_virtual_env, listOf(CollectorId.C10_VIRTUAL_ENV)),
+    BEHAVIORAL(R.string.area_behavioral, R.string.about_behavioral, listOf(CollectorId.C11_BEHAVIORAL)),
+    SCREEN_SHARE(R.string.area_screen_share, R.string.about_screen_share, listOf(CollectorId.C12_SCREEN_SHARE)),
 }
 
 /** Short collector names for evidence and capability rows. */
-val CollectorId.shortName: String
+val CollectorId.shortName: Int
     get() = when (this) {
-        CollectorId.C1_PATH -> "Path Probing"
-        CollectorId.C2_MOUNT -> "Mounts, Device IDs & System CAs"
-        CollectorId.C3_PROPERTY -> "Property Enumeration"
-        CollectorId.C4_ENDPOINT -> "Endpoint Probing"
-        CollectorId.C5_APP_FINGERPRINT -> "App Fingerprints"
-        CollectorId.C6_MEMORY_MAP -> "Memory Maps"
-        CollectorId.C7_CODE_INTEGRITY -> "Integrity Check"
-        CollectorId.C8_BEHAVIOR -> "Behavior Probes"
-        CollectorId.C9_INSTRUMENTATION -> "Instrumentation Probes"
-        CollectorId.C10_VIRTUAL_ENV -> "Virtual Environment"
-        CollectorId.C11_BEHAVIORAL -> "Behavioral Detection"
-        CollectorId.C12_SCREEN_SHARE -> "Screen Share"
-        CollectorId.C13_ATTESTATION -> "Hardware Attestation"
+        CollectorId.C1_PATH -> R.string.collector_c1_path
+        CollectorId.C2_MOUNT -> R.string.collector_c2_mount
+        CollectorId.C3_PROPERTY -> R.string.collector_c3_property
+        CollectorId.C4_ENDPOINT -> R.string.collector_c4_endpoint
+        CollectorId.C5_APP_FINGERPRINT -> R.string.collector_c5_app_fingerprint
+        CollectorId.C6_MEMORY_MAP -> R.string.collector_c6_memory_map
+        CollectorId.C7_CODE_INTEGRITY -> R.string.collector_c7_code_integrity
+        CollectorId.C8_BEHAVIOR -> R.string.collector_c8_behavior
+        CollectorId.C9_INSTRUMENTATION -> R.string.collector_c9_instrumentation
+        CollectorId.C10_VIRTUAL_ENV -> R.string.collector_c10_virtual_env
+        CollectorId.C11_BEHAVIORAL -> R.string.collector_c11_behavioral
+        CollectorId.C12_SCREEN_SHARE -> R.string.collector_c12_screen_share
+        CollectorId.C13_ATTESTATION -> R.string.collector_c13_attestation
     }

@@ -35,11 +35,11 @@ run_scan_export() {
   local tag=$1
   $A shell am force-stop $PKG
   $A shell am start -n $PKG/.MainActivity >/dev/null; sleep 4
-  tap "Start Scan" || return 1
+  tap 'resource-id="start_scan"' || return 1
   sleep 12
   # Use the report export action in Settings.
-  tap "Settings" || return 1; sleep 2
-  tap "Export structured report" || return 1; sleep 3
+  tap 'resource-id="tab_settings"' || return 1; sleep 2
+  tap 'resource-id="export_report"' || return 1; sleep 3
   local newest=$($A shell "ls -t /sdcard/Android/data/$PKG/files/ 2>/dev/null | head -1" | tr -d '\r')
   [ -n "$newest" ] || { echo "  !! No export found"; return 1; }
   $A pull "/sdcard/Android/data/$PKG/files/$newest" "$OUT/scan-$tag.json" >/dev/null
@@ -72,8 +72,8 @@ attach_and_scan() { # $1=label
     echo "  !! Attach failed: $(tail -2 "$OUT/attach-$tag.log" 2>/dev/null)"; kill $att 2>/dev/null; return 1
   fi
   echo "  attached ✓ Starting scan"
-  tap "Start Scan" && sleep 12
-  tap "Settings"; sleep 2; tap "Export structured report"; sleep 3
+  tap 'resource-id="start_scan"' && sleep 12
+  tap 'resource-id="tab_settings"'; sleep 2; tap 'resource-id="export_report"'; sleep 3
   local newest=$($A shell "ls -t /sdcard/Android/data/$PKG/files/ 2>/dev/null | head -1" | tr -d '\r')
   [ -n "$newest" ] && $A pull "/sdcard/Android/data/$PKG/files/$newest" "$OUT/scan-$tag.json" >/dev/null && echo "  → scan-$tag.json"
   kill $att 2>/dev/null; wait $att 2>/dev/null

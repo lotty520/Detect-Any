@@ -4,7 +4,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Radar
@@ -38,6 +47,11 @@ import com.detectany.app.ui.ModulesScreen
 import com.detectany.app.ui.ScanController
 import com.detectany.app.ui.ScanScreen
 import com.detectany.app.ui.SettingsScreen
+import com.detectany.app.ui.AppLanguage
+import com.detectany.app.ui.WithLanguage
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 class MainActivity : ComponentActivity() {
 
@@ -63,10 +77,18 @@ class MainActivity : ComponentActivity() {
                 androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
             )
         }
+        val preferences = getSharedPreferences("ui", MODE_PRIVATE)
         setContent {
+            var language by remember {
+                val saved = preferences.getString("language", null)
+                mutableStateOf(AppLanguage.entries.firstOrNull { it.tag == saved } ?: AppLanguage.SYSTEM)
+            }
             DetectAnyTheme {
                 Surface {
-                    AppShell(orchestrator)
+                    AppShell(remember { ScanController(orchestrator) }, language) { selected ->
+                        language = selected
+                        preferences.edit().putString("language", selected.tag).apply()
+                    }
                 }
             }
         }
@@ -114,12 +136,20 @@ private val TABS = listOf(
     Tab("settings", R.string.tab_settings, Icons.Filled.Settings),
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AppShell(orchestrator: ScanOrchestrator) {
+internal fun AppShell(
+    controller: ScanController,
+    language: AppLanguage = AppLanguage.SYSTEM,
+    onLanguage: (AppLanguage) -> Unit = {},
+) {
+    WithLanguage(language) { MainTabs(controller, language, onLanguage) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun MainTabs(controller: ScanController, language: AppLanguage, onLanguage: (AppLanguage) -> Unit) {
     val nav = rememberNavController()
-    val controller = remember { ScanController(orchestrator) }
-    val currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route
+    val currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route?.substringBefore('?') ?: "scan"
     val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
 
     androidx.compose.runtime.LaunchedEffect(controller.statusLine) {
@@ -129,29 +159,39 @@ fun AppShell(orchestrator: ScanOrchestrator) {
         }
     }
 
+    val colors = MaterialTheme.colorScheme
     Scaffold(
+        modifier = Modifier.semantics { testTagsAsResourceId = true },
+        containerColor = colors.background,
         snackbarHost = { androidx.compose.material3.SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = {
-                    // Use the selected tab as the page title.
-                    val titleRes = TABS.firstOrNull { it.route == currentRoute }?.labelRes
-                    Text(
-                        titleRes?.let { stringResource(it) } ?: stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
+                    val current = TABS.firstOrNull { it.route == currentRoute }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        if (currentRoute == "scan") {
+                            Icon(Icons.Filled.Shield, null, tint = colors.primary, modifier = Modifier.size(27.dp))
+                        }
+                        Text(
+                            stringResource(if (currentRoute == "scan") R.string.app_name else current?.labelRes ?: R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                        )
+                    }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
             )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = colors.surface, tonalElevation = 0.dp) {
                 TABS.forEach { tab ->
                     val selected = currentRoute == tab.route
                     NavigationBarItem(
+                        modifier = Modifier.testTag("tab_${tab.route}"),
                         selected = selected,
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = colors.primary.copy(alpha = 0.12f),
+                            selectedTextColor = colors.primary,
+                        ),
                         onClick = {
                             if (selected) return@NavigationBarItem
                             // Prefer the existing back stack, then restore the saved tab.
@@ -168,23 +208,30 @@ fun AppShell(orchestrator: ScanOrchestrator) {
                                 TabIcon(tab, selected)
                             }
                         },
-                        label = { Text(stringResource(tab.labelRes)) },
+                        label = {
+                            val scale = LocalDensity.current.fontScale
+                            Text(stringResource(tab.labelRes), maxLines = 1,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = (12f / scale.coerceIn(1f, 1.5f)).sp,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        },
                     )
                 }
             }
         },
     ) { inner ->
-        AppNavHost(nav, controller, Modifier.padding(inner))
+        Box(Modifier.fillMaxSize().padding(inner), contentAlignment = Alignment.TopCenter) {
+            AppNavHost(nav, controller, language, onLanguage, Modifier.widthIn(max = 640.dp).fillMaxSize())
+        }
     }
 
 }
 
 @Composable
 private fun TabIcon(tab: Tab, selected: Boolean) {
-    val label = stringResource(tab.labelRes)
     Icon(
         tab.icon,
-        contentDescription = label,
+        contentDescription = null,
         // Use theme colors for inactive tabs.
         tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -202,7 +249,10 @@ fun navigateTab(nav: NavHostController, route: String) {
 }
 
 @Composable
-private fun AppNavHost(nav: NavHostController, controller: ScanController, modifier: Modifier) {
+private fun AppNavHost(
+    nav: NavHostController, controller: ScanController, language: AppLanguage,
+    onLanguage: (AppLanguage) -> Unit, modifier: Modifier,
+) {
     NavHost(navController = nav, startDestination = "scan", modifier = modifier) {
         composable(
             "scan",
@@ -217,6 +267,6 @@ private fun AppNavHost(nav: NavHostController, controller: ScanController, modif
             EvidenceScreen(controller, scrollToThreat = entry.arguments?.getString("threat"))
         }
         composable("modules") { ModulesScreen(controller) }
-        composable("settings") { SettingsScreen(controller) }
+        composable("settings") { SettingsScreen(controller, language, onLanguage) }
     }
 }

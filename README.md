@@ -25,7 +25,9 @@ Download the APK from https://github.com/lotty520/Detect-Any/releases/latest and
 
 1. Read the 0–100 score, risk rating and verdict alongside coverage. The score summarizes evidence strength. Retry an incomplete scan.
 2. Tap a [risk type](site/detection.md#risk-report) to see its evidence in **Threats**. The number in parentheses counts observations. Installed-app matches appear separately and carry no points.
-3. Expand a finding to inspect the rule, collector, evidence grade and observations. After L2 or L3, tap **Development & debugging** to review eight unscored readings, even when there are no findings.
+3. In **Threats**, expand one risk type at a time. Use **Filter** to narrow findings by evidence strength. Tap a finding to inspect the rule, collector and observations. After L2 or L3, tap **Development & debugging** to review eight unscored readings, even when there are no findings.
+
+**Settings → Language** switches between the system default, Simplified Chinese and English without clearing the current scan. Rule identifiers, technical evidence and JSON reports retain their original values.
 
 L1 and L2 can run offline. Some checks contact services on the device over loopback. Builds with signed updates enabled can check GitHub at startup. L3 can request Google's public attestation revocation list. Review exported reports for personal information before sharing.
 

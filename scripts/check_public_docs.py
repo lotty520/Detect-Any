@@ -16,6 +16,18 @@ HAN = re.compile(
     r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
     r"\U00020000-\U0002fa1f\U00030000-\U0003347f]"
 )
+SIMPLIFIED_CHINESE = "app/src/main/res/values-b+zh+Hans/strings.xml"
+TRANSLATION = re.compile(
+    r'\s*(?:<string name="[a-z0-9_]+">[^<>]*</string>'
+    r'|<item quantity="other">[^<>]*</item>)\s*'
+)
+
+
+def _translation(path: str, line: str) -> bool:
+    """Allow translated values only. Comments, keys and all other files stay English."""
+    return path == SIMPLIFIED_CHINESE and TRANSLATION.fullmatch(line) is not None
+
+
 LINK = re.compile(r"\]\(\s*<?([^\s)>]+)")
 REPO = "https://github.com/lotty520/Detect-Any/"
 
@@ -73,7 +85,7 @@ def main() -> int:
     lines = _git("grep", "--cached", "-Inz", "-e", ".") if files else ""
     for match in re.finditer(r"([^\0]+)\0(\d+)\0([^\n]*)\n", lines):
         path, number, line = match.groups()
-        if HAN.search(line) and not _private(path):
+        if HAN.search(line) and not _private(path) and not _translation(path, line):
             errors.append(f"{path}:{number} use English in tracked text")
     if errors:
         print("\n".join(errors), file=sys.stderr)

@@ -1,262 +1,251 @@
 package com.detectany.app.ui
 
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.detectany.app.R
 import com.detectany.core.model.CollectorId
-import com.detectany.core.model.Confidence
-import com.detectany.core.model.Finding
 import com.detectany.feature.report.ReportModel
 
-/**
- * Show the affected threat, severity and supporting evidence together.
- */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
-    val m = controller.reportModel
-    if (m == null) {
-        EmptyPage(
-            stringResource(controller.emptyTitle(R.string.threats_empty_title)),
-            stringResource(R.string.threats_empty_hint),
-        )
+    val model = controller.reportModel
+    if (model == null) {
+        EmptyPage(stringResource(controller.emptyTitle(R.string.threats_empty_title)),
+            stringResource(R.string.threats_empty_hint))
         return
     }
-    var filterConfidence by remember(m) { mutableStateOf<String?>(null) }
-
-    val groups = remember(m, filterConfidence, scrollToThreat) {
-        m.evidenceGroups(filterConfidence, scrollToThreat)
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        CoverageNotice(m, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        if (m.findings.isNotEmpty()) FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            val strong = m.findings.count { it.confidenceLabel == "STRONG" }
-            val medium = m.findings.count { it.confidenceLabel == "MED" }
-            val weak = m.findings.count { it.confidenceLabel == "WEAK" }
-            val sev = severityColors()
-            FilterChip(
-                selected = filterConfidence == "STRONG",
-                onClick = { filterConfidence = if (filterConfidence == "STRONG") null else "STRONG" },
-                label = { Text(stringResource(R.string.filter_strong, strong)) },
-                leadingIcon = { Box(Modifier.size(8.dp).background(sev.critical, MaterialTheme.shapes.extraSmall)) },
-                shape = MaterialTheme.shapes.small,
-            )
-            FilterChip(
-                selected = filterConfidence == "MED",
-                onClick = { filterConfidence = if (filterConfidence == "MED") null else "MED" },
-                label = { Text(stringResource(R.string.filter_med, medium)) },
-                leadingIcon = { Box(Modifier.size(8.dp).background(sev.warning, MaterialTheme.shapes.extraSmall)) },
-                shape = MaterialTheme.shapes.small,
-            )
-            FilterChip(
-                selected = filterConfidence == "WEAK",
-                onClick = { filterConfidence = if (filterConfidence == "WEAK") null else "WEAK" },
-                label = { Text(stringResource(R.string.filter_weak, weak)) },
-                leadingIcon = { Box(Modifier.size(8.dp).background(sev.watch, MaterialTheme.shapes.extraSmall)) },
-                shape = MaterialTheme.shapes.small,
-            )
-            Text(
-                stringResource(R.string.threats_count, groups.count { it.key != APP_LIST_GROUP },
-                    groups.sumOf { it.findings.size }),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-
-        LazyColumn(
-            // Clearing a grade filter must reveal the focused group above the first graded row.
-            state = key(filterConfidence) { rememberLazyListState() },
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            val environments = if (filterConfidence == null) m.environmentGroups else emptyList()
-            environments.firstOrNull { it.code == scrollToThreat }?.let { focused ->
-                item(key = focused.code) { EnvironmentCard(focused, initiallyExpanded = true) }
-            }
-            if (groups.isEmpty() && filterConfidence != null) item { Text(stringResource(R.string.filter_empty)) }
-            items(groups, key = { it.key }) { g -> ThreatCard(g, g.key == scrollToThreat) }
-            items(environments.filterNot { it.code == scrollToThreat }, key = { it.code }) {
-                EnvironmentCard(it)
-            }
-        }
-    }
+    key(model, scrollToThreat) { EvidenceList(model, scrollToThreat) }
 }
 
 @Composable
-private fun ThreatCard(g: ThreatGroup, initiallyExpanded: Boolean) {
-    var expanded by remember(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
-    val sev = severityColors()
-    val catColor = categoryColor(g.category)
-    val worstLabel = when (g.worst) { Confidence.A -> "STRONG"; Confidence.B -> "MED"; else -> "WEAK" }
-
-    Card(
-        shape = MaterialTheme.shapes.medium,
-        elevation = CardDefaults.cardElevation(defaultElevation = if (g.worst == Confidence.A) 2.dp else 1.dp),
-        modifier = Modifier.fillMaxWidth(),
+private fun EvidenceList(model: ReportModel, focus: String?) {
+    val context = LocalContext.current
+    var filter by remember { mutableStateOf<String?>(null) }
+    var expanded by remember(filter) { mutableStateOf(focus) }
+    var detail by remember { mutableStateOf<Pair<ThreatGroup, ReportModel.FindingView>?>(null) }
+    val groups = remember(filter) { model.evidenceGroups(filter, focus) }
+    val risks = groups.filterNot { it.key == APP_LIST_GROUP }
+    val apps = groups.firstOrNull { it.key == APP_LIST_GROUP }
+    val environments = if (filter == null) model.environmentGroups else emptyList()
+    val unscoredFirst = focus == APP_LIST_GROUP || environments.any { it.code == focus }
+    fun toggle(code: String) { expanded = if (expanded == code) null else code }
+    LazyColumn(
+        state = key(filter) { rememberLazyListState() },
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
     ) {
-        Row(Modifier.height(IntrinsicSize.Min).animateContentSize()) {
-            // Severity stripe.
-            Box(
-                Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(if (g.worst == Confidence.A) sev.critical else if (g.worst == Confidence.B) sev.warning else sev.watch),
-            )
-            Column(Modifier.padding(start = 12.dp, end = 14.dp, top = 14.dp, bottom = 14.dp).weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(g.name, style = MaterialTheme.typography.titleMedium)
-                        if (g.desc.isNotEmpty()) {
-                            Text(
-                                g.desc,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+        item {
+            CoverageNotice(model, Modifier.padding(vertical = 6.dp))
+            if (model.findings.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val count = groups.sumOf { it.findings.size }
+                    val riskCount = pluralStringResource(R.plurals.risk_type_count, risks.size, risks.size)
+                    val evidenceCount = pluralStringResource(R.plurals.finding_count, count, count)
+                    Text("$riskCount · $evidenceCount", Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    GradeFilter(model, filter) { filter = it }
+                }
+            }
+        }
+        if (groups.isEmpty() && filter != null) item {
+            Panel {
+                Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.filter_empty), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { filter = null }) { Text(stringResource(R.string.clear_filter)) }
+                }
+            }
+        }
+
+        fun androidx.compose.foundation.lazy.LazyListScope.groupRows(rows: List<ThreatGroup>) {
+            rows.forEachIndexed { index, group ->
+                val open = expanded == group.key
+                val title = if (group.key == APP_LIST_GROUP) context.getString(R.string.app_list)
+                    else context.riskLabel(group.key, group.name.removePrefix("${group.key} · "))
+                val last = index == rows.lastIndex
+                item(key = group.key) {
+                    val state = stringResource(if (open) R.string.state_open else R.string.state_closed)
+                    Surface(shape = rowShape(index == 0, last && !open), color = MaterialTheme.colorScheme.surface) {
+                        Column {
+                            if (index > 0) RowDivider()
+                            Row(Modifier.fillMaxWidth().semantics { stateDescription = state }
+                                .clickable(role = Role.Button) { toggle(group.key) }
+                                .heightIn(min = 58.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (group.key != APP_LIST_GROUP) {
+                                    Text(group.key, fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                                Text(group.findings.size.toString(), style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null,
+                                    Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
-                    ConfidenceBadge(worstLabel)
-                    Text(
-                        "${g.findings.size}",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = catColor,
-                    )
-                    Icon(
-                        if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
-                if (expanded) {
-                    g.findings.forEachIndexed { idx, f ->
-                        FindingItem(f, initiallyExpanded && (idx == 0 || "evidence" in f.raw))
+                if (open) {
+                    // Position within this group preserves repeated, equal findings.
+                    items(group.findings.size, key = { "${group.key}/$it" }) { position ->
+                        val finding = group.findings[position]
+                        Surface(shape = rowShape(false, last && position == group.findings.lastIndex),
+                            color = MaterialTheme.colorScheme.surface) {
+                            Column {
+                                if (group.key == APP_LIST_GROUP && position == 0) {
+                                    Text(stringResource(R.string.unscored_apps), Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                RowDivider()
+                                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { detail = group to finding }
+                                    .heightIn(min = 52.dp).padding(start = 22.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    ConfidenceBadge(finding.confidenceLabel)
+                                    Text(finding.displayTitle(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                    ForwardIcon()
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+        fun androidx.compose.foundation.lazy.LazyListScope.unscored() {
+            if (apps == null && environments.isEmpty()) return
+            item {
+                Column(Modifier.padding(top = 12.dp, bottom = 8.dp)) { SectionHeader(stringResource(R.string.not_scored)) }
+            }
+            val ordered = environments.sortedByDescending { it.code == focus }
+            if (apps != null && focus == APP_LIST_GROUP) groupRows(listOf(apps))
+            items(ordered, key = { it.code }) { env ->
+                Column(Modifier.padding(bottom = 8.dp)) {
+                    EnvironmentCard(env, isOpen = expanded == env.code, onToggle = { toggle(env.code) })
+                }
+            }
+            if (apps != null && focus != APP_LIST_GROUP) groupRows(listOf(apps))
+        }
+        if (unscoredFirst) {
+            unscored()
+            if (risks.isNotEmpty()) item {
+                Column(Modifier.padding(vertical = 10.dp)) { SectionHeader(stringResource(R.string.risk_types, risks.size)) }
+            }
+        }
+        groupRows(risks)
+        if (!unscoredFirst) unscored()
+        item { Spacer(Modifier.height(12.dp)) }
     }
+    detail?.let { (group, finding) -> FindingDetails(group, finding) { detail = null } }
+}
+
+private fun rowShape(first: Boolean, last: Boolean): RoundedCornerShape {
+    val top = if (first) 18.dp else 0.dp
+    val bottom = if (last) 18.dp else 0.dp
+    return RoundedCornerShape(top, top, bottom, bottom)
 }
 
 @Composable
-private fun FindingItem(f: ReportModel.FindingView, initiallyExpanded: Boolean) {
-    var expanded by remember(f, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp)
-            .clickable { expanded = !expanded }
-            .animateContentSize(),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ConfidenceBadge(f.confidenceLabel)
-            Text(
-                f.evidenceTitle(),
-                fontFamily = FontFamily.Monospace,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = if ("additionalWifiProxyTypes" in f.raw) 2 else 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+private fun RowDivider() {
+    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+}
+
+@Composable
+private fun GradeFilter(model: ReportModel, filter: String?, select: (String?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Icon(Icons.Filled.FilterList, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(filter?.let(::gradeLabel) ?: R.string.select_grade))
         }
-        if (expanded) {
-            Column(Modifier.padding(top = 6.dp, start = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                f.framework?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-                Text(f.detail, style = MaterialTheme.typography.bodySmall)
-                val src = runCatching { CollectorId.valueOf(f.collector).shortName }.getOrDefault(f.collector)
-                Text(
-                    stringResource(R.string.finding_source, src, f.ruleId, categoryLabel(f.category)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        AppMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(null to R.string.grade_total, "STRONG" to R.string.filter_strong,
+                "MED" to R.string.filter_med, "WEAK" to R.string.filter_weak).forEach { (grade, title) ->
+                val count = model.findings.count { grade == null || it.confidenceLabel == grade }
+                DropdownMenuItem(
+                    text = { Text(stringResource(title, count)) },
+                    trailingIcon = { if (filter == grade) Icon(Icons.Filled.Check, null) },
+                    onClick = { open = false; select(grade) },
                 )
-                if (f.raw.isNotEmpty()) {
-                    Text(
-                        stringResource(R.string.raw_observations),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    f.raw.forEach { (k, v) ->
-                        Text(
-                            "  $k = $v",
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
             }
         }
     }
 }
 
-/** Use theme colors for contrast in both schemes. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun categoryColor(category: Finding.Category): Color = with(severityColors()) {
-    when (category) {
-        Finding.Category.HOOK, Finding.Category.ZYGISK -> critical
-        Finding.Category.ANTI_DETECT_PRESENT, Finding.Category.REPACKAGED -> warning
-        else -> warning
+private fun FindingDetails(group: ThreatGroup, finding: ReportModel.FindingView, dismiss: () -> Unit) {
+    val language = LocalAppLanguage.current
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface) {
+        WithLanguage(language) { FindingContent(group, finding, dismiss) }
+    }
+}
+
+@Composable
+private fun FindingContent(group: ThreatGroup, finding: ReportModel.FindingView, dismiss: () -> Unit) {
+    val context = LocalContext.current
+    val source = CollectorId.entries.firstOrNull { it.name == finding.collector }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(finding.displayTitle(), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            ConfidenceBadge(finding.confidenceLabel)
+            IconButton(onClick = dismiss) { Icon(Icons.Filled.Close, stringResource(android.R.string.cancel)) }
+        }
+        SelectionContainer {
+            Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (group.desc.isNotBlank() && group.key != APP_LIST_GROUP) {
+                    Text(group.desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                finding.framework?.takeUnless { group.desc.startsWith("$it ·") }?.let {
+                    Text(it, style = MaterialTheme.typography.labelLarge)
+                }
+                if (finding.detail.isNotBlank()) Text(finding.detail, style = MaterialTheme.typography.bodyMedium)
+                HorizontalDivider()
+                ValueRow(stringResource(R.string.source), source?.let { stringResource(it.shortName) } ?: finding.collector)
+                ValueRow(stringResource(R.string.category), context.categoryName(finding.category))
+                Text(stringResource(R.string.rule), style = MaterialTheme.typography.labelMedium)
+                Text(finding.ruleId, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                if (finding.raw.isNotEmpty()) {
+                    SectionHeader(stringResource(R.string.raw_observations))
+                    finding.raw.forEach { (key, value) -> ValueRow(key, value) }
+                }
+            }
+        }
     }
 }
 
 @Composable
 fun EmptyPage(title: String, hint: String) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Icon(Icons.Filled.ManageSearch, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(14.dp))
+        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text(hint, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
