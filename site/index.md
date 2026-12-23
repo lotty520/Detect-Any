@@ -9,7 +9,7 @@ Detect-Any checks an Android device for signs of modification and shows the obse
 
 Start with **L2 Full**. Tap **Start Scan**, then check **Capabilities** to see which collectors completed. In **Threats**, open a finding to see what triggered it.
 
-![L2 scan on an Android emulator](https://raw.githubusercontent.com/lotty520/Detect-Any/main/screenshots/demo-scan-v18.gif)
+![Sample L2 scan, risk types and capabilities](https://raw.githubusercontent.com/lotty520/Detect-Any/main/screenshots/demo-scan-v19.gif)
 
 USB debugging alone adds no risk points. Review the [evidence grades](detection.md) and [limits of observation](boundaries.md) before acting on a result.
 

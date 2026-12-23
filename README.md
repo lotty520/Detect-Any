@@ -13,7 +13,7 @@ Android environment integrity scanner for **Android 7.0 and later**. Inspect sig
 
 Download the APK from https://github.com/lotty520/Detect-Any/releases/latest and compare its SHA-256 checksum with the release notes. Open the app and tap **Start Scan** to run L2.
 
-![Detect-Any full scan on an Android emulator, UI v18](screenshots/demo-scan-v18.gif)
+![Detect-Any UI v19 showing a sample scan, risk types and capabilities](screenshots/demo-scan-v19.gif)
 
 ## Read a scan
 

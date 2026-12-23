@@ -19,8 +19,8 @@ android {
         applicationId = "com.detectany.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.6.0"
+        versionCode = 10
+        versionName = "0.7.0"
 
         // Supply the Base64 X.509 Ed25519 public key to verify imports. Background refresh
         // also requires an HTTPS URL for an envelope or an ordered update index.
