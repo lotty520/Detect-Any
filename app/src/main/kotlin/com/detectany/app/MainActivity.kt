@@ -74,21 +74,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Use a main-thread executor compatible with the minimum API.
-        val executor = if (android.os.Build.VERSION.SDK_INT >= 28) mainExecutor
-        else java.util.concurrent.Executors.newSingleThreadExecutor()
-        screenRecordingHandle = com.detectany.collectors.screenshare.ScreenRecordingMonitor
-            .register(this, executor)
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            screenRecordingHandle = com.detectany.collectors.screenshare.ScreenRecordingMonitor
+                .register(this, mainExecutor)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        // Read display state from the application context after activity startup.
+        com.detectany.collectors.screenshare.InputEventMonitor.resume(this)
         runCatching { com.detectany.collectors.screenshare.SelfDisplayTracker.update(this) }
     }
 
+    override fun onPause() {
+        com.detectany.collectors.screenshare.InputEventMonitor.pause(this)
+        com.detectany.collectors.screenshare.SelfDisplayTracker.remove(this)
+        super.onPause()
+    }
+
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
-        runCatching { com.detectany.collectors.screenshare.InputEventMonitor.onMotionEvent(ev) }
+        runCatching { com.detectany.collectors.screenshare.InputEventMonitor.onMotionEvent(ev, this) }
         return super.dispatchTouchEvent(ev)
     }
 

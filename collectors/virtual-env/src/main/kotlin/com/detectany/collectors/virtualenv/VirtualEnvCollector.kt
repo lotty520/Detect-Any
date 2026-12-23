@@ -28,8 +28,14 @@ class VirtualEnvCollector(
         findings += checkHardwareArtifacts()
         findings += checkCpuArchitecture(input)
         findings += checkSensors()
-        findings += checkContainer()
+        val user = UserEnvironmentProbe.read(context)
+        findings += UserEnvironmentProbe.findings(user)
+        val container = ContainerInputs.capture(context)
+        val baseline = container.baseline()
+        findings += baseline
         findings += checkGlRenderer()
+        val diagnostics = Reading.read { ContainerDiagnostics.collect(context, container, baseline) }.value.orEmpty()
+        val identity = Reading.read { ContainerDiagnostics.runtime(context, input.tier) }.value.orEmpty()
         CollectorResult(
             collector = id,
             status = CollectorResult.Status.OK,
@@ -37,10 +43,10 @@ class VirtualEnvCollector(
             meta = mapOf(
                 "fingerprint" to Build.FINGERPRINT.takeLast(30),
                 "cpuAbi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
-            ),
+            ) + user.toMeta() + diagnostics + identity,
         )
-    } catch (e: Throwable) {
-        CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
+    } catch (_: Throwable) {
+        CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to "C10 unavailable"))
     }
 
     // Build properties.
@@ -105,34 +111,6 @@ class VirtualEnvCollector(
                 ),
             )
         }
-    }
-
-    /**
-     * Start with weak evidence for UID and package discrepancies.
-     */
-    private fun checkUidOwnership(): List<Finding> {
-        val mine = context.packageName
-        val pkgs = runCatching {
-            context.packageManager.getPackagesForUid(android.os.Process.myUid())
-        }.getOrNull()
-        val uidMismatch = pkgs != null && pkgs.isNotEmpty() && pkgs.none { it == mine }
-        val cgroup = runCatching { java.io.File("/proc/self/cgroup").readText() }.getOrDefault("")
-        val cgroupMismatch = ContainerMatching.cgroupUidMismatch(cgroup, android.os.Process.myUid())
-        if (!uidMismatch && !cgroupMismatch) return emptyList()
-        return listOf(
-            Finding(
-                ruleId = "virtual.uid_mismatch",
-                collector = id,
-                confidence = Confidence.C,
-                category = Finding.Category.VIRTUAL_ENV,
-                framework = null,
-                detail = "uid/package ownership mismatch (packages-for-uid lacks self; or cgroup uid differs) — virtualization container artifact",
-                raw = mapOf(
-                    "pkgMissing" to uidMismatch.toString(),
-                    "cgroupMismatch" to cgroupMismatch.toString(),
-                ),
-            ),
-        )
     }
 
     /** Read the JVM property view first, then use the platform reader. */
@@ -327,62 +305,6 @@ class VirtualEnvCollector(
             } else emptyList()
         } finally {
             thread.quitSafely()
-        }
-    }
-
-    // Container and profile checks.
-
-    private fun checkContainer(): List<Finding> = buildList {
-        // Classify the user before applying path and UID checks.
-        val userId = android.os.Process.myUserHandle().hashCode()
-        // Prefer profile type and fall back to numeric classification.
-        val um = runCatching { context.getSystemService(android.os.UserManager::class.java) }.getOrNull()
-        val ctx: ContainerMatching.UserContext = if (android.os.Build.VERSION.SDK_INT >= 30 && um != null) {
-            ContainerMatching.classifyProfile(
-                // Check the API level explicitly before calling isProfile.
-                isProfile = if (android.os.Build.VERSION.SDK_INT >= 33) runCatching { um.isProfile }.getOrNull() else null,
-                isManagedProfile = runCatching { um.isManagedProfile }.getOrNull(),
-            ) ?: ContainerMatching.classifyUser(userId)
-        } else {
-            ContainerMatching.classifyUser(userId)
-        }
-        when (ctx) {
-            ContainerMatching.UserContext.CLONE -> {
-                add(
-                    Finding(
-                        ruleId = "virtual.clone_user",
-                        collector = id,
-                        confidence = Confidence.C, // Cloning can be legitimate. Treat it as context.
-                        category = Finding.Category.VIRTUAL_ENV,
-                        framework = "clone_user",
-                        detail = "Running in clone user (userId=999) — OEM dual-app/app-twin environment (legal feature; multi-account risk factor, weight-only)",
-                        raw = mapOf("userId" to userId.toString()),
-                    ),
-                )
-                return@buildList // Clone data paths differ from those of the primary user.
-            }
-            ContainerMatching.UserContext.PROFILE_OR_SECONDARY -> return@buildList // Exclude work profiles and secondary users where appropriate.
-            ContainerMatching.UserContext.MAIN -> Unit
-        }
-
-        // Cross-check the process UID against independent package and cgroup observations.
-        addAll(checkUidOwnership())
-
-        val expectedPath = "/data/data/${context.packageName}"
-        val actualPath = context.filesDir?.parentFile?.absolutePath ?: return@buildList
-
-        if (actualPath != expectedPath && !actualPath.contains(context.packageName)) {
-            add(
-                Finding(
-                    ruleId = "virtual.container.path",
-                    collector = id,
-                    confidence = Confidence.B,
-                    category = Finding.Category.VIRTUAL_ENV,
-                    framework = null,
-                    detail = "Data-dir path anomaly: expected $expectedPath actual $actualPath (container signature)",
-                    raw = mapOf("expected" to expectedPath.hashCode().toString(), "actual" to actualPath.hashCode().toString()),
-                ),
-            )
         }
     }
 

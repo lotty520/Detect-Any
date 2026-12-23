@@ -1,12 +1,14 @@
 package com.detectany.app
 
 import android.app.Application
+import com.detectany.collectors.screenshare.DisplayEventMonitor
 import java.security.Security
 
 /**
  * Prefer the installed GMS TLS provider on older Android releases. Keep platform TLS if unavailable.
  */
 class DetectAnyApp : Application() {
+    internal lateinit var displayEvents: AutoCloseable
 
     /**
      * Share a single orchestrator across activity recreation to avoid duplicate refreshes and thread
@@ -16,6 +18,8 @@ class DetectAnyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        IdentityDebug.install(this)
+        displayEvents = DisplayEventMonitor.install(this)
         installGmsConscryptIfAvailable()
     }
 

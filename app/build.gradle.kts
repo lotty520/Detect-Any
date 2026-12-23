@@ -38,6 +38,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            val marker = providers.gradleProperty("DA_RI_BUILD").orNull.orEmpty()
+            require(marker.isEmpty() || marker.matches(Regex("RI[A-Z0-9]{6,14}")))
+            buildConfigField("String", "RI_BUILD", "\"" + marker + "\"")
+        }
         release {
             // Read release signing credentials from DA_KEYSTORE, DA_KEYSTORE_PASSWORD, DA_KEY_ALIAS
             // and DA_KEY_PASSWORD via Gradle properties. Allow unsigned builds without credentials.
@@ -66,6 +71,9 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    sourceSets.getByName("androidTest").java.srcDir("../core/runtime-identity/src/fixtures/kotlin")
+    sourceSets.getByName("testDebug").java.srcDir("../core/runtime-identity/src/fixtures/kotlin")
 
     buildFeatures {
         compose = true
@@ -183,6 +191,7 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    debugImplementation(project(":core:runtime-identity"))
     // Assemble all application modules.
     implementation(project(":core:model"))
     implementation(project(":core:engine"))

@@ -27,6 +27,34 @@ import kotlin.test.assertTrue
 /** Compare evidence across display, export and import paths. */
 class ReportTest {
 
+    @Test fun inputPresenceAndDebuggingDoNotChangeIndependentEvidence() {
+        for (visible in listOf(false, true)) {
+            val actual = object : Collector {
+                override val id = CollectorId.C12_SCREEN_SHARE
+                override fun collect(input: ScanInput): CollectorResult {
+                    val evidence = if (visible) listOf(Finding(
+                        "screenshare.recording_active", id, Confidence.C, Finding.Category.SCREEN_SHARE,
+                        null, "recording", mapOf("stateVisible" to "true"),
+                    )) else emptyList()
+                    return CollectorResult(id, CollectorResult.Status.OK, evidence, mapOf(
+                        "adbEnabled" to "true", "adbConnected" to "true", "screen.input" to "PRESENT",
+                        "screen.pointer" to "CANDIDATE", "screen.route" to "DEFAULT",
+                        "screen.recording" to if (visible) "VISIBLE" else "NOT_VISIBLE",
+                    ))
+                }
+            }
+            val engine = DetectionEngine(listOf(actual), RulesEngine(BundledRuleSet.ruleSet))
+            try {
+                val report = engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+                val ui = ReportPresenter.present(report)
+                assertEquals(if (visible) 8 else 0, ui.riskScore)
+                assertEquals(if (visible) listOf("R502") else emptyList(), ui.riskTypes.map { it.code })
+                assertTrue(!report.verdict.conclusive)
+                assertTrue("CANDIDATE" !in ReportExporter.export(report))
+            } finally { engine.shutdown() }
+        }
+    }
+
     @Test fun debuggingMetadataAddsNoThreatOrRiskPoints() {
         val environment = DebugEnvironment(
             developerModeEnabled = true, usbDebuggingEnabled = true, wirelessDebuggingEnabled = true,

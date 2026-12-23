@@ -43,8 +43,10 @@ class ScanCoverageDeviceTest {
         limited: Boolean = false,
         hit: CollectorId? = null,
         paths: PathCoverage? = null,
+        tier: ScanTier = ScanTier.L2,
+        recording: String? = null,
     ): DetectionEngine.ScanReport {
-        val probes = ScanOrchestrator.expectedCollectors(ScanTier.L2).map { key ->
+        val probes = ScanOrchestrator.expectedCollectors(tier).map { key ->
             object : Collector {
                 override val id = key
                 override fun collect(input: ScanInput): CollectorResult {
@@ -58,7 +60,9 @@ class ScanCoverageDeviceTest {
                     val findings = if (id == hit) listOf(
                         Finding("test.strong", id, Confidence.A, Finding.Category.INSTRUMENTATION, "frida", "test", emptyMap()),
                     ) else emptyList()
-                    return CollectorResult(id, status, findings, mapOf("unixGate" to "BLOCKED"))
+                    val meta = if (id == C12_SCREEN_SHARE && recording != null)
+                        mapOf("screen.recording" to recording) else mapOf("unixGate" to "BLOCKED")
+                    return CollectorResult(id, status, findings, meta)
                 }
             }
         }
@@ -68,15 +72,15 @@ class ScanCoverageDeviceTest {
             collectorTimeoutMs = 800,
         )
         return try {
-            engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+            engine.scan(ScanInput(tier, 35, 35, null, null))
         } finally {
             engine.shutdown()
         }
     }
 
-    private fun ScanController.runAndWait() {
+    private fun ScanController.runAndWait(tier: ScanTier = ScanTier.L2) {
         val done = CountDownLatch(1)
-        runScan(ScanTier.L2) { done.countDown() }
+        runScan(tier) { done.countDown() }
         assertTrue(done.await(10, TimeUnit.SECONDS))
     }
 
@@ -115,8 +119,10 @@ class ScanCoverageDeviceTest {
     }
 
     private fun visible(text: String) {
+        // The Compose accessibility tree can change during the final selector poll.
         if (!device.wait(Until.hasObject(By.textContains(text)), 8000)) {
-            fail("Missing: $text. Visible: " + device.findObjects(By.textContains("")).mapNotNull { it.text })
+            inst.waitForIdleSync()
+            assertTrue("Missing: $text", device.findObjects(By.textContains("")).any { it.text?.contains(text) == true })
         }
         device.waitForIdle(1200)
     }
@@ -127,6 +133,52 @@ class ScanCoverageDeviceTest {
             "Filesystem & Mounts did not appear after the scan"
         }
         card.click()
+    }
+
+    private fun expandObservations() {
+        val title = "Screen and input observations"
+        visible(title)
+        val root = checkNotNull(inst.uiAutomation.rootInActiveWindow)
+        fun headerLabel(node: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
+            if (node.text?.contains(title) == true && node.packageName?.toString() == inst.targetContext.packageName) return node
+            return (0 until node.childCount).firstNotNullOfOrNull { node.getChild(it)?.let(::headerLabel) }
+        }
+        val label = checkNotNull(headerLabel(root))
+        val header = generateSequence(label) { it.parent }.first { it.isClickable }
+        assertTrue(header.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        visible("Recording visibility")
+    }
+
+    @Test fun screenCoverageIsLocalAndUnscored() {
+        device.wakeUp()
+        val report = replay(recording = "NOT_VISIBLE")
+        val controller = ScanController({ if (it == ScanTier.L2) report else replay(tier = it) }, { 19 }, { it })
+        controller.runAndWait()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            var page by androidx.compose.runtime.mutableIntStateOf(0)
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    DetectAnyTheme {
+                        Box(Modifier.systemBarsPadding()) {
+                            if (page == 0) ScanScreen(controller, {}, { page = 1 })
+                            else ModulesScreen(controller)
+                        }
+                    }
+                }
+            }
+            visible("Some screen or input checks were limited")
+            device.findObject(By.text("Browse capabilities")).click()
+            expandObservations()
+            visible("Other mirroring methods")
+            assertEquals(0, controller.reportModel?.riskScore)
+            assertFalse(ReportExporter.export(report).contains("screen."))
+            controller.runAndWait(ScanTier.L1)
+            visible("2 collectors")
+            expandObservations()
+            visible("Not run")
+            assertFalse(device.hasObject(By.textContains("Other mirroring methods")))
+            assertTrue(requireNotNull(controller.reportModel?.screenCoverage).group.evidence.values.all { it == "Not run" })
+        }
     }
 
     @Test fun coverageAcrossPagesAndRecovery() {

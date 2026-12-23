@@ -11,6 +11,7 @@ import com.detectany.feature.report.ReportModel
  */
 
 internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
+    "hosting.droidplugin" -> "Suspected DroidPlugin hosting"
     "overlay.touch_obscured" -> "Obscured touch events"
     "input.accessibility_ratio" -> "Accessibility event ratio"
     "path.hybridmount.module_dir" -> "Kernel module directory"
@@ -38,8 +39,8 @@ internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
     }
     else -> when {
         ruleId.startsWith("mount.overlay.") && raw["source"] != null -> "${raw["source"]} mount source"
-        ruleId.startsWith("automation.") && raw["component"] != null ->
-            raw.getValue("component").substringAfterLast('.')
+        ruleId.startsWith("automation.") && raw["serviceRef"] != null ->
+            "Service ${raw.getValue("serviceRef")}"
         else -> ruleId.substringAfterLast('.')
     }
 }

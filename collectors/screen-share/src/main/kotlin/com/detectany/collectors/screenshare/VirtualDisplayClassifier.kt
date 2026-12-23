@@ -1,90 +1,64 @@
 package com.detectany.collectors.screenshare
 
-/**
- * Classify virtual displays separately from scoring. ADB evidence cannot supply a second behavioral
- * finding.
- */
-object VirtualDisplayClassifier {
+import com.detectany.core.model.CollectorId.C12_SCREEN_SHARE
+import com.detectany.core.model.Confidence
+import com.detectany.core.model.Finding
 
-    /** Increment when the classification table changes. */
-    const val CALIBRATION_VERSION = 1
+/** V2 calibration: a matching name describes a tool signature, never the owner. */
+internal object VirtualDisplayClassifier {
+    const val CALIBRATION_VERSION = 2
+    const val MAX_DISPLAYS = 32
+    const val MAX_ROUTES = 64
+    fun routeLimitExceeded(size: Int) = size > MAX_ROUTES
+    private val simulated = Regex("""Overlay #\d+""")
+    fun matchesTool(name: String?) = name.equals("scrcpy", ignoreCase = true)
 
-    /** Shell-owned displays. */
-    private val SHELL_DISPLAY_NAMES = listOf("scrcpy")
+    enum class Route { DEFAULT, AVAILABLE, SELECTED, REMOTE, UNAVAILABLE, UNKNOWN, TRUNCATED }
+    data class Video(val route: Route, val presentation: Int? = null, val identity: Any? = null)
+    data class Panel(val id: Int, val name: String?, val knownExternal: Boolean = false)
+    data class Frame(val panels: List<Panel>?, val self: Int?, val video: Video, val truncated: Boolean = false)
 
-    /** Reserve container classifications for verified observations. */
-    private val CONTAINER_DISPLAY_PATTERNS: List<Regex> = emptyList()
-
-    /** Keep the vendor allowlist empty until legitimate display patterns have been validated. */
-    private val LEGIT_CAST_PATTERNS: List<Regex> = emptyList()
-
-    /** Developer simulated displays. */
-    private val DEV_SIMULATE_NAME = Regex("^Overlay #\\d+$")
-
-    enum class DisplayClass { SHELL_OWNED, CONTAINER_APP, LEGIT_CAST_OEM, DEV_SIMULATE, UNKNOWN }
-
-    /** Capture raw platform values for one display. */
-    data class DisplaySnapshot(
-        val displayId: Int,
-        val name: String?,
-        val flags: Int,
-        val isSelf: Boolean,
-    )
-
-    /** Observations shared by all displays in the scan. */
-    data class ClassifyContext(
-        val overlaySimulateSetting: String?,       // Read the global simulation setting by key.
-        val adbPresent: Boolean,                   // USB debugging switch observed on in this scan.
-        val castRouteNames: Set<String> = emptySet(), // Active media routes.
-    )
-
-    data class Classification(
-        val cls: DisplayClass,
-        val chain: List<String>,
-    )
-
-    /**
-     * Classify each display independently. Synthetic fixtures do not establish production patterns.
-     */
-    fun classify(
-        snapshot: DisplaySnapshot,
-        ctx: ClassifyContext,
-        shellNames: List<String> = SHELL_DISPLAY_NAMES,
-        containerPatterns: List<Regex> = CONTAINER_DISPLAY_PATTERNS,
-        legitPatterns: List<Regex> = LEGIT_CAST_PATTERNS,
-    ): Classification {
-        val chain = mutableListOf<String>()
-        val n = snapshot.name.orEmpty()
-
-        // Shell-owned display pattern.
-        if (shellNames.any { n.equals(it, ignoreCase = true) }) {
-            chain += "name='$n' ∈ SHELL_DISPLAY_NAMES"
-            return Classification(DisplayClass.SHELL_OWNED, chain)
+    fun compare(before: Frame, after: Frame): Pair<Map<String, String>, List<Finding>> {
+        val panels = after.panels
+        val truncated = before.truncated || after.truncated || maxOf(
+            before.panels?.size ?: 0, panels?.size ?: 0,
+        ) > MAX_DISPLAYS
+        val displays = when {
+            truncated -> Access.TRUNCATED
+            panels == null || before.panels == null -> Access.UNAVAILABLE
+            panels.isEmpty() || panels != before.panels || panels.distinctBy { it.id }.size != panels.size -> Access.UNKNOWN
+            else -> Access.COMPLETE
         }
-        // Container display pattern.
-        containerPatterns.firstOrNull { it.containsMatchIn(n) }?.let {
-            chain += "name='$n' ~ CONTAINER_DISPLAY_PATTERNS"
-            return Classification(DisplayClass.CONTAINER_APP, chain)
+        val video = if (before.video == after.video) after.video else Video(Route.UNKNOWN)
+        val reliable = video.route in setOf(Route.DEFAULT, Route.AVAILABLE, Route.SELECTED, Route.REMOTE)
+        val valid = displays == Access.COMPLETE
+        val self = panels?.singleOrNull { it.id == after.self }?.takeIf { valid && before.self == after.self }
+        val association = when {
+            !valid || !reliable -> "UNKNOWN"
+            video.presentation == null -> "NONE"
+            panels.orEmpty().none { it.id == video.presentation } -> "UNKNOWN"
+            video.presentation == self?.id -> "SELF"
+            else -> "OTHER"
         }
-        // Corroborate a cast display with the matching active route.
-        if (legitPatterns.any { it.containsMatchIn(n) } || ctx.castRouteNames.any { it.equals(n, ignoreCase = true) }) {
-            chain += "name='$n' ∈ LEGIT_CAST_PATTERNS/routes(${ctx.castRouteNames.joinToString("|")})"
-            return Classification(DisplayClass.LEGIT_CAST_OEM, chain)
+        val meta = mutableMapOf(
+            "screen.route" to video.route.name, "screen.association" to association,
+            "screen.display" to displays.name,
+            "screen.location" to when (self?.id) { null -> "UNKNOWN"; 0 -> "DEFAULT"; else -> "SECONDARY" },
+        )
+        if (valid) {
+            meta["screen.displays"] = panels.orEmpty().count { it.id != 0 }.toString()
+            meta["screen.simulated"] = panels.orEmpty().count { it.id != 0 && simulated.matches(it.name.orEmpty()) }.toString()
+            meta["screen.toolDisplays"] = panels.orEmpty().count { it.id != 0 && matchesTool(it.name) }.toString()
         }
-        // Record whether settings corroborate the simulation name.
-        if (DEV_SIMULATE_NAME.matches(n)) {
-            val corrob = !ctx.overlaySimulateSetting.isNullOrBlank()
-            chain += "name='$n' ~ Overlay#N" +
-                (if (corrob) " + overlay_display_devices='${ctx.overlaySimulateSetting}' (corroborated by settings)" else " (name only, setting disabled)")
-            return Classification(DisplayClass.DEV_SIMULATE, chain)
-        }
-        // For an unknown display, retain context without inferring ownership.
-        chain += "name='$n' flags=0x${snapshot.flags.toString(16)} displayId=${snapshot.displayId} matches no known pattern"
-        if (ctx.adbPresent) chain += "USB debugging enabled (connection and creator unknown)"
-        return Classification(DisplayClass.UNKNOWN, chain)
+        meta["screen.selfTool"] = (self != null && !self.knownExternal && matchesTool(self.name)).toString()
+        val match = self != null && self.id != 0 && !self.knownExternal &&
+            matchesTool(self.name) && association in setOf("NONE", "OTHER")
+        return meta to if (match) listOf(
+            Finding(
+                "screenshare.virtual_display_posture", C12_SCREEN_SHARE, Confidence.C, Finding.Category.SCREEN_SHARE,
+                "scrcpy", "The app's secondary display matches a calibrated tool name. Ownership is unknown.",
+                mapOf("basis" to "SELF_TOOL_NAME", "calibrationV" to CALIBRATION_VERSION.toString()),
+            ),
+        ) else emptyList()
     }
-
-    /** Require a shell-owned display and corroborating ADB state for composite B. */
-    fun compositeShellControl(selfClass: DisplayClass?, adbPresent: Boolean): Boolean =
-        selfClass == DisplayClass.SHELL_OWNED && adbPresent
 }

@@ -63,7 +63,7 @@ class ScanController internal constructor(
                 session = Session(current = Result(raw, model, comparison), history = (history + model).takeLast(5))
             } catch (e: Throwable) {
                 session = Session(failed = true, history = history)
-                android.util.Log.e("SCAN", "scan failed", e)
+                android.util.Log.e("SCAN", "scan failed")
             } finally {
                 onDone()
             }
@@ -79,7 +79,7 @@ class ScanController internal constructor(
             val out = File(dir, "detectany_report_${System.currentTimeMillis()}.json")
             out.writeText(json)
             out.absolutePath
-        }.fold({ "Exported: $it" }, { "Export failed: ${it.message}" })
+        }.fold({ "Exported: $it" }, { "Export failed" })
     }
 
     fun importSignature(jsonText: String) {

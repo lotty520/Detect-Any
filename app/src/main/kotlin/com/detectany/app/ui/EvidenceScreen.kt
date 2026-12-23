@@ -49,7 +49,6 @@ import com.detectany.core.model.CollectorId
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.feature.report.ReportModel
-import com.detectany.feature.report.DebugEnvironmentGroup
 
 /**
  * Show the affected threat, severity and supporting evidence together.
@@ -119,15 +118,14 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val debug = m.debugGroup?.takeIf { filterConfidence == null }
-            val focused = scrollToThreat == DebugEnvironmentGroup.CODE
-            if (debug != null && focused) {
-                item(key = DebugEnvironmentGroup.CODE) { DebugEnvironmentCard(debug, initiallyExpanded = true) }
+            val environments = if (filterConfidence == null) m.environmentGroups else emptyList()
+            environments.firstOrNull { it.code == scrollToThreat }?.let { focused ->
+                item(key = focused.code) { EnvironmentCard(focused, initiallyExpanded = true) }
             }
             if (groups.isEmpty() && filterConfidence != null) item { Text(stringResource(R.string.filter_empty)) }
             items(groups, key = { it.key }) { g -> ThreatCard(g, g.key == scrollToThreat) }
-            if (debug != null && !focused) {
-                item(key = DebugEnvironmentGroup.CODE) { DebugEnvironmentCard(debug) }
+            items(environments.filterNot { it.code == scrollToThreat }, key = { it.code }) {
+                EnvironmentCard(it)
             }
         }
     }

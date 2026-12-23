@@ -1,102 +1,75 @@
 package com.detectany.collectors.screenshare
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Frame
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Panel
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Route
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Video
+import kotlin.test.*
 
-/**
- * Test the classifier independently of on-device display discovery.
- */
 class VirtualDisplayClassifierTest {
+    private val panels = listOf(Panel(0, "Main"), Panel(1, "External"), Panel(2, "scrcpy"))
+    private val frame = Frame(panels, 2, Video(Route.DEFAULT))
+    private fun sample(first: Frame, second: Frame = first) = VirtualDisplayClassifier.compare(first, second)
 
-    private fun snap(id: Int = 2, name: String?, self: Boolean = true, flags: Int = 0x1000) =
-        VirtualDisplayClassifier.DisplaySnapshot(displayId = id, name = name, flags = flags, isSelf = self)
-
-    private fun ctx(
-        overlay: String? = null,
-        adb: Boolean = false,
-        routes: Set<String> = emptySet(),
-    ) = VirtualDisplayClassifier.ClassifyContext(overlaySimulateSetting = overlay, adbPresent = adb, castRouteNames = routes)
-
-    // Exercise all five classes.
-
-    @Test
-    fun shellOwnedByName() {
-        val c = VirtualDisplayClassifier.classify(snap(name = "scrcpy"), ctx(adb = true))
-        assertEquals(VirtualDisplayClassifier.DisplayClass.SHELL_OWNED, c.cls)
-        assertTrue("SHELL_DISPLAY_NAMES" in c.chain.single())
+    @Test fun onlyOwnToolPanelIsWeak() {
+        val (meta, hits) = sample(frame)
+        assertEquals("2", meta["screen.displays"])
+        assertEquals("screenshare.virtual_display_posture", hits.single().ruleId)
+        assertEquals("C", hits.single().confidence.name)
+        assertEquals(setOf("basis", "calibrationV"), hits.single().raw.keys)
+        for (self in listOf(null, 0, 1, 7)) assertTrue(sample(frame.copy(self = self)).second.isEmpty())
     }
 
-    @Test
-    fun containerAppByInjectedPattern() {
-        // Inject a container pattern without changing the production list.
-        val c = VirtualDisplayClassifier.classify(
-            snap(name = "DualSpace Display"),
-            ctx(),
-            containerPatterns = listOf(Regex("DualSpace")),
-        )
-        assertEquals(VirtualDisplayClassifier.DisplayClass.CONTAINER_APP, c.cls)
+    @Test fun routingByIdentityNotNames() {
+        for (route in listOf(Route.DEFAULT, Route.AVAILABLE, Route.SELECTED, Route.REMOTE)) {
+            val other = frame.copy(video = Video(route, 1))
+            assertEquals("OTHER", sample(other).first["screen.association"])
+            assertEquals(1, sample(other).second.size)
+            assertTrue(sample(frame.copy(video = Video(route, 2))).second.isEmpty())
+            assertEquals("NONE", sample(frame.copy(video = Video(route))).first["screen.association"])
+        }
     }
 
-    @Test
-    fun legitCastByRouteCrossReference() {
-        val c = VirtualDisplayClassifier.classify(snap(name = "Living Room TV"), ctx(routes = setOf("Living Room TV")))
-        assertEquals(VirtualDisplayClassifier.DisplayClass.LEGIT_CAST_OEM, c.cls)
+    @Test fun incompleteOrChangedRouteCannotCorroborate() {
+        for (route in listOf(Route.UNKNOWN, Route.UNAVAILABLE, Route.TRUNCATED)) {
+            val result = sample(frame.copy(video = Video(route)))
+            assertTrue(result.second.isEmpty())
+            assertEquals("2", result.first["screen.displays"])
+        }
+        assertTrue(sample(frame.copy(video = Video(Route.REMOTE, 9))).second.isEmpty())
+        assertTrue(sample(frame, frame.copy(video = Video(Route.SELECTED, 1))).second.isEmpty())
+        assertTrue(sample(frame, frame.copy(self = 0)).second.isEmpty())
+        assertTrue(sample(frame, frame.copy(panels = panels.dropLast(1))).second.isEmpty())
     }
 
-    @Test
-    fun devSimulateDoubleEvidence() {
-        val c = VirtualDisplayClassifier.classify(snap(name = "Overlay #1"), ctx(overlay = "1080x1920/420"))
-        assertEquals(VirtualDisplayClassifier.DisplayClass.DEV_SIMULATE, c.cls)
-        assertTrue(c.chain.single().contains("corroborated by settings"))
+    @Test fun ordinaryAndSimulatedScreensDoNotScore() {
+        for (name in listOf("scrcpy TV", "Display", "DualSpace Display", "Overlay #2", null)) {
+            val (meta, hits) = sample(frame.copy(panels = listOf(Panel(2, name))))
+            assertTrue(hits.isEmpty())
+            if (name == "Overlay #2") assertEquals("1", meta["screen.simulated"])
+        }
+        assertTrue(sample(frame.copy(panels = listOf(Panel(2, "scrcpy", true)))).second.isEmpty())
+        assertTrue(sample(frame.copy(panels = null)).second.isEmpty())
     }
 
-    @Test
-    fun devSimulateNameOnly() {
-        val c = VirtualDisplayClassifier.classify(snap(name = "Overlay #2"), ctx())
-        assertEquals(VirtualDisplayClassifier.DisplayClass.DEV_SIMULATE, c.cls)
-        assertTrue(c.chain.single().contains("name only"))
+    @Test fun mainThreadBudgetIncludesPostingAndRejectsLateResults() {
+        for (ms in 99L..101L) {
+            assertEquals(ms <= 100, SelfDisplayTracker.withinBudget(ms * 1_000_000))
+        }
+        assertFalse(SelfDisplayTracker.withinBudget(100_000_001))
     }
 
-    @Test
-    fun unknownFallbackWithAdbContext() {
-        val c = VirtualDisplayClassifier.classify(snap(name = "VD-42", flags = 0x2004), ctx(adb = true))
-        assertEquals(VirtualDisplayClassifier.DisplayClass.UNKNOWN, c.cls)
-        assertTrue(c.chain.any { it.contains("flags=0x2004") })
-        assertTrue(c.chain.any { it.contains("USB debugging enabled") }) // Preserve context without attributing ownership.
+    @Test fun remainingEnumerationBounds() {
+        for (delta in -1..1) {
+            assertEquals(delta > 0, VirtualDisplayClassifier.routeLimitExceeded(64 + delta))
+            assertEquals(delta > 0, PointerObservation.deviceLimitExceeded(128 + delta))
+        }
     }
 
-    // A concurrent casting route must not mask other displays.
-
-    @Test
-    fun castRouteDoesNotMaskShellDisplay() {
-        // An unrelated cast session cannot override shell ownership.
-        val c = VirtualDisplayClassifier.classify(snap(name = "scrcpy"), ctx(routes = setOf("Chromecast")))
-        assertEquals(VirtualDisplayClassifier.DisplayClass.SHELL_OWNED, c.cls)
-    }
-
-    @Test
-    fun multiDisplayIndependence() {
-        // Classify simultaneous displays independently.
-        val shell = VirtualDisplayClassifier.classify(snap(id = 2, name = "scrcpy", self = true), ctx())
-        val overlay = VirtualDisplayClassifier.classify(snap(id = 3, name = "Overlay #1", self = false), ctx())
-        assertEquals(VirtualDisplayClassifier.DisplayClass.SHELL_OWNED, shell.cls)
-        assertEquals(VirtualDisplayClassifier.DisplayClass.DEV_SIMULATE, overlay.cls)
-    }
-
-    @Test
-    fun legitClassNeverCompositeB() {
-        // Only shell ownership can combine with ADB.
-        assertFalse(VirtualDisplayClassifier.compositeShellControl(VirtualDisplayClassifier.DisplayClass.LEGIT_CAST_OEM, adbPresent = true))
-        assertFalse(VirtualDisplayClassifier.compositeShellControl(VirtualDisplayClassifier.DisplayClass.UNKNOWN, adbPresent = true))
-        assertFalse(VirtualDisplayClassifier.compositeShellControl(VirtualDisplayClassifier.DisplayClass.DEV_SIMULATE, adbPresent = true))
-    }
-
-    @Test
-    fun compositeRequiresBothSignals() {
-        assertTrue(VirtualDisplayClassifier.compositeShellControl(VirtualDisplayClassifier.DisplayClass.SHELL_OWNED, adbPresent = true))
-        assertFalse(VirtualDisplayClassifier.compositeShellControl(VirtualDisplayClassifier.DisplayClass.SHELL_OWNED, adbPresent = false))
-        assertFalse(VirtualDisplayClassifier.compositeShellControl(null, adbPresent = true))
+    @Test fun displayBounds() {
+        for (count in 31..33) {
+            val result = sample(frame.copy(panels = List(count) { Panel(it, "panel") }))
+            assertEquals(if (count > 32) "TRUNCATED" else "COMPLETE", result.first["screen.display"])
+        }
     }
 }

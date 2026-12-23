@@ -44,7 +44,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.detectany.app.R
-import com.detectany.feature.report.DebugEnvironmentGroup
 import com.detectany.app.ui.theme.MonoEmphasis
 import com.detectany.core.model.ScanTier
 import com.detectany.feature.report.ReportModel
@@ -225,7 +224,11 @@ private fun ResultHero(
             val partial = m.coverage.state != ScanCoverage.State.COMPLETE
             ScoreGauge(m.summary, partial)
             CoverageNotice(m)
-            if (partial) {
+            val screenLimited = m.screenCoverage?.limited == true
+            if (screenLimited) {
+                Text("Some screen or input checks were limited.", style = MaterialTheme.typography.bodySmall)
+            }
+            if (partial || screenLimited) {
                 androidx.compose.material3.TextButton(onClick = onOpenCapabilities) {
                     Text(stringResource(R.string.browse_capabilities))
                 }
@@ -274,12 +277,12 @@ private fun ResultHero(
                     }
                 }
             }
-            m.debugGroup?.let { group ->
+            for (group in m.environmentGroups) {
                 OutlinedButton(
-                    onClick = { onOpenEvidence(DebugEnvironmentGroup.CODE) },
+                    onClick = { onOpenEvidence(group.code) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,
-                ) { Text("${DebugEnvironmentGroup.NAME} (${group.evidence.size}) · Not scored") }
+                ) { Text("${group.name} (${group.evidence.size}) · Not scored") }
             }
             if (m.appListEvidence.isNotEmpty()) {
                 OutlinedButton(

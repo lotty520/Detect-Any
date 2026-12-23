@@ -246,7 +246,9 @@ class ScanOrchestrator(context: Context) {
             PropertyCollector(signatureEntries = entries.properties),
             EndpointCollector(entries = entries.sockets),
             AppFingerprintCollector.fromContext(appContext, entries.apps),
-            MemoryMapCollector(),
+            MemoryMapCollector(installation = {
+                appContext.applicationInfo.let { it.sourceDir to it.splitSourceDirs }
+            }),
             CodeIntegrityCollector(ownLib = { CodeIntegrityCollector.locateOwnLib(appContext) }),
             BehaviorCollector(BundledSignatureDb.toSupercallSpecs(db)),
             com.detectany.collectors.instrumentprobe.InstrumentProbeCollector(),
@@ -270,10 +272,6 @@ class ScanOrchestrator(context: Context) {
             abi = android.os.Build.SUPPORTED_ABIS.firstOrNull(),
         )
         // Include self-protection findings in the verdict.
-        val report = engine.scan(input, tier, extraFindings = selfGuard.inspect())
-        if (report.verdict.evidenceVector.isNotEmpty()) {
-            android.util.Log.i("DA-FIND", report.verdict.evidenceVector.joinToString(","))
-        }
-        return report
+        return engine.scan(input, tier, extraFindings = selfGuard.inspect())
     }
 }

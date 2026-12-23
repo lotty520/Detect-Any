@@ -13,6 +13,73 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 
 class RiskReportTest {
+    @Test fun profileObservationIsDirectButCannotInfluenceScoreOrRuleBonuses() {
+        val observed = UserEnvironment(UserEnvironment.Type.WORK, UserEnvironment.Basis.USER_FLAGS,
+            false, true, true, 2, 1, false)
+        val clone = Finding("virtual.clone_user", C10_VIRTUAL_ENV, Confidence.C, VIRTUAL_ENV, "clone_user", "Clone")
+        var rows = emptyList<Finding>()
+        var state = observed
+        val collector = object : Collector {
+            override val id = C10_VIRTUAL_ENV
+            override fun collect(input: ScanInput) = CollectorResult(id, CollectorResult.Status.OK, rows, state.toMeta())
+        }
+        val engine = DetectionEngine(listOf(collector), RulesEngine(BundledRuleSet.ruleSet))
+        fun scan(tier: ScanTier = ScanTier.L2) = engine.scan(ScanInput(tier, 35, 35, null, null), tier)
+        try {
+            val report = scan()
+            val ui = ReportPresenter.present(report)
+            assertEquals(0, ui.riskScore)
+            assertTrue(!ui.conclusive && ui.frameworkScores.isEmpty() && ui.categories.isEmpty())
+            assertEquals("Work profile", ui.userGroup?.evidence?.get("Current user type"))
+            assertEquals("1", ui.userGroup?.evidence?.get("Other profiles with this app"))
+            assertEquals("R307", ui.userGroup?.code)
+            assertTrue(ui.riskTypes.isEmpty() && ui.findings.isEmpty())
+            assertTrue(ui.appListEvidence.isEmpty())
+            val json = ReportExporter.export(report)
+            assertTrue("user.type" !in json && "user.managed" !in json && "user.visible" !in json)
+            val out = Json.decodeFromString(ReportExporter.ExportedReport.serializer(), json)
+            assertEquals(ui.riskTypes, out.riskTypes)
+            assertTrue(out.findings.isEmpty() && out.evidenceVector.isEmpty() && "R307" !in json)
+            assertEquals(null, ReportPresenter.present(scan(ScanTier.L1)).userGroup)
+            state = observed.copy(type = UserEnvironment.Type.CLONE, basis = UserEnvironment.Basis.USER_TYPE,
+                managed = false, otherInstalls = 0)
+            rows = listOf(clone)
+            val single = scan()
+            state = state.copy(otherInstalls = 1)
+            val both = scan()
+            assertEquals(10, single.verdict.riskScore)
+            assertEquals(single.verdict.frameworkScores, both.verdict.frameworkScores)
+            assertEquals(single.verdict.riskScore, both.verdict.riskScore)
+            assertEquals(listOf("R303"), ReportPresenter.present(both).riskTypes.map { it.code })
+            assertEquals("R307", ReportPresenter.present(both).userGroup?.code)
+            rows = emptyList()
+            state = observed.copy(otherInstalls = 0)
+            val clean = ReportPresenter.present(scan())
+            assertTrue(clean.riskTypes.isEmpty())
+            assertEquals("USER_ENVIRONMENT", clean.userGroup?.code)
+            assertEquals("0", clean.userGroup?.evidence?.get("Other profiles with this app"))
+            state = observed.copy(otherInstalls = null)
+            val unknown = ReportPresenter.present(scan())
+            assertEquals("USER_ENVIRONMENT", unknown.userGroup?.code)
+            assertEquals("Unknown", unknown.userGroup?.evidence?.get("Other profiles with this app"))
+            assertEquals("Unknown", unknown.userGroup?.evidence?.get("Installs by user type"))
+            state = observed.copy(type = UserEnvironment.Type.SYSTEM, basis = UserEnvironment.Basis.USER_TYPE,
+                system = true, managed = false, profile = false, visibleUsers = 4, otherInstalls = 2, workInstalls = 1,
+                otherTypes = mapOf(UserEnvironment.Type.CLONE to 1, UserEnvironment.Type.WORK to 1))
+            val primary = scan()
+            val visible = ReportPresenter.present(primary)
+            val card = requireNotNull(visible.userGroup)
+            assertEquals("R307", card.code)
+            assertEquals("3", card.evidence["Visible app installs including self"])
+            assertEquals("System user × 1\nWork profile × 1\nClone profile × 1", card.evidence["Installs by user type"])
+            assertTrue(visible.riskTypes.isEmpty() && visible.findings.isEmpty() && visible.riskScore == 0)
+            val exported = ReportExporter.export(primary)
+            assertTrue("user.installs" !in exported && "CLONE" !in exported && "R307" !in exported)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
     @Test fun ratingRespectsCoverageAndExistingColorBands() {
         for (score in 0..100) for (state in State.entries) {
             val expected = when (score) {
@@ -67,6 +134,6 @@ class RiskReportTest {
         assertEquals(emptyList(), out.riskTypes)
         assertEquals(listOf(0), out.appListEvidence)
         assertEquals("APP_LIST", out.findings.single().source)
-        assertEquals("org.example.private", ReportPresenter.present(report).findings.single().detail)
+        assertEquals("Local app list match", ReportPresenter.present(report).findings.single().detail)
     }
 }

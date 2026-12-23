@@ -10,6 +10,11 @@ add_library(detectany_native SHARED
         probes.cpp
         guard.cpp)
 
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    target_sources(detectany_native PRIVATE ../../debug/cpp/linker_coverage.cpp ../../debug/cpp/identity.cpp)
+    target_link_libraries(detectany_native dl)
+endif ()
+
 target_link_libraries(detectany_native log)
 
 target_compile_options(detectany_native PRIVATE

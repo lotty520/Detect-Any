@@ -16,6 +16,26 @@ With matching debug and test APKs installed on an authorized device, run `bash s
 
 Compare with **Development & debugging** in the scan summary after an ordinary L2 scan. Record the Android version, actual switch positions and connection state. The `powerSource` field describes the battery service reading. For disconnected or unauthorized devices, use the on-device view and record it before reconnecting. An unavailable host test cannot establish that a switch is off. Keep device identifiers and host keys private.
 
+## Compare user and profile observations
+
+Use an existing test installation in the selected Android user. The following test runs C10 without adopting shell permissions. It does not create profiles, switch users or launch the app in another profile.
+
+```bash
+adb -s "$SERIAL" shell am instrument --user "$USER_ID" -w -r -e userEnvironment 1 \
+  -e class com.detectany.app.UserEnvironmentDeviceTest#currentUser \
+  com.detectany.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Check the visible counts against the installation state of this app in the same profile group. A positive count of other installations shows R307 locally. Compare **Installs by user type** with the total including the current installation. With one installation each in a system user, work profile and clone profile, the total should be three if all three are visible. Record any unresolved types for each viewpoint. Only a confirmed clone can yield R303, and only while running inside it. Keep device and user identifiers out of shared records.
+
+## Compare app container observations
+
+Run the same APK directly before and after installing a host, then launch it inside the host. Confirm the target actually runs there independently of the findings. Keep versions separate. Record launches that return to the original app, fail to start or time out separately from valid scans. A valid hosted scan with insufficient evidence is still a miss.
+
+For each group, compare the existing UID and path checks with the debug card. Count new, shared, lost and missed detections separately. A match already explained by the UID check adds no coverage. The current direct-launch checks on the Redmi 13C profiles and Pixel 8 establish no detection rate for a host product.
+
+On a Pixel 4 running Android 13, three cold starts of one independently hosted DroidPlugin build produced the R302 hosting observation on all three scans. Direct launches in the primary and work profiles produced none in three scans each. All nine scans used the same target APK with local app lists disabled. These counts cover one template on one device.
+
 ## Run the physical-device checks
 
 The host package check needs Python 3 and a private `local/fp-package-markers.json`. Supply a nonempty JSON array of case-insensitive package substrings, for example `["org.example.fixture"]`. Missing markers or an unavailable package inventory stop certification with exit code 3. This file never goes into the APK.

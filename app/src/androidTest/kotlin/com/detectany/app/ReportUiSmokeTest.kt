@@ -10,6 +10,7 @@ import androidx.test.uiautomator.UiDevice
 import com.detectany.app.ui.groupByThreat
 import com.detectany.app.ui.evidenceGroups
 import com.detectany.core.model.ScanTier
+import com.detectany.core.model.UserEnvironment
 import com.detectany.feature.report.ReportExporter
 import com.detectany.feature.report.ReportPresenter
 import org.json.JSONObject
@@ -58,7 +59,7 @@ class ReportUiSmokeTest {
             "Expected automation.instrumented from a thread, argv0 or reflection",
             finding,
         )
-        println("INSTR-FINDING detail=${finding?.detail} raw=${finding?.raw}")
+        println("INSTR-FINDING observed")
     }
 
     @Test
@@ -108,7 +109,7 @@ class ReportUiSmokeTest {
                 .filter { it.category != com.detectany.core.model.Finding.Category.EMULATOR }
                 .filter { it.ruleId != "automation.instrumented" } // The test runner itself triggers this finding.
             assertEquals(
-                "Unexpected findings outside the emulator category: ${nonEmulatorFindings.map { it.ruleId }}",
+                "Unexpected findings outside the emulator category: ${nonEmulatorFindings.size}",
                 0, nonEmulatorFindings.size,
             )
         } else {
@@ -132,6 +133,14 @@ class ReportUiSmokeTest {
         val all = report.findings
         // Validate the actual UI and JSON paths without logging private evidence.
         val model = ReportPresenter.present(report)
+        val user = requireNotNull(model.userEnvironment)
+        val users = requireNotNull(model.userGroup)
+        assertEquals(user.visibleInstalls?.toString() ?: "Unknown", users.evidence["Visible app installs including self"])
+        assertEquals(user.visibleInstalls, user.installsByType?.values?.sum())
+        assertEquals(user.otherInstalls?.toString() ?: "Unknown", users.evidence["Other profiles with this app"])
+        assertEquals(user.type == UserEnvironment.Type.CLONE, model.riskTypes.any { it.code == "R303" })
+        assertEquals((user.otherInstalls ?: 0) > 0, users.code == "R307")
+        assertTrue(model.riskTypes.none { it.code == "R307" })
         val debug = requireNotNull(model.debugEnvironment)
         val evidence = requireNotNull(model.debugGroup).evidence
         assertEquals(8, evidence.size)
@@ -141,6 +150,7 @@ class ReportUiSmokeTest {
         assertNull(debug.adbConnected)
         assertNull(debug.adbAuthorized)
         val exportedJson = ReportExporter.export(report)
+        assertTrue("Local profile metadata leaked", user.toMeta().keys.none { it in exportedJson })
         assertTrue("Debug environment must stay local", "debugEnvironment" !in exportedJson)
         val document = JSONObject(exportedJson)
         assertEquals(3, document.getInt("schemaVersion"))
@@ -193,8 +203,14 @@ class ReportUiSmokeTest {
                 assertTrue(item.raw.keys.all { it in setOf("evidence", "mountPoint", "fstype", "pathSignature", "networkContext") })
             }
         }
-        val findings = all.joinToString(";") {
-            val key = "${it.ruleId}(${it.confidence})"
+        // Only fixed public certification IDs retain their original identity.
+        val publicPlan = setOf("app.magisk", "app.ksu", "app.ksunext", "app.sukisu", "app.apatch",
+            "app.lsposed_manager", "app.lspatch", "app.hma")
+        val findings = all.indices.joinToString(";") { index ->
+            val it = all[index]
+            val id = if (it.collector == com.detectany.core.model.CollectorId.C5_APP_FINGERPRINT &&
+                it.ruleId in publicPlan) it.ruleId else model.findings[index].ruleId
+            val key = "$id(${it.confidence})"
             if (it.ruleId.startsWith("mem.") || it.ruleId.startsWith("mount.")) {
                 val detail = it.detail.take(90).map { c -> if (c in "[];\r\n") ' ' else c }.joinToString("")
                 "$key[$detail]"

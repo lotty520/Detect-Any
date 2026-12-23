@@ -26,6 +26,7 @@ rootProject.name = "Detect-Any"
 include(":app")
 
 include(":core:model")
+include(":core:runtime-identity")
 include(":core:engine")
 include(":core:rules")
 include(":core:native-platform")

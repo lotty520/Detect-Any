@@ -152,10 +152,24 @@ object IntegrityAnalyzer {
      */
     private val GOT_SAMPLE_SYMBOLS = setOf("openat", "close", "read", "write", "mmap", "mprotect")
 
+    /** Local to one diagnostic scan. Count distinct imports separately from relocation slots. */
+    internal class Coverage {
+        val entryTotal = OWN_ENTRY_SYMBOLS.size
+        val importTotal = GOT_SAMPLE_SYMBOLS.size
+        var entriesCompared = 0
+        var slots = 0
+        var slotsCompared = 0
+        var hasRelocations = false
+        val imports = mutableSetOf<String>()
+        val compared = mutableSetOf<String>()
+    }
+
     /**
      * Compare the in-memory function entry with the reference bytes.
      */
-    fun checkPrologues(libPath: String, base: Long): List<Finding> {
+    fun checkPrologues(libPath: String, base: Long): List<Finding> = checkPrologues(libPath, base, null)
+
+    internal fun checkPrologues(libPath: String, base: Long, coverage: Coverage?): List<Finding> {
         val findings = mutableListOf<Finding>()
         for (sym in OWN_ENTRY_SYMBOLS) {
             val vaddr = runCatching { ElfJni.exportValue(libPath, sym) }.getOrDefault(0L)
@@ -163,6 +177,7 @@ object IntegrityAnalyzer {
             val disk = runCatching { ElfJni.readAtVaddr(libPath, vaddr, 32) }.getOrNull() ?: continue
             // Use textRead for execute-only pages.
             val mem = runCatching { ProbeJni.textRead(base + vaddr, 32) }.getOrNull() ?: continue
+            if (coverage != null && disk.size == 32 && mem.size == 32) coverage.entriesCompared++
             if (!disk.contentEquals(mem)) {
                 findings.add(
                     Finding(
@@ -188,13 +203,23 @@ object IntegrityAnalyzer {
     /**
      * An import target should fall within a known library mapping.
      */
-    fun checkGot(libPath: String, base: Long, maps: List<com.detectany.collectors.memmap.MapEntry>): List<Finding> {
+    fun checkGot(libPath: String, base: Long, maps: List<com.detectany.collectors.memmap.MapEntry>): List<Finding> =
+        checkGot(libPath, base, maps, null)
+
+    internal fun checkGot(
+        libPath: String, base: Long, maps: List<com.detectany.collectors.memmap.MapEntry>, coverage: Coverage?,
+    ): List<Finding> {
         val findings = mutableListOf<Finding>()
         val relocs = runCatching { ElfJni.relocations(libPath) }.getOrDefault(emptyArray())
+        coverage?.hasRelocations = relocs.isNotEmpty()
         val is64Bit = android.os.Process.is64Bit()
         for (line in relocs) {
             val sym = line.substringBefore('\t')
             if (sym !in GOT_SAMPLE_SYMBOLS) continue
+            if (coverage != null) {
+                coverage.slots++
+                coverage.imports.add(sym)
+            }
             val gotVaddr = line.substringAfter('\t').toLongOrNull() ?: continue
             val resolved = runCatching {
                 readSlot(base + gotVaddr, is64Bit, ProbeJni::textRead)
@@ -218,6 +243,10 @@ object IntegrityAnalyzer {
             }
             val expected = runCatching { ElfJni.exportValue(target.path!!, sym) }.getOrDefault(0L)
             val targetBase = maps.firstOrNull { it.path == target.path }?.start ?: 0L
+            if (coverage != null && expected != 0L && targetBase != 0L) {
+                coverage.slotsCompared++
+                coverage.compared.add(sym)
+            }
             if (expected != 0L && resolved != targetBase + expected) {
                 findings.add(
                     Finding(

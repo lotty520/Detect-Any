@@ -8,7 +8,11 @@ import android.view.MotionEvent
 object InputEventMonitor {
     private val window = TouchWindow()
 
-    fun onMotionEvent(event: MotionEvent) {
+    fun resume(activity: android.app.Activity) = PointerObservation.resume(activity)
+    fun pause(activity: android.app.Activity) = PointerObservation.pause(activity)
+
+    fun onMotionEvent(event: MotionEvent, activity: android.app.Activity? = null) {
+        PointerObservation.record(activity, event)
         window.record(
             event.eventTime, event.downTime, event.actionMasked == MotionEvent.ACTION_DOWN,
             event.flags, Build.VERSION.SDK_INT,

@@ -10,7 +10,9 @@ Detect-Any observes the environment available to an ordinary Android application
 | Process injection and instrumentation such as Zygisk, LSPosed or Frida | Loaded code, unexpected memory mappings, local service behavior and changes to executable code | Visibility depends on the current process, timing and Android restrictions. A scan can miss short-lived changes. |
 | Device identity and attestation | Differences across reported properties, boot information and certificate fields | Stock firmware can ship inconsistent properties. A missing attestation leaves a gap in coverage. |
 | Emulation, containers and cloud devices | Hardware, sensor, graphics and battery observations | Real hardware passed through to a virtual environment can resemble a physical phone. |
-| Remote access, recording and automation | Display ownership, accessibility settings and debugging state | Presentations, assistive technology and development tools can produce similar observations. |
+| App-level hosting | Process ownership and private directory discrepancies | A system clone, work profile or installed host alone cannot establish hosting. Multiple Android APIs can return the same underlying metadata. A discrepancy cannot identify a product or establish intent. |
+| Users and profiles | Current user type when available, visible related users and installations of this app in eligible profiles | Android may hide profiles. Counts cannot establish device-wide totals or simultaneous use. |
+| Remote access, recording and automation | App recording visibility, selected video route, display context and input indicators | A mirrored main display may produce no recording callback or secondary display. Display ownership is unknown. Keyboard-only and default remote input may be unobservable. ADB alone does not imply control. |
 
 ## Read the result in context
 

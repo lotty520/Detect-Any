@@ -1,31 +1,25 @@
 package com.detectany.collectors.virtualenv
 
+import com.detectany.core.model.CollectorId
+import com.detectany.core.model.Confidence
+import com.detectany.core.model.Finding
+
 /**
- * Host-testable container and user profile classification.
+ * Host-testable container ownership checks.
  */
 object ContainerMatching {
+    fun packageMissing(packages: Array<String>?, self: String): Boolean =
+        !packages.isNullOrEmpty() && self !in packages
 
-    /** Known clone profile IDs. */
-    const val CLONE_USER_ID = 999
+    // Preserve the legacy substring decision while comparing structured ownership in debug builds.
+    fun pathMismatch(parent: String?, self: String): Boolean = parent != null && !parent.contains(self)
 
-    /** Use user type when available and numeric IDs as a fallback. */
-    enum class UserContext { MAIN, CLONE, PROFILE_OR_SECONDARY }
-
-    /**
-     * Prefer profile information from API 30 onwards.
-     */
-    fun classifyProfile(isProfile: Boolean?, isManagedProfile: Boolean?): UserContext? = when {
-        isProfile == null || isManagedProfile == null -> null // Let the numeric fallback handle unavailable queries.
-        isProfile && !isManagedProfile -> UserContext.CLONE
-        isProfile -> UserContext.PROFILE_OR_SECONDARY // Managed work profiles are legitimate.
-        else -> null // Distinguish full users from profiles.
-    }
-
-    /** Allow secondary users and work profiles on older releases. */
-    fun classifyUser(userId: Int): UserContext = when {
-        userId == CLONE_USER_ID -> UserContext.CLONE
-        userId >= 10 -> UserContext.PROFILE_OR_SECONDARY
-        else -> UserContext.MAIN
+    internal fun pathFinding(parent: String?, self: String): Finding? {
+        if (!pathMismatch(parent, self)) return null
+        return Finding(
+            "virtual.container.path", CollectorId.C10_VIRTUAL_ENV, Confidence.B,
+            Finding.Category.VIRTUAL_ENV, null, "Private data directory does not contain the application package name.",
+        )
     }
 
     /**

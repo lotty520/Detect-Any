@@ -7,6 +7,7 @@ import com.detectany.core.model.Confidence
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.DebugEnvironment
 import com.detectany.core.model.Finding
+import com.detectany.core.model.UserEnvironment
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -27,10 +28,14 @@ data class ReportModel(
     val degradedCollectors: List<String>,
     val elapsedMs: Long,
     val debugEnvironment: DebugEnvironment? = null,
+    val userEnvironment: UserEnvironment? = null,
+    val screenCoverage: ScreenCoverage? = null,
 ) {
     val summary: RiskSummary get() = RiskSummary(riskScore, conclusive, coverage.state)
     val emptyState: ScanCoverage.State? get() = coverage.state.takeIf { findings.isEmpty() }
-    val debugGroup = debugEnvironment?.let { DebugEnvironmentGroup(it) }
+    val debugGroup = debugEnvironment?.let { EnvironmentGroup.debugging(it) }
+    val userGroup = userEnvironment?.let { EnvironmentGroup.users(it) }
+    val environmentGroups = listOfNotNull(debugGroup, userGroup)
 
     data class FindingView(
         val ruleId: String,
@@ -46,29 +51,78 @@ data class ReportModel(
 }
 
 /** Informational readings have no severity and never occupy a finding index. */
-class DebugEnvironmentGroup(environment: DebugEnvironment) {
+data class EnvironmentGroup(
+    val code: String,
+    val name: String,
+    val evidence: Map<String, String>,
+    val note: String,
+) {
     companion object {
-        const val CODE = "DEBUG_ENVIRONMENT"
-        const val NAME = "Development & debugging"
-    }
+        private fun Boolean?.display() = when (this) {
+            true -> "Yes"
+            false -> "No"
+            null -> "Unknown"
+        }
 
-    private fun Boolean?.display() = when (this) {
-        true -> "Yes"
-        false -> "No"
-        null -> "Unknown"
-    }
+        fun debugging(state: DebugEnvironment) = with(state) {
+            EnvironmentGroup(
+                "DEBUG_ENVIRONMENT", "Development & debugging",
+                linkedMapOf(
+                    "Developer options" to developerModeEnabled.display(),
+                    "USB debugging" to usbDebuggingEnabled.display(),
+                    "Wireless debugging" to wirelessDebuggingEnabled.display(),
+                    "Power source" to powerSource.name,
+                    "ADB connected" to adbConnected.display(),
+                    "Current ADB host authorized" to adbAuthorized.display(),
+                    "App debuggable" to appDebuggable.display(),
+                    "Managed debugger attached" to debuggerAttached.display(),
+                ),
+                "Unknown means the app could not verify the state. Power source and debugging settings cannot confirm an ADB connection or host authorization.",
+            )
+        }
 
-    val evidence = with(environment) {
-        linkedMapOf(
-            "Developer options" to developerModeEnabled.display(),
-            "USB debugging" to usbDebuggingEnabled.display(),
-            "Wireless debugging" to wirelessDebuggingEnabled.display(),
-            "Power source" to powerSource.name,
-            "ADB connected" to adbConnected.display(),
-            "Current ADB host authorized" to adbAuthorized.display(),
-            "App debuggable" to appDebuggable.display(),
-            "Managed debugger attached" to debuggerAttached.display(),
-        )
+        private fun UserEnvironment.Type.label() = when (this) {
+            UserEnvironment.Type.SYSTEM -> "System user"
+            UserEnvironment.Type.SECONDARY -> "Secondary user"
+            UserEnvironment.Type.GUEST -> "Guest"
+            UserEnvironment.Type.FULL_USER -> "Other full user"
+            UserEnvironment.Type.WORK -> "Work profile"
+            UserEnvironment.Type.PRIVATE -> "Private profile"
+            UserEnvironment.Type.CLONE -> "Clone profile"
+            UserEnvironment.Type.OTHER_PROFILE -> "Unspecified profile"
+            UserEnvironment.Type.UNKNOWN -> "Unknown"
+        }
+
+        fun users(state: UserEnvironment) = with(state) {
+            val otherCopies = (otherInstalls ?: 0) > 0
+            val breakdown = installsByType?.let { counts ->
+                UserEnvironment.Type.entries.mapNotNull { kind ->
+                    counts[kind]?.let { count -> "${kind.label()} × $count" }
+                }.joinToString("\n")
+            }
+            EnvironmentGroup(
+                if (otherCopies) "R307" else "USER_ENVIRONMENT",
+                if (otherCopies) "R307 · Users & profiles" else "Users & profiles",
+                linkedMapOf(
+                    "Current user type" to type.label(),
+                    "Visible app installs including self" to (visibleInstalls?.toString() ?: "Unknown"),
+                    "Installs by user type" to (breakdown ?: "Unknown"),
+                    "System user" to system.display(),
+                    "In a profile" to profile.display(),
+                    "Work profile" to managed.display(),
+                    "Visible users including self" to (visibleUsers?.toString() ?: "Unknown"),
+                    "Other profiles with this app" to (otherInstalls?.toString() ?: "Unknown"),
+                    "Of those, work profiles" to (workInstalls?.toString() ?: "Unknown"),
+                    "Classification basis" to when (basis) {
+                        UserEnvironment.Basis.USER_TYPE -> "Android user type"
+                        UserEnvironment.Basis.USER_FLAGS -> "Android user flags"
+                        UserEnvironment.Basis.CONFLICT -> "Conflicting signals"
+                        UserEnvironment.Basis.UNKNOWN -> "Unknown"
+                    },
+                ).apply { if (legacyHint) put("Legacy OEM hint", "Inconclusive") },
+                "The breakdown includes this installation. Android may hide other users or withhold their type. Installation does not establish concurrent use.",
+            )
+        }
     }
 }
 
@@ -77,14 +131,17 @@ object ReportPresenter {
     fun present(report: DetectionEngine.ScanReport): ReportModel {
         val observations = report.findings
         val index = EvidenceIndex.build(observations)
-        val screen = CollectorId.C12_SCREEN_SHARE
-        val observed = report.coverage.collectors.any {
-            it.id == screen && (it.status == ScanCoverage.Status.OK || it.status == ScanCoverage.Status.DEGRADED)
+        val privacy = ScreenPrivacy()
+        val projected = observations.map { privacy.finding(it, it.isAppListEvidence) }
+        fun observed(id: CollectorId) = report.collectorResults.singleOrNull { it.collector == id }?.takeIf {
+            report.coverage.collectors.any { row ->
+                row.id == id && (row.status == ScanCoverage.Status.OK || row.status == ScanCoverage.Status.DEGRADED)
+            }
         }
         return ReportModel(
-            debugEnvironment = if (observed) {
-                report.collectorResults.singleOrNull { it.collector == screen }?.let(DebugEnvironment::from)
-            } else null,
+            screenCoverage = ScreenCoverage.from(report),
+            debugEnvironment = observed(CollectorId.C12_SCREEN_SHARE)?.let(DebugEnvironment::from),
+            userEnvironment = observed(CollectorId.C10_VIRTUAL_ENV)?.let(UserEnvironment::from),
             riskTypes = index.riskTypes,
             appListEvidence = index.appListEvidence,
             coverage = report.coverage,
@@ -92,9 +149,9 @@ object ReportPresenter {
             riskScore = report.verdict.riskScore,
             conclusive = report.verdict.conclusive,
             categories = report.verdict.categories.map { it.name },
-            frameworkScores = report.verdict.frameworkScores,
+            frameworkScores = privacy.scores(report.verdict.frameworkScores),
             antiDetectPresent = report.verdict.antiDetectPresent,
-            findings = observations.map { it.toView() },
+            findings = projected.map { it.toView() },
             degradedCollectors = report.degradedCollectors.map { it.name },
             elapsedMs = report.elapsedMs,
         )
@@ -115,9 +172,7 @@ object ReportPresenter {
     )
 }
 
-/**
- * Redact sensitive identifiers, retain existing hashes and bound other values.
- */
+/** Redact sensitive identifiers, retain existing hashes and bound other values. */
 object Redactor {
     private val HASH_KEYS = setOf("valueHash")
 
@@ -185,6 +240,10 @@ object ReportExporter {
         )
     }
 
+    /** Decode old exports without recomputing their verdict or using today's rule mappings. */
+    fun readRedacted(json: String): ExportedReport =
+        ScreenPrivacy().historical(Json.decodeFromString(ExportedReport.serializer(), json))
+
     fun export(
         report: DetectionEngine.ScanReport,
         appVersion: String = "0.1.0",
@@ -192,6 +251,8 @@ object ReportExporter {
     ): String {
         val findings = report.findings
         val index = EvidenceIndex.build(findings)
+        val privacy = ScreenPrivacy()
+        val projected = findings.map { privacy.finding(it, it.isAppListEvidence) }
         val model = ExportedReport(
             exportedAtMs = nowMs,
             appVersion = appVersion,
@@ -210,10 +271,10 @@ object ReportExporter {
             riskScore = report.verdict.riskScore,
             conclusive = report.verdict.conclusive,
             categories = report.verdict.categories.map { it.name },
-            frameworkScores = report.verdict.frameworkScores,
-            evidenceVector = report.verdict.evidenceVector,
-            findings = findings.map {
-                val appList = it.isAppListEvidence
+            frameworkScores = privacy.scores(report.verdict.frameworkScores),
+            evidenceVector = privacy.vector(report.verdict.evidenceVector),
+            findings = projected.mapIndexed { position, it ->
+                val appList = findings[position].isAppListEvidence
                 ExportedReport.ExportedFinding(
                     source = if (appList) "APP_LIST" else "DIRECT",
                     ruleId = it.ruleId,

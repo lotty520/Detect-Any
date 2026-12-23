@@ -1,64 +1,146 @@
 package com.detectany.app
 
-import android.content.Context
-import android.hardware.display.DisplayManager
-import android.provider.Settings
+import android.os.Build
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
+import android.widget.TextView
+import java.util.concurrent.atomic.AtomicInteger
+import android.os.Bundle
+import android.os.SystemClock
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.detectany.collectors.screenshare.ScreenShareCollector
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier
-import com.detectany.core.model.CollectorResult
-import com.detectany.core.model.ScanInput
-import com.detectany.core.model.ScanTier
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
+import com.detectany.core.model.*
+import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/**
- * Verify display evidence during an active virtual display session. Skip when no test display is
- * available.
- */
 @RunWith(AndroidJUnit4::class)
 class VirtualDisplayTpTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val input = ScanInput(ScanTier.L2, Build.VERSION.SDK_INT, context.applicationInfo.targetSdkVersion, null, null)
+    private val collector = ScreenShareCollector(context)
 
-    private fun input() = ScanInput(ScanTier.L2, apiLevel = 35, targetSdk = 35, kernelRelease = "test", abi = "arm64-v8a")
+    @Test fun ordinaryForegroundAndStop() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertTrue(it.window.decorView.isAttachedToWindow) }
+            val result = collector.collect(input)
+            assertEquals(CollectorResult.Status.OK, result.status)
+            if (input.apiLevel < 35) {
+                assertEquals("UNSUPPORTED", result.meta["screen.recording"])
+                assertFalse(result.findings.any { it.ruleId == "screenshare.recording_active" })
+            }
+            if (input.apiLevel >= 29) assertEquals("UNAVAILABLE", result.meta["screen.endpoint"])
+            assertEquals("DEFAULT", result.meta["screen.location"])
+            assertFalse(result.findings.any { it.ruleId.startsWith("screenshare.virtual_display") })
+            assertTrue(result.meta.keys.none { it.contains("displayId", true) })
+        }
+        val stopped = collector.collect(input)
+        assertEquals("UNKNOWN", stopped.meta["screen.location"])
+        assertEquals("UNKNOWN", stopped.meta["screen.pointer"])
+    }
 
-    @Test
-    fun liveScrcpyDisplayCollectedAsShellOwned() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val scrcpyDisplay = dm.displays.firstOrNull { it.name.equals("scrcpy", ignoreCase = true) }
-        assumeTrue("scrcpy --new-display session not alive — TP test skipped", scrcpyDisplay != null)
-        assertNotNull(scrcpyDisplay)
+    @Test fun ambiguousOwnersDisablePointerAssociation() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val monitor = com.detectany.collectors.screenshare.InputEventMonitor
+                val other = android.app.Activity()
+                monitor.resume(other)
+                try {
+                    assertEquals("UNKNOWN", collector.collect(input).meta["screen.pointer"])
+                } finally { monitor.pause(other) }
+                assertEquals("INSUFFICIENT", collector.collect(input).meta["screen.pointer"])
+                monitor.pause(activity)
+                assertEquals("UNKNOWN", collector.collect(input).meta["screen.pointer"])
+                monitor.resume(activity)
+            }
+        }
+    }
 
-        // Verify classification through the full collector pipeline.
-        val r = ScreenShareCollector(ctx).collect(input())
-        assertEquals(CollectorResult.Status.OK, r.status)
-        val vdFindings = r.findings.filter { it.ruleId.startsWith("screenshare.virtual_display") }
-        assertTrue("expected virtual-display findings, got: ${r.findings.map { it.ruleId }}", vdFindings.isNotEmpty())
-        val shell = vdFindings.first { it.raw["name"].equals("scrcpy", ignoreCase = true) }
-        assertEquals("SHELL_OWNED", shell.raw["class"])
-        assertTrue(shell.raw["chain"]!!.contains("SHELL_DISPLAY_NAMES"))
+    @Test fun delayedFrameCannotPublishIntoNextScan() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val reads = AtomicInteger()
+            val probe = ScreenShareCollector(object : android.content.ContextWrapper(context) {
+                override fun getApplicationContext() = this
+                override fun getSystemService(name: String): Any? {
+                    if (name == android.content.Context.DISPLAY_SERVICE) reads.incrementAndGet()
+                    return super.getSystemService(name)
+                }
+            })
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val resume = java.util.concurrent.CountDownLatch(1)
+            handler.post {
+                entered.countDown()
+                resume.await(700, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+            try {
+                assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                val result = probe.collect(input)
+                assertEquals("UNAVAILABLE", result.meta["screen.display"])
+                assertFalse(result.findings.any { row -> row.ruleId.startsWith("screenshare.virtual_display") })
+            } finally { resume.countDown() }
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertEquals(0, reads.get())
+            assertEquals("DEFAULT", probe.collect(input).meta["screen.location"])
+            assertEquals(2, reads.get())
+        }
+    }
 
-        // Composite B requires shell ownership and ADB evidence in the same scan.
-        val adb = Settings.Global.getInt(ctx.contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
-        assumeTrue("ADB posture not present (expected on emulator with scrcpy session)", adb)
-        assertTrue(
-            VirtualDisplayClassifier.compositeShellControl(
-                VirtualDisplayClassifier.DisplayClass.SHELL_OWNED,
-                adbPresent = adb,
-            ),
-        )
-
-        // Legitimate and unknown displays must never trigger the composite finding.
-        assertTrue(
-            !VirtualDisplayClassifier.compositeShellControl(
-                VirtualDisplayClassifier.DisplayClass.LEGIT_CAST_OEM,
-                adbPresent = adb,
-            ),
-        )
+    /** Opt-in window for a separately observed operation. Never accept a ground-truth argument. */
+    @Test fun authorizedObservation() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("screenReview") == "1")
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val downs = AtomicInteger()
+            val keys = AtomicInteger()
+            scenario.onActivity { activity ->
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activity.setContentView(object : TextView(activity) {
+                    init {
+                        text = "Detect-Any • Input review"
+                        gravity = android.view.Gravity.CENTER
+                        isFocusableInTouchMode = true
+                        isFocusable = true
+                    }
+                    override fun onTouchEvent(event: MotionEvent): Boolean {
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN) downs.incrementAndGet()
+                        return true
+                    }
+                    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+                        keys.incrementAndGet()
+                        return true
+                    }
+                }.apply { requestFocus() })
+            }
+            instrumentation.waitForIdleSync()
+            instrumentation.sendStatus(2, Bundle().apply { putString("page", "READY") })
+            repeat(22) {
+                SystemClock.sleep(1000)
+                val result = collector.collect(input)
+                assertEquals(CollectorResult.Status.OK, result.status)
+                assertFalse(result.findings.any { it.category == Finding.Category.REMOTE_CONTROL })
+                val meta = result.meta
+                val posture = result.findings.singleOrNull { it.ruleId == "screenshare.virtual_display_posture" }
+                val expected = meta["screen.location"] == "SECONDARY" && meta["screen.selfTool"] == "true" &&
+                    meta["screen.association"] in setOf("NONE", "OTHER")
+                assertEquals(expected, posture != null)
+                if (posture != null) {
+                    assertEquals(Confidence.C, posture.confidence)
+                    assertEquals(setOf("basis", "calibrationV"), posture.raw.keys)
+                }
+                instrumentation.sendStatus(2, Bundle().apply {
+                    for (key in listOf("recording", "location", "association", "displays", "route", "input", "pointer", "endpoint")) {
+                        putString(key, meta["screen.$key"] ?: "UNKNOWN")
+                    }
+                    putString("receivedDowns", downs.get().toString())
+                    putString("receivedKeys", keys.get().toString())
+                    putString("events", meta["inputEvents"] ?: "UNKNOWN")
+                    putString("posture", (posture != null).toString())
+                })
+            }
+        }
     }
 }

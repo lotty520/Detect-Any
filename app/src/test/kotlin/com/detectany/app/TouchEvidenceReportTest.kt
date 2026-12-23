@@ -21,7 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TouchEvidenceReportTest {
-    @Test fun componentDetailsSurviveGroupingAndExportWithoutExtraScore() {
+    @Test fun componentReferencesPreserveGroupingAndExportWithoutExtraScore() {
         val input = ScanInput(ScanTier.L2, 35, 35, null, null)
         fun service(name: String) = Finding(
             "automation.unknown.example", CollectorId.C11_BEHAVIORAL, Confidence.C,
@@ -58,9 +58,12 @@ class TouchEvidenceReportTest {
             val groups = groupByThreat(model.findings)
             assertEquals("Touch obscuration", groups.single { it.category == overlay.category }.name)
             val services = groups.single { it.category == Finding.Category.AUTOMATION }.findings
-            assertEquals(setOf("Reader", "Pointer"), services.map { it.evidenceTitle() }.toSet())
+            assertEquals(setOf("Service 1", "Service 2"), services.map { it.evidenceTitle() }.toSet())
             val exported = ReportExporter.export(report)
-            for (field in listOf("example/example.Reader", "example/example.Pointer", "canPerformGestures",
+            for (name in listOf("example/example.Reader", "example/example.Pointer")) {
+                assertFalse(name in exported || name in model.toString())
+            }
+            for (field in listOf("serviceRef", "canPerformGestures",
                 "directDurationMs", "partialGestures")) {
                 assertTrue(field, exported.contains(field))
             }

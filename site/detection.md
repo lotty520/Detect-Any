@@ -17,7 +17,7 @@ L1 Quick runs C1 and C3. L2 Full runs C1 through C12. L3 Deep adds C13. Individu
 | C7 | Code integrity | Function entry bytes and imported function addresses |
 | C8 | Runtime behavior | Differences between operating system interfaces and security policy observations |
 | C9 | Instrumentation | Local service responses, thread names and executable mappings |
-| C10 | Virtual environments | Emulator properties, sensors, graphics and container traces |
+| C10 | Virtual environments | Users, profiles, other installations of this app, emulator properties, sensors, graphics and container traces |
 | C11 | Device settings and behavior | VPN, proxy, accessibility, SIM and battery state |
 | C12 | Screen sharing | Debugging state, virtual displays, overlays and remote desktop indicators |
 | C13 | Key attestation | Certificate chain, revocation information and consistency of attested fields |
@@ -42,6 +42,30 @@ When the app uses a VPN, C11 also checks separate Wi-Fi networks visible to the 
 
 When a system CA profile and a proxy configuration or active VPN appear in the same scan, the CA details and JSON `networkContext` field show which conditions co-occurred. This adds no score and does not tie the connection to the certificate or product.
 
+### Users and profiles
+
+After L2 or L3, open **Users & profiles** from the scan summary or **Capabilities**. **Visible app installs including self** counts the current installation once plus the distinct eligible targets returned by Android. **Installs by user type** breaks that total down by type. The visible user count can be higher if some users have no installation. The card also shows the current user's type and flags, the classification basis, and the number of other installations in work profiles. These local details stay out of the exported report.
+
+On Android 15 or later, the app checks each target's user type and profile flags separately. A system user, a work profile and a clone profile can each have one copy. If Android withholds a target's type, the card retains whatever the flags establish and counts unresolved targets separately. A legacy manufacturer hint or a remaining unidentified installation cannot establish a clone.
+
+| Observation | How to interpret it |
+| --- | --- |
+| Work profile | Android 11 and later can identify a managed profile independently of the general profile flag available from Android 13. |
+| R303 · Cloned user profile | Requires an explicit Android clone profile type and no conflicting flags. The type lookup uses Android 15 or later. A non-managed profile alone leaves the subtype unresolved. A confirmed clone retains its existing weak weight. |
+| R307 · App installed in other profiles | On Android 9 or later, the card shows R307 when Android returns other enabled profiles with this app. The count excludes this user and duplicates. Android 15 or later can identify work profiles among these targets. R307 is a local label and adds no finding or points. |
+
+R303 and R307 can occur independently. A clone in another profile does not trigger R303 for the current installation. Installation in a work profile is a legitimate way to get R307. The count cannot establish simultaneous use or the number of accounts. Zero other installations can miss hidden, disabled or unrelated users. Checks of the process UID and data directory run independently of profile classification.
+
+See [Android user types](https://source.android.com/docs/devices/admin/multi-user), [launcher visibility](https://developer.android.com/reference/android/content/pm/LauncherApps#getLauncherUserInfo(android.os.UserHandle)) and [cross-profile targets](https://developer.android.com/reference/android/content/pm/CrossProfileApps#getTargetUserProfiles()).
+
+### App container observations
+
+R302 can include a discrepancy in process ownership (weak) or a private directory whose path does not contain the app's package name (medium). The first check compares the process with its packages and the first UID in the control group. The second can miss a nested path containing the app's name. Reports omit the directory and its hash.
+
+L2 and L3 also check for **Suspected DroidPlugin hosting** (R302, weak). The app's own native library must resolve to its installation, while the engine and bridge must load together from a separate installation in the same process. This counts once, even if several mappings are missing. It works with local app lists disabled. It cannot identify a host product or establish malicious intent.
+
+In a debug build, open **Capabilities → Container diagnostics** after L2 or L3. The card compares ownership, the private directory and the primary APK for that scan. A common owner can help explain an existing finding. The comparison adds no points and stays out of JSON. A normal result describes only the available observations.
+
 ### USB debugging and remote control
 
 After L2 or L3, tap **Development & debugging** in the scan summary to open all eight observations in **Threats**. The same group appears under **Capabilities**. The count includes unknown readings. The group remains available with zero findings and disappears when you filter by evidence grade. These observations carry no points and do not affect the risk count or scan comparison. The standard risk export omits this local context.
@@ -54,7 +78,13 @@ After L2 or L3, tap **Development & debugging** in the scan summary to open all 
 | App debuggable | Whether Android allows debugging this installed app build. |
 | Managed debugger attached | Whether the Android runtime reports a debugger attached to this process. This observation does not cover all native tracing. |
 
-A scrcpy socket or input device remains separate evidence. When this app runs on a virtual display matching scrcpy and USB debugging is observed enabled in the same scan, C12 reports one combined grade B finding. Wireless debugging and USB power do not trigger this rule.
+### Screen visibility and input
+
+On Android 15 and later, R502 (grade C) means Android reported an activity under this app's UID in a recording. Earlier releases report this check as unsupported. If Android does not report this app in a recording, another mirroring method can still transmit its screen. A default display and no secondary displays cannot rule that out. On older platforms where access is allowed, R501 (grade C) can identify a matching abstract transport endpoint. This cannot confirm an active stream.
+
+R504 (grade C) requires the app's current secondary display to match a calibrated tool name with a stable route check and no conflicting presentation evidence. A selected video route alone does not establish mirroring. Display names cannot establish ownership. ADB, charging and the presence of an input device add no remote-control evidence. R503 remains available for historical reports. New pointer candidates are unscored pending separate device validation.
+
+Capabilities shows recording visibility, video routing, display position and input observations. Unavailable or incomplete checks cannot rule out sharing. Screen observations never include device or display names in exported reports.
 
 See [Android global settings](https://developer.android.com/reference/android/provider/Settings.Global) for restrictions on third-party reads and [ADB](https://developer.android.com/tools/adb) for the host authorization process.
 
@@ -84,7 +114,7 @@ Without the file, with `-PDA_LOCAL_APP_LISTS=false`, or in release builds, C5 re
 
 ### Accessibility and touch evidence
 
-For each enabled accessibility service outside the allowlist, C11 shows the component and, when available, its ability to retrieve window content, dispatch gestures and take screenshots. The event mask and package scope describe subscriptions. The report includes the scope count without listing subscribed packages. Missing service details appear as unknown. Capabilities do not change the grade or establish what a service did.
+For each enabled accessibility service outside the allowlist, C11 shows a report-local service number and, when available, its ability to retrieve window content, dispatch gestures and take screenshots. The event mask and package scope describe subscriptions. The report includes the scope count without listing subscribed packages. Missing service details appear as unknown. Capabilities do not change the grade or establish what a service did.
 
 C12 samples up to 200 touch events received by this activity in the last 60 seconds. Leaving the activity clears the sample when it stops. With at least 30 events, C12 reports a grade C observation if more than 30% carry the accessibility event flag. The flag cannot identify the originating service.
 
@@ -95,6 +125,8 @@ One obscured event can produce a single grade C finding (`overlay.touch_obscured
 1. **Summary** shows a score, rating, verdict and coverage. Ratings follow the gauge bands. Low covers 0–39, medium 40–69 and high 70–100. A score below 40 with limited or incomplete coverage appears as unrated. A medium rating can include conclusive evidence. The verdict depends on evidence independence.
 2. **Risk types** lists only observed types. Tap a code to inspect its findings. The types describe observations and do not establish intent. The scan comparison uses the codes and the score.
 3. **Direct evidence** includes the rule ID, collector, grade, framework when available, details and observations. Multiple observations can share one rule ID.
+
+Sensitive rule references are local to one report. Use evidence indices within a report and risk codes across scans.
 
 The **App list** section keeps C5, local app data directories and C12 installed remote support packages separate. These observations cannot create a risk type, add rule bonuses or change the verdict. An enabled accessibility service observed in system settings remains direct evidence. An enabled service alone cannot establish remote control.
 
@@ -110,6 +142,8 @@ The **App list** section keeps C5, local app data directories and C12 installed 
 Each finding has exactly one reference. For example, `riskTypes[0].evidenceIndices = [1, 3]` selects the second and fourth findings. Never resolve indices against the deduplicated `evidenceVector`. Export hides installed package names, local path values and content probes in app-list evidence. Rule IDs and framework names can still identify a product. Review service details before sharing.
 
 The export retains the earlier top-level score, verdict and diagnostic fields. Framework weights and categories reflect scoring inputs. Readers with strict schemas need the new fields. Reports from versions 1 and 2 lack the type index and source labels. The device certification log retains its independent version 2 format.
+
+When reading a saved report, use `ReportExporter.readRedacted(json)`. It replaces directory and hosting details with fixed descriptions and removes their raw fields. For process ownership, it retains only the exact strings `true` or `false` for `pkgMissing` and `cgroupMismatch`. This also applies to reports without a schema version. Reading preserves historical scores, verdicts, evidence order and existing indices. It does not add new hosting findings or change the original file.
 
 ### Risk codes
 

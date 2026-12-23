@@ -68,7 +68,7 @@ modoverlay=$($A shell cat /proc/self/mountinfo 2>/dev/null | tr -d '\r' | grep "
 l1 "overlay upperdir under /data/adb (module mount)" ZERO "$modoverlay"
 
 # Record context without changing the result.
-echo "  [info] Accessibility services: $($A shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r' | cut -c1-100)"
+echo "  [info] Accessibility service count: $($A shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d '\r' | awk -F: '$0 != "null" && NF {print NF; found=1} END {if (!found) print "unknown"}')"
 echo "  [info] Overlay mount count: $($A shell cat /proc/self/mountinfo 2>/dev/null | tr -d '\r' | grep -c ' overlay ')"
 
 if [ "$L1_FAIL" = 1 ]; then

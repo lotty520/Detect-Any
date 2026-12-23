@@ -7,6 +7,8 @@ import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
 import com.detectany.core.nativeplatform.ProbeJni
+import com.detectany.core.model.ScanTier
+import com.detectany.data.signature.hostingEvidence
 
 /**
  * C6 compares memory maps, file descriptors and loader observations.
@@ -17,6 +19,7 @@ class MemoryMapCollector(
     private val fdNames: () -> List<String> = { ProbeJni.fdNames().toList() },
     private val solist: () -> List<String> = { ProbeJni.solist().toList() },
     private val rwxProbe: () -> Int = { ProbeJni.rwxSelfProbe() },
+    private val installation: (() -> Pair<String?, Array<String>?>)? = null,
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C6_MEMORY_MAP
@@ -24,6 +27,7 @@ class MemoryMapCollector(
     override fun collect(input: ScanInput): CollectorResult = try {
         // Capture the loader list before maps. Libraries loaded between reads can then appear only
         // in maps, avoiding false missing-library findings.
+        val session = CodeSourceSession.token(input.tier)
         val solistSnapshot = solist()
         val maps = mapsReader?.let { MapsParser.checked(it()) }
             ?: MapsParser.parseSnapshot(java.io.File("/proc/self/maps").readBytes())
@@ -36,15 +40,17 @@ class MemoryMapCollector(
         val smaps = if (mapsSuspicious) MapsParser.parseSmapsPrivateDirty(smapsReader()) else emptyMap()
         val visibility = rwxProbe()
         val findings = MemoryMapAnalyzer.analyze(maps, smaps, fdNames(), solistSnapshot, visibility)
+        val review = if (visibility >= 0 && input.tier != ScanTier.L1 && installation != null)
+            reviewSources(installation, maps, solistSnapshot, findings) else null
         CollectorResult(
             collector = id,
             status = if (visibility < 0) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
-            findings = findings,
+            findings = if (review?.suspectedHosting == true) findings + hostingEvidence else findings,
             meta = mapOf(
                 "rwxVisibility" to visibility.toString(),
                 "mappings" to maps.size.toString(),
                 "execAnon" to maps.count { it.executable && it.path == null }.toString(),
-            ),
+            ) + CodeSourceSession.inspect(session, review),
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))

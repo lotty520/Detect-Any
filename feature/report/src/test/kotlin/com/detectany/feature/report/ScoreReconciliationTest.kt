@@ -88,14 +88,20 @@ class ScoreReconciliationTest {
 
         val all = report.collectorResults.flatMap { it.findings } + report.extraFindings
         assertEquals(all.map { it.ruleId }.distinct(), v.evidenceVector)
-        assertEquals(v.evidenceVector, out.evidenceVector)
+        val projected = all.map {
+            if (it.collector == C5_APP_FINGERPRINT) {
+                val ref = all.filter { row -> row.collector == C5_APP_FINGERPRINT }.map { row -> row.ruleId }.distinct().indexOf(it.ruleId) + 1
+                it.copy(ruleId = "app.local.ref$ref", framework = null, detail = "Local app list match")
+            } else it
+        }
+        assertEquals(projected.map { it.ruleId }.distinct(), out.evidenceVector)
         val labels = mapOf(A to "STRONG", B to "MED", C to "WEAK")
         // Fixtures use nonsensitive fixed text and empty raw observations.
-        assertEquals(all.map {
+        assertEquals(projected.map {
             ReportModel.FindingView(it.ruleId, it.collector.name, labels.getValue(it.confidence),
                 it.category.name, it.framework, it.detail, it.raw)
         }, ui.findings)
-        assertEquals(all.map {
+        assertEquals(projected.map {
             val app = it.collector == C5_APP_FINGERPRINT
             ReportExporter.ExportedReport.ExportedFinding(it.ruleId, it.collector.name, it.confidence.name,
                 it.category.name, it.framework, if (app) "Local app list match" else it.detail, it.raw,
