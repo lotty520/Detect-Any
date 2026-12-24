@@ -24,6 +24,38 @@ class BehaviorLogicTest {
         assertEquals(null, configured(0xdeadbeefL, 0xdeadbeefL))
     }
 
+    @Test fun kernelEvidenceRequiresCompleteAndExactIdentity() {
+        val spec = SupercallSpec("ksu_reboot", magic1 = 11, magic2 = 22)
+        fun inspect(head: String = "ret=0;errno=0;complete=1", fd: String = "anon_inode:[ksu_driver]",
+                    config: SupercallSpec? = spec, abi: String = "arm64-v8a"): String? {
+            val round = BehaviorProbes()
+            val observations = round.ksuSupercall(11, 22, config, abi, arrayOf(head, fd))
+            assertEquals("behavior.ksu_supercall", observations.single().ruleId)
+            return round.meta["root.0"]
+        }
+        assertTrue(inspect()!!.startsWith("behavior.ksu_supercall:1:arm64-v8a:"))
+        assertEquals(null, inspect(fd = "/fixture/ksu_driver"))
+        assertEquals(null, inspect(head = "ret=0;errno=0;complete=0"))
+        assertEquals(null, inspect(head = "ret=-1;errno=1;complete=1"))
+        assertEquals(null, inspect(config = null))
+        assertEquals(null, inspect(config = spec.copy(magic1 = 1)))
+        assertEquals(null, inspect(abi = "unknown"))
+    }
+
+    @Test fun protocolIdentityChangesOnlyWithTheObservedProtocol() {
+        fun mark(spec: SupercallSpec, errno: Long = 0): String? {
+            val probe = BehaviorProbes()
+            probe.apatchSupercall(spec, "arm64-v8a", { true }, offset = 2) { _, _ -> longArrayOf(7, errno, 0) }
+            assertTrue("root.0" !in probe.meta)
+            return probe.meta["root.2"]
+        }
+        assertTrue(mark(config)!!.startsWith("behavior.apatch_supercall:1:arm64-v8a:"))
+        assertEquals(mark(config), mark(config.copy()))
+        assertTrue(mark(config) != mark(config.copy(helloCmd = 43)))
+        assertEquals(null, mark(config, 2))
+        assertEquals(null, mark(config.copy(helloMagic = 6)))
+    }
+
     @Test
     fun parsesPpidWithSpacedComm() {
         // Locate the last closing parenthesis before reading process fields.

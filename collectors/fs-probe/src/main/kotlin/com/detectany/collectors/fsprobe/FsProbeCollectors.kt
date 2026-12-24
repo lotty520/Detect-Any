@@ -7,6 +7,7 @@ import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.PathCoverage
 import com.detectany.core.model.ScanInput
+import com.detectany.core.model.ScanTier
 import com.detectany.core.model.SignatureEntries
 import com.detectany.core.nativeplatform.parseStatArray
 import com.detectany.core.nativeplatform.JniSyscallBackend
@@ -32,6 +33,7 @@ class PathProbeCollector(
             paths.filter { it.confidence != com.detectany.core.model.Confidence.C }
         } else paths
         val findings = mutableListOf<Finding>()
+        val moduleMeta = mutableMapOf<String, String>()
         var present = 0
         var absent = 0
         var failed = 0
@@ -81,6 +83,10 @@ class PathProbeCollector(
             // Use the direct result for existence checks without coupling analysis to JNI.
             val moduleDirectory = entry.path.substringBeforeLast('/') == "/sys/module"
             val stat = diff.svc as? StatOutcome.Ok ?: continue
+            // A visible directory or inert file counts towards coverage only.
+            if (entry.id.startsWith("path.su.") &&
+                ((stat.mode and 0xf000L) != 0x8000L || (stat.mode and 0x49L) == 0L)
+            ) continue
             if (!moduleDirectory || (stat.mode and 0xf000L) == 0x4000L) {
                 findings.add(
                     Finding(
@@ -94,6 +100,10 @@ class PathProbeCollector(
                         raw = mapOf("path" to entry.path),
                     ),
                 )
+                // ROOT-FR-009: bind the observed directory to its actual finding, after any diffs.
+                if (moduleDirectory && effective.count { it.id == entry.id || it.path == entry.path } == 1) {
+                    moduleMeta["root.${findings.lastIndex}"] = entry.id
+                }
             }
         }
         val coverage = PathCoverage(present, absent, effective.size - present - absent, failed)
@@ -101,7 +111,7 @@ class PathProbeCollector(
             collector = id,
             status = coverage.status,
             findings = findings,
-            meta = coverage.toMeta(),
+            meta = coverage.toMeta() + moduleMeta,
         )
     }
 }
@@ -127,12 +137,15 @@ class MountCollector(
     private val caStore: () -> KeyStore = { KeyStore.getInstance("AndroidCAStore").apply { load(null) } },
     private val overlaySources: Map<String, String> = emptyMap(),
     private val statfsSampler: (String) -> LongArray = { SyscallJni.statfsSvc(it) },
+    private val mountPair: SignatureEntries.MountPair? = null,
+    private val mountChecks: SignatureEntries.MountChecks? = null,
+    private val views: MountViewProbe = MountViewProbe(),
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C2_MOUNT
 
     override fun collect(input: ScanInput): CollectorResult {
-        val mounts = collectMounts()
+        val mounts = collectMounts(mountChecks.takeUnless { input.tier == ScanTier.L1 })
         val matcher = caMatcher ?: return mounts
         val cas = try {
             scanSystemCas(caStore(), matcher)
@@ -153,19 +166,67 @@ class MountCollector(
         )
     }
 
-    private fun collectMounts(): CollectorResult = try {
-        val entries = MountInfoParser.parse(mountInfoReader())
-        val stDevs = stDevPaths.mapNotNull { p -> statSampler(p)?.let { p to it } }.toMap()
-        val baseline = baselineLookup(deviceModel())
+    private fun collectMounts(checks: SignatureEntries.MountChecks?): CollectorResult = try {
+        val lines = readMountView(mountInfoReader)?.takeIf { it.isNotEmpty() || checks == null }
+        val entries = MountInfoParser.parse(lines.orEmpty())
+        // A skipped row could hide a stacked mount. Keep independent observations.
+        val completeSnapshot = lines != null && entries.size == lines.size
+        val stDevs = if (lines == null) emptyMap() else stDevPaths.mapNotNull { p -> statSampler(p)?.let { p to it } }.toMap()
+        val baseline = if (lines == null) null else baselineLookup(deviceModel())
         val effectiveAnalyzer = baseline?.let {
             MountAnalyzer(baselineMountCount = it.mountCountMin, expectedStDev = it.stDev)
         } ?: analyzer
-        // A stacked mount has no unique declaration to compare with the visible filesystem.
-        val etcCheck = systemEtcStatfs(entries)
-        val findings = effectiveAnalyzer.analyze(entries, stDevs, pathEntries, overlaySources).mapTo(mutableListOf()) {
+        val etcCheck = if (completeSnapshot) systemEtcStatfs(entries) else "unavailable"
+        val rootMeta = mutableMapOf<String, String>()
+        val findings = effectiveAnalyzer.analyze(
+            entries, stDevs, pathEntries, overlaySources, completeSnapshot = completeSnapshot,
+        ) { index, finding ->
+            rootMeta["root.$index"] = finding.ruleId
+        }.mapTo(mutableListOf()) {
             if (it.raw["mountPoint"] == SYSTEM_ETC && it.raw["fstype"] == "overlay") {
                 it.copy(raw = it.raw + ("statfs" to etcCheck))
             } else it
+        }
+
+        fun trace(finding: Finding) {
+            rootMeta["root.${findings.size}"] = finding.ruleId
+            findings.add(finding)
+        }
+        val primary = if (completeSnapshot) mountPair?.findIn(entries) else null
+        if (primary != null) trace(primary)
+        val source = checks?.overlaySource
+        val provider = source?.let(overlaySources::get)?.takeIf { it.isNotBlank() }
+        val stats by lazy { views.statistics() }
+        if (checks?.devpts == true && mountPair != null &&
+            views.nativeShape(mountPair, ::filesystemType)
+        ) {
+            rootMeta["devptsShape"] = "match"
+            if (views.matches(stats, mountPair.source, mountPair.parentPoint, mountPair.parentType) &&
+                views.matches(stats, mountPair.source, mountPair.childPoint, mountPair.childType)
+            ) rootMeta["nativeStats"] = "match"
+            if (primary == null && (lines == null || completeSnapshot) &&
+                entries.none { it.mountPoint == mountPair.parentPoint || it.mountPoint == mountPair.childPoint }
+            ) {
+                trace(Finding(
+                    "mount.devpts_shape", id, Confidence.C, Finding.Category.ROOT_USERSPACE, null,
+                    "A separate terminal filesystem is present under the debug ramdisk.",
+                    mapOf("evidence" to "separate_devpts"),
+                ))
+            }
+        }
+        if (source != null && provider != null && completeSnapshot && entries.isNotEmpty() &&
+            views.matches(stats, source, SYSTEM_ETC, "overlay")
+        ) {
+            val declared = entries.any { it.mountPoint == SYSTEM_ETC }
+            val verified = if (declared) etcCheck == "match" else filesystemType(SYSTEM_ETC) == OVERLAY_MAGIC
+            if (verified && views.overlayView(entries, source) { lines == mountInfoReader() }) {
+                rootMeta["overlayView"] = "match"
+                if (!declared) trace(Finding(
+                    "mount.overlay_view", id, Confidence.C, Finding.Category.ROOT_USERSPACE, provider,
+                    "Mount statistics and open files identify a system overlay.",
+                    mapOf("source" to source, "mountPoint" to SYSTEM_ETC, "fstype" to "overlay"),
+                ))
+            }
         }
 
         // Compare filesystem types against mount declarations.
@@ -190,17 +251,21 @@ class MountCollector(
         }
 
         // Filesystem registration may be visible independently of mounts.
-        findings += checkRegisteredFilesystems()
+        if (lines != null) findings += checkRegisteredFilesystems()
         CollectorResult(
             collector = id,
-            status = CollectorResult.Status.OK,
+            status = when {
+                lines != null -> CollectorResult.Status.OK
+                findings.isNotEmpty() -> CollectorResult.Status.DEGRADED
+                else -> CollectorResult.Status.BLOCKED
+            },
             findings = findings,
             meta = mapOf(
                 "mounts" to entries.size.toString(),
                 "tmpfs" to tmpfsCount.toString(),
                 "systemEtcStatfs" to etcCheck,
                 "stdev" to stDevs.entries.joinToString(",") { "${it.key}=${it.value}" },
-            ),
+            ) + rootMeta,
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
@@ -242,7 +307,7 @@ class MountCollector(
     }
 }
 
-private const val SYSTEM_ETC = "/system/etc"
+internal const val SYSTEM_ETC = "/system/etc"
 
 /** Sample filesystem type codes from Linux magic.h. */
 private val FS_CROSS_SAMPLE_POINTS = setOf("/", "/data", "/system", "/vendor", "/product")
@@ -251,8 +316,8 @@ private val FSTYPE_MAGIC = mapOf(
     "ext4" to 0xEF53L,
     "f2fs" to 0xF2F52010L,
     "erofs" to 0xE0F5E1E2L,
-    "tmpfs" to 0x01021997L,
-    "overlay" to 0x794C7630L,
+    "tmpfs" to TMPFS_MAGIC,
+    "overlay" to OVERLAY_MAGIC,
     "vfat" to 0x4D44L,
     "fuse" to 0x65735546L,
 )

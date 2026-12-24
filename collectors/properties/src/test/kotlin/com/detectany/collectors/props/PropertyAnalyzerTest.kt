@@ -1,11 +1,26 @@
 package com.detectany.collectors.props
 
+import com.detectany.core.model.*
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Property values and storage metadata. */
 class PropertyAnalyzerTest {
+
+    @Test fun exactEligibilityStaysWithTheActualObservation() {
+        val key = "ro.example.version"
+        val entry = SignatureEntries.PropertyEntry("prop.example", key, null, Confidence.B, Finding.Category.ROOT_USERSPACE)
+        fun collect(vararg keys: String) = PropertyCollector(
+            props = { keys.associateWith { "version" } }, areaScanner = { emptyList() }, signatureEntries = listOf(entry),
+        ).collect(ScanInput(ScanTier.L2, 35, 35, null, null))
+        val similar = "$key.extra"
+        for (result in listOf(collect(similar), collect(similar, key))) {
+            assertEquals(similar, result.findings.single().raw["key"])
+            assertTrue("root.0" !in result.meta)
+        }
+        assertEquals(entry.id, collect(key, similar).meta["root.0"])
+    }
 
     @Test
     fun detectsInitSvcMagiskFamily() {

@@ -16,6 +16,14 @@ import kotlin.test.assertTrue
 /** Test path comparisons and mount parsing. */
 class FsProbeTest {
 
+    private val su = SignatureEntries.PathEntry(
+        "path.su.fixture", "/fixture/bin/su", null, Confidence.C, FindingCategory.ROOT_USERSPACE,
+    )
+
+    @Test fun defaultsDoNotReintroduceSu() {
+        assertTrue(defaultPathEntries().none { it.id.startsWith("path.su.") })
+    }
+
     private val ok = StatOutcome.Ok(7, 42, 0x8000, 1000, 1000, 123, 1700000000)
 
     private class FixedBackend(vararg val pair: Pair<String, Pair<StatOutcome, StatOutcome>>) : SyscallBackend {
@@ -98,9 +106,9 @@ class FsProbeTest {
     @Test
     fun c1_svcLibcMismatchYieldsStrongHookFinding() {
         // Simulate a changed libc result.
-        val backend = FixedBackend("/system/bin/su" to (ok to ok.copy(size = 0)))
+        val backend = FixedBackend(su.path to (ok to ok.copy(size = 0)))
         val collector = PathProbeCollector(
-            paths = defaultPathEntries().filter { it.path == "/system/bin/su" },
+            paths = listOf(su),
             executor = TriplePathExecutor(backend, javaView),
         )
         val result = collector.collect(input)
@@ -111,12 +119,58 @@ class FsProbeTest {
 
     @Test
     fun c1_missingPathNoFindings() {
-        val backend = FixedBackend("/system/bin/su" to (StatOutcome.Errno(2) to StatOutcome.Errno(2)))
+        val backend = FixedBackend(su.path to (StatOutcome.Errno(2) to StatOutcome.Errno(2)))
         val collector = PathProbeCollector(
-            paths = defaultPathEntries().filter { it.path == "/system/bin/su" },
+            paths = listOf(su),
             executor = TriplePathExecutor(backend, javaView),
         )
         assertEquals(0, collector.collect(input).findings.size)
+    }
+
+    @Test fun suUsesExistingStatOncePerFullScanAndPreservesCoverage() {
+        var svcCalls = 0
+        var libcCalls = 0
+        var javaCalls = 0
+        var current: StatOutcome = ok.copy(mode = 0x81ed)
+        val backend = object : SyscallBackend {
+            override fun statSvc(path: String) = current.also { svcCalls++ }
+            override fun statLibc(path: String) = current.also { libcCalls++ }
+        }
+        val probe = PathProbeCollector(listOf(su), TriplePathExecutor(backend) { javaCalls++; current })
+        assertTrue(probe.collect(input.copy(tier = ScanTier.L1)).findings.isEmpty())
+        assertEquals(listOf(0, 0, 0), listOf(svcCalls, libcCalls, javaCalls))
+        for ((i, tier) in listOf(ScanTier.L2, ScanTier.L3).withIndex()) {
+            val result = probe.collect(input.copy(tier = tier))
+            assertEquals(su.id, result.findings.single().ruleId)
+            assertEquals(Confidence.C, result.findings.single().confidence)
+            assertEquals(List(3) { i + 1 }, listOf(svcCalls, libcCalls, javaCalls))
+        }
+        for (mode in listOf(0x41edL, 0xc1ffL, 0x81a4L, 0x11ffL)) {
+            current = ok.copy(mode = mode)
+            val result = probe.collect(input)
+            assertTrue(result.findings.isEmpty())
+            assertEquals(PathCoverage(1, 0, 0, 0), PathCoverage.from(result))
+        }
+        for (errno in listOf(2, 13, 5)) {
+            current = StatOutcome.Errno(errno)
+            val result = probe.collect(input)
+            assertTrue(result.findings.isEmpty())
+            assertEquals(when (errno) {
+                2 -> PathCoverage(0, 1, 0, 0)
+                13 -> PathCoverage(0, 0, 1, 0)
+                else -> PathCoverage(0, 0, 1, 1)
+            }, PathCoverage.from(result))
+        }
+        val broken = PathProbeCollector(listOf(su), TriplePathExecutor(FixedBackend(), javaView))
+        assertEquals(PathCoverage(0, 0, 1, 1), PathCoverage.from(broken.collect(input)))
+    }
+
+    @Test fun suDirectHitSurvivesDeniedOrConflictingSecondaryView() {
+        val file = ok.copy(mode = 0x8001)
+        fun check(other: StatOutcome) = PathProbeCollector(listOf(su), TriplePathExecutor(
+            FixedBackend(su.path to (file to other))) { file }).collect(input).findings
+        assertEquals(su.id, check(StatOutcome.Errno(13)).single().ruleId)
+        assertEquals(setOf(su.id, "triple.svc_libc.${su.id}"), check(ok).map { it.ruleId }.toSet())
     }
 
     @Test fun kernelModuleRequiresADirectoryAndFullScan() {
@@ -129,9 +183,17 @@ class FsProbeTest {
         val directory = ok.copy(mode = 0x41ed)
         assertTrue(run(directory, ScanTier.L1).findings.isEmpty())
         for (tier in listOf(ScanTier.L2, ScanTier.L3)) {
-            val hit = run(directory, tier).findings.single()
+            val result = run(directory, tier)
+            assertEquals(entry.id, result.meta["root.0"])
+            val hit = result.findings.single()
             assertEquals("example", hit.framework)
             assertEquals(Confidence.C, hit.confidence)
+        }
+        for (other in listOf(entry, entry.copy(id = "path.other"), entry.copy(path = "/sys/module/other"))) {
+            val backend = FixedBackend(path to (directory to directory))
+            val result = PathProbeCollector(listOf(entry, other), TriplePathExecutor(backend) { directory }).collect(input)
+            assertTrue(result.findings.isNotEmpty())
+            assertTrue(result.meta.keys.none { it.startsWith("root.") })
         }
         assertTrue(run(ok).findings.isEmpty())
         assertTrue(run(StatOutcome.Errno(2)).findings.isEmpty())
@@ -141,6 +203,17 @@ class FsProbeTest {
     }
 
     // ---- C2 mountinfo ----
+
+    @Test fun tmpfsMagicMatchesLinuxAndUnavailableSamplesDoNotScore() {
+        fun scan(value: LongArray) = MountCollector(
+            mountInfoReader = { listOf("1 0 0:23 / / rw - tmpfs tmpfs rw") },
+            filesystemsReader = { emptyList() }, deviceModel = { "test" },
+            stDevPaths = emptyList(), statfsSampler = { value },
+        ).collect(input).also { assertEquals(CollectorResult.Status.OK, it.status) }.findings
+        assertTrue(scan(longArrayOf(0, 0, 0x01021994, 4096, 1)).isEmpty())
+        assertTrue(scan(longArrayOf(1, 2, 0, 0, 0)).isEmpty())
+        assertTrue(scan(longArrayOf(0, 0, 0x01021997, 4096, 1)).single().ruleId.startsWith("mount.fstype_cross."))
+    }
 
     // FR-001: replay the observed read-only lower chains, independent of the device model.
     private val vendorOverlays = listOf(
@@ -243,6 +316,7 @@ class FsProbeTest {
             val hit = result.findings.single()
             assertEquals("apatch", hit.framework)
             assertEquals(Confidence.C, hit.confidence)
+            assertEquals(hit.ruleId, result.meta["root.0"])
             assertEquals(expected, result.meta["systemEtcStatfs"])
             assertEquals(expected, hit.raw["statfs"])
         }
@@ -252,6 +326,16 @@ class FsProbeTest {
         checkOne("unavailable") { longArrayOf(0) }
         checkOne("unavailable") { throw SecurityException() }
         checkOne("unavailable") { throw UnsatisfiedLinkError() }
+        val malformed = "394 393 invalid / /system/etc ro - overlay overlay ro"
+        for (badRow in listOf(malformed, "bad unrelated row")) {
+            val partial = sample(listOf(etcOverlay, badRow)) { error("incomplete snapshot") }
+            assertTrue(calls.isEmpty())
+            val trace = partial.findings.single()
+            assertEquals("apatch", trace.framework)
+            assertEquals(trace.ruleId, partial.meta["root.0"])
+            assertEquals("unavailable", partial.meta["systemEtcStatfs"])
+            assertEquals("unavailable", trace.raw["statfs"])
+        }
         for (rows in listOf(emptyList(), listOf(etcOverlay, etcOverlay),
             listOf(etcOverlay.replace("overlay APatch", "unknown other")))) {
             val result = sample(rows) { error("unexpected call") }
@@ -306,6 +390,68 @@ class FsProbeTest {
         val findings = MountAnalyzer().analyze(MountInfoParser.parse(mountLines))
         assertTrue(findings.any { it.ruleId == "mount.source_magisk" && it.confidence == Confidence.C })
         assertTrue(findings.any { it.ruleId == "mount.debug_ramdisk" })
+    }
+
+    @Test fun nativeMountPairRequiresUnambiguousRowsInOneSnapshot() {
+        val pair = SignatureEntries.MountPair("Provider", "fixture", "/work", "tmpfs", "/work/pts", "devpts")
+        val parent = "45 2 0:36 / /work rw,relatime - tmpfs Provider rw,seclabel"
+        val child = "46 45 0:37 / /work/pts rw,relatime - devpts Provider rw,seclabel"
+        var snapshot = listOf(child, parent)
+        fun collector(config: SignatureEntries.MountPair?) = MountCollector(
+            mountInfoReader = { snapshot }, filesystemsReader = { emptyList() },
+            deviceModel = { "fixture" }, stDevPaths = emptyList(), mountPair = config,
+            statfsSampler = { error("No new filesystem queries") },
+        )
+        assertTrue(collector(null).collect(input).findings.isEmpty())
+        val probe = collector(pair)
+        val result = probe.collect(input)
+        val finding = result.findings.single()
+        assertEquals("mount.native_pair", finding.ruleId)
+        assertEquals(finding.ruleId, result.meta["root.0"])
+        assertEquals(Confidence.C, finding.confidence)
+        assertEquals("fixture", finding.framework)
+        assertEquals(mapOf("mountPoint" to "/work", "source" to "Provider", "fstype" to "tmpfs"), finding.raw)
+        for (rows in listOf(
+            listOf(parent), listOf(child), listOf(parent, child, "malformed"),
+            listOf(parent, child, parent.replace("45 ", "55 ")),
+            listOf(parent, child, child.replace("46 ", "56 ")),
+            listOf(parent, child, child.replace("/work/pts", "/other")),
+            listOf(parent.replace("Provider", "provider"), child),
+            listOf(parent.replace("tmpfs", "overlay"), child),
+            listOf(parent, child.replace("Provider", "ProviderX")),
+            listOf(parent, child.replace("devpts", "tmpfs")),
+            listOf(parent, child.replace("46 45", "46 2")),
+            listOf(parent, child.replace("46 45", "45 45")),
+            listOf(parent, child.replace(" / ", " /sub ")),
+            listOf(parent.replace("45 2", "45 46"), child),
+        )) {
+            snapshot = rows
+            val rejected = probe.collect(input)
+            assertEquals(CollectorResult.Status.OK, rejected.status)
+            assertTrue(rejected.findings.none { it.ruleId == finding.ruleId }, rows.toString())
+        }
+        val other = "12 2 0:21 / /etc rw - overlay Other rw"
+        snapshot = listOf(parent, child, other)
+        assertEquals(finding.ruleId, probe.collect(input).meta["root.1"])
+        snapshot = snapshot + "bad"
+        assertTrue(probe.collect(input).findings.single().ruleId.startsWith("mount.overlay."))
+    }
+
+    @Test fun rootEligibilityIsPerMountEvenWhenIdsCollide() {
+        val options = listOf("lowerdir=/data/adb/m", "upperdir=/data/adb_fake/m", "other=/data/adb/m",
+            "workdir=/data/adb/../d", "upperdir=/data/adb/a,upperdir=/other", "lowerdir=/other",
+            "upperdir=/data/adb/x", "workdir=/data/adb", "lowerdir=/vendor")
+        val lines = options.mapIndexed { index, opts ->
+            val source = if (index == options.lastIndex) "APatch" else "APatch2"
+            "50 30 0:60 / /system/overlay ro - overlay $source ro,$opts"
+        }
+        val result = MountCollector(mountInfoReader = { lines }, filesystemsReader = { emptyList() },
+            deviceModel = { "fixture" }, stDevPaths = emptyList(), overlaySources = mapOf("APatch" to "apatch"),
+        ).collect(input)
+        assertEquals(1, result.findings.map { it.ruleId }.distinct().size)
+        assertEquals(options.size, result.findings.size)
+        assertEquals(Confidence.B, result.findings.first().confidence)
+        assertEquals(setOf("root.6", "root.7", "root.8"), result.meta.keys.filter { it.startsWith("root.") }.toSet())
     }
 
     @Test
@@ -399,6 +545,101 @@ class FsProbeTest {
             compilerMount.replace("dex2oat64", "dex2oat64.bak"),
         )
         assertTrue(analyzer.analyze(MountInfoParser.parse(unrelated), pathEntries = listOf(module)).isEmpty())
+    }
+
+    private val activeArt = "10 9 254:17 / /apex/com.android.art ro,nodev - ext4 /dev/block/dm-17 ro"
+    private val versionArt = activeArt.replaceFirst("10 ", "11 ").replace("art ro", "art@360527560 ro")
+    private val dataMount = "20 1 254:1 / /data rw,nodev - f2fs /dev/block/dm-1 rw"
+    private val childArt = compilerMount.replaceFirst("2 1 ", "30 10 ")
+    private val visibleRoot = "1 99 254:7 / / ro - ext4 /dev/block/dm-7 ro"
+    private val apexMount = "9 1 0:23 / /apex rw - tmpfs tmpfs rw"
+    private val artTable = listOf(visibleRoot, apexMount, activeArt, versionArt, dataMount, childArt)
+
+    private fun artScan(lines: List<String>, known: Boolean = false): CollectorResult {
+        val result = MountCollector(
+            mountInfoReader = { lines }, filesystemsReader = { emptyList() },
+            deviceModel = { "test" }, stDevPaths = emptyList(),
+            pathEntries = if (known) listOf(module) else emptyList(),
+            statfsSampler = { error("ART verification requires no extra filesystem sampling") },
+        ).collect(input)
+        assertEquals(CollectorResult.Status.OK, result.status)
+        return result
+    }
+
+    @Test fun artOverrideReusesKnownEvidenceAndRedactsUnknownModules() {
+        val known = artScan(artTable, known = true)
+        val original = artScan(listOf(childArt), known = true)
+        assertEquals(original.findings, known.findings)
+        assertEquals("mount.art_compiler.example", known.meta["root.0"])
+        assertEquals(null, original.meta["root.0"])
+        val otherAbi = childArt.replaceFirst("30 ", "31 ").replace("64", "32")
+        val mixed = artScan(listOf(otherAbi.replaceFirst("31 10", "31 9")) + artTable, known = true)
+        assertEquals(known.findings, mixed.findings)
+        assertEquals(known.meta["root.0"], mixed.meta["root.0"])
+        val result = artScan(artTable.reversed() + otherAbi)
+        val hit = result.findings.single()
+        assertEquals("mount.art_data_override", hit.ruleId)
+        assertEquals(hit.ruleId, result.meta["root.0"])
+        assertEquals(Confidence.C, hit.confidence)
+        assertEquals(FindingCategory.ROOT_USERSPACE, hit.category)
+        assertEquals(null, hit.framework)
+        assertEquals(setOf("mountPoint", "evidence"), hit.raw.keys)
+        assertTrue(listOf("example", "/adb/", "dm-1", "254:1").none { hit.toString().contains(it) })
+        assertEquals(1, artScan(artTable + otherAbi, known = true).findings.size)
+    }
+
+    @Test fun artOverrideRequiresUniqueCoherentTopology() {
+        val prefix = artTable.dropLast(1)
+        val wrong = listOf(
+            prefix, artTable - activeArt, artTable - dataMount, artTable - versionArt,
+            artTable + "bad row", artTable + childArt.replaceFirst("30 ", "31 "),
+            artTable + dataMount.replaceFirst("20 ", "21 "), artTable + activeArt.replaceFirst("10 ", "15 "),
+            artTable + versionArt.replaceFirst("11 ", "12 ").replace("360527560", "23"),
+            artTable + childArt.replaceFirst("30 10", "33 11").replace("art/bin", "art@360527560/bin"),
+            artTable + "30 1 0:11 / /other ro - ext4 /dev/other ro",
+            artTable + "44 10 0:11 / /apex/com.android.art/bin ro - ext4 /dev/other ro",
+            artTable - versionArt + versionArt.replace("dm-17", "dm-18"),
+            artTable - versionArt + versionArt.replace(" ro,", " rw,"),
+            artTable - dataMount + dataMount.replace("/ /data", "/user /data"),
+        ) + listOf(
+            childArt.replaceFirst("30 10", "30 9"), childArt.replace("254:1", "254:2"),
+            childArt.replace("dm-1", "dm-2"), childArt.replace("f2fs", "ext4"),
+            childArt.replace("/adb/modules/example", "/apex/active"),
+            childArt.replace("/adb/modules/example", "/data/adb/modules/example"),
+            childArt.replaceFirst("64", "32"), childArt.replace("example", "../example"),
+            childArt.replace("254:1", "254:1:2"), childArt.replace("254:1", "253:1048577"),
+        ).map { prefix + it }
+        for (rows in wrong) {
+            val result = artScan(rows)
+            assertTrue(result.findings.isEmpty(), rows.toString())
+            assertTrue(artScan(rows, known = true).meta.keys.none { it.startsWith("root.") }, rows.toString())
+        }
+        assertEquals(1, artScan(artTable + "bad row", known = true).findings.size)
+    }
+
+    @Test fun artRejectsAmbiguousAncestryAndConflictingAccessModes() {
+        fun replaceRow(row: String, from: String, to: String) =
+            artTable - row + row.replaceFirst(from, to)
+        val invalid = listOf(
+            artTable - visibleRoot, artTable - apexMount,
+            artTable + apexMount.replaceFirst("9 1 ", "41 9 "),
+            artTable + visibleRoot.replaceFirst("1 99 ", "42 1 "),
+            replaceRow(apexMount, "9 1 ", "9 30 "),
+            replaceRow(visibleRoot, "1 99 ", "1 20 "),
+            replaceRow(dataMount, "20 1 ", "20 9 "),
+            artTable.map { it.replace(" 9 254:17 ", " 30 254:17 ") },
+            replaceRow(activeArt, "ro,nodev", "ro,rw,nodev"),
+            replaceRow(versionArt, "ro,nodev", "rw,nodev,ro"),
+        )
+        val original = artScan(listOf(childArt), known = true).findings
+        for (rows in invalid) {
+            assertTrue(artScan(rows).findings.isEmpty(), rows.toString())
+            val known = artScan(rows, known = true)
+            assertEquals(original, known.findings)
+            assertEquals(null, known.meta["root.0"], rows.toString())
+        }
+        val selfParent = replaceRow(visibleRoot, "1 99 ", "1 1 ")
+        assertEquals("mount.art_data_override", artScan(selfParent).meta["root.0"])
     }
 
     @Test

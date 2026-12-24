@@ -240,6 +240,8 @@ class ScanOrchestrator(context: Context) {
                 fsEntries = entries.filesystems,
                 pathEntries = entries.paths,
                 overlaySources = db.overlaySources,
+                mountPair = entries.mountPair,
+                mountChecks = entries.mountChecks,
                 baselineLookup = { model -> entries.deviceBaselines.firstOrNull { it.model == model } },
                 caMatcher = caProfiles,
             ),

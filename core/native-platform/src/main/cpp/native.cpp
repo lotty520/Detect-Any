@@ -157,9 +157,9 @@ extern "C" JNIEXPORT jlong JNICALL DA_PKG(ElfJni_dlsymAddress)(JNIEnv *env, jobj
 extern "C" JNIEXPORT jlongArray JNICALL DA_PKG(SyscallJni_statfsSvc)(JNIEnv *env, jobject, jstring jpath) {
     const char *path = env->GetStringUTFChars(jpath, nullptr);
     unsigned long f_type = 0, bsize = 0, blocks = 0;
-    errno = 0;
     const long r = da_svc_statfs(path, &f_type, &bsize, &blocks);
-    const int e = errno;
+    // Direct svc returns -errno without updating libc's thread-local errno.
+    const int e = (r < 0 && r >= -4095L) ? static_cast<int>(-r) : 0;
     env->ReleaseStringUTFChars(jpath, path);
     jlong out[5] = {(r == 0) ? 0LL : 1LL, e, static_cast<jlong>(f_type), static_cast<jlong>(bsize), static_cast<jlong>(blocks)};
     jlongArray arr = env->NewLongArray(5);
@@ -196,7 +196,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(ProbeJni_ksuProbe)(JNIEnv *env,
     if (pr == -2) {
         snprintf(head, sizeof(head), "undetermined=seccomp;ret=%ld;errno=%d", ret, err);
     } else {
-        snprintf(head, sizeof(head), "ret=%ld;errno=%d", ret, err);
+        snprintf(head, sizeof(head), "ret=%ld;errno=%d;complete=%d", ret, err, pr == 0);
     }
     out.emplace_back(head);
     for (const auto &f : new_fds) out.push_back(f);

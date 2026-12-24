@@ -38,8 +38,10 @@ object MountInfoParser {
         val ids = headFields[0].toLongOrNull() ?: return null
         val pid = headFields[1].toLongOrNull() ?: return null
         val devParts = headFields[2].split(":")
-        val devMajor = devParts.getOrNull(0)?.toLongOrNull() ?: return null
-        val devMinor = devParts.getOrNull(1)?.toLongOrNull() ?: return null
+        if (devParts.size != 2) return null
+        val devMajor = devParts[0].toLongOrNull() ?: return null
+        val devMinor = devParts[1].toLongOrNull() ?: return null
+        if (devMajor !in 0..4095L || devMinor !in 0..1048575L) return null
         return MountEntry(
             mountId = ids,
             parentId = pid,
@@ -61,8 +63,55 @@ object MountInfoParser {
 }
 
 private val MODULE_DIRECTORY = Regex("/data/adb/modules/[A-Za-z0-9_][A-Za-z0-9._-]*")
+private const val ART = "/apex/com.android.art"
+private val ART_VERSION = Regex("""/apex/com\.android\.art@[0-9]+""")
 private val ART_COMPILERS = listOf("dex2oat", "dex2oat32", "dex2oat64")
-    .associateBy { "/apex/com.android.art/bin/$it" }
+    .associateBy { "$ART/bin/$it" }
+
+private fun MountEntry.compilerModule(): String? {
+    val binary = ART_COMPILERS[mountPoint] ?: return null
+    val suffix = "/bin/$binary"
+    if (!root.endsWith(suffix)) return null
+    val directory = root.removeSuffix(suffix)
+    val path = if (directory.startsWith("/adb/modules/")) "/data$directory" else directory
+    return path.takeIf(MODULE_DIRECTORY::matches)
+}
+
+private fun MountEntry.sameFilesystem(other: MountEntry) =
+    dev == other.dev && fstype == other.fstype && source == other.source
+
+/** ROOT-FR-012. Compare identities inside one namespace, never device numbers across scans. */
+private fun verifiedCompilers(entries: List<MountEntry>): Set<Long> {
+    if (entries.none { it.mountPoint in ART_COMPILERS }) return emptySet()
+    val root = entries.singleOrNull { it.mountPoint == "/" } ?: return emptySet()
+    val apex = entries.singleOrNull { it.mountPoint == "/apex" } ?: return emptySet()
+    val active = entries.singleOrNull { it.mountPoint == ART } ?: return emptySet()
+    val version = entries.singleOrNull { ART_VERSION.matches(it.mountPoint) } ?: return emptySet()
+    val data = entries.singleOrNull { it.mountPoint == "/data" } ?: return emptySet()
+    val ids = HashSet<Long>()
+    if (entries.any { it.mountId <= 0 || !ids.add(it.mountId) }) return emptySet()
+    // The visible root may be self-parented or have a parent outside this view.
+    // Pin every other edge to its unique ancestor, including the /data source.
+    if (root.parentId < 0 || (root.parentId != root.mountId && root.parentId in ids) ||
+        apex.parentId != root.mountId || data.parentId != root.mountId ||
+        active.parentId != apex.mountId || version.parentId != apex.mountId
+    ) return emptySet()
+    if (active.root != "/" || version.root != "/" || data.root != "/" ||
+        !active.sameFilesystem(version) || active.dev == data.dev ||
+        "ro" !in active.mountOpts || "rw" in active.mountOpts ||
+        "ro" !in version.mountOpts || "rw" in version.mountOpts ||
+        entries.any { it.mountPoint == "$ART/bin" || it.mountPoint == "${version.mountPoint}/bin" }
+    ) return emptySet()
+
+    return ART_COMPILERS.mapNotNullTo(mutableSetOf()) { (target, binary) ->
+        val child = entries.singleOrNull { it.mountPoint == target } ?: return@mapNotNullTo null
+        if (child.parentId != active.mountId || !child.sameFilesystem(data) ||
+            !child.root.startsWith("/adb/modules/") || child.compilerModule() == null ||
+            entries.any { it.mountPoint == "${version.mountPoint}/bin/$binary" }
+        ) return@mapNotNullTo null
+        child.mountId
+    }
+}
 
 /** Match only verified read-only vendor layouts. Extra layers or options retain normal scoring. */
 private fun MountEntry.isStockSystemOverlay(): Boolean {
@@ -78,6 +127,46 @@ private fun MountEntry.isStockSystemOverlay(): Boolean {
     return superOpts == listOf("ro", "seclabel", "lowerdir=$layers")
 }
 
+/** Match only unambiguous, canonical writable-layer options for root classification. */
+internal fun MountEntry.hasModuleLayer(): Boolean {
+    val seen = mutableSetOf<String>()
+    var found = false
+    for (option in superOpts) {
+        val key = option.substringBefore('=')
+        if (key != "upperdir" && key != "workdir") continue
+        val path = option.substringAfter('=', "")
+        if (!seen.add(key) || !path.startsWith('/') || '\\' in path ||
+            path.drop(1).split('/').any { it.isEmpty() || it == "." || it == ".." }
+        ) return false
+        if (path == "/data/adb" || path.startsWith("/data/adb/")) found = true
+    }
+    return found
+}
+
+/** ROOT-FR-010. A mount and its direct child are one observation in one namespace. */
+internal fun SignatureEntries.MountPair.findIn(entries: List<MountEntry>): Finding? {
+    val parent = entries.singleOrNull { it.mountPoint == parentPoint } ?: return null
+    val child = entries.singleOrNull { it.mountPoint == childPoint } ?: return null
+    if (parent.source != source || child.source != source ||
+        parent.fstype != parentType || child.fstype != childType ||
+        parent.root != "/" || child.root != "/" ||
+        parent.mountId <= 0 || child.mountId <= 0 || parent.parentId <= 0 ||
+        parent.mountId == child.mountId || child.parentId != parent.mountId ||
+        parent.parentId == parent.mountId || parent.parentId == child.mountId ||
+        entries.count { it.mountId == parent.mountId } != 1 ||
+        entries.count { it.mountId == child.mountId } != 1
+    ) return null
+    return Finding(
+        ruleId = "mount.native_pair",
+        collector = CollectorId.C2_MOUNT,
+        confidence = Confidence.C,
+        category = Finding.Category.ROOT_USERSPACE,
+        framework = framework,
+        detail = "$source mounts $parentType at $parentPoint and $childType at $childPoint",
+        raw = mapOf("source" to source, "mountPoint" to parentPoint, "fstype" to parentType),
+    )
+}
+
 /** Check mount patterns and compare device numbers with model baselines. */
 class MountAnalyzer(
     private val baselineMountCount: Int? = null,
@@ -89,20 +178,21 @@ class MountAnalyzer(
         stDevSamples: Map<String, Long> = emptyMap(),
         pathEntries: List<SignatureEntries.PathEntry> = emptyList(),
         overlaySources: Map<String, String> = emptyMap(),
+        completeSnapshot: Boolean = true,
+        onRootMount: (Int, Finding) -> Unit = { _, _ -> },
     ): List<Finding> = buildList {
-        // A bind mount may expose a block device as source. The root identifies the backing file.
+        val verified = if (completeSnapshot) verifiedCompilers(entries) else emptySet()
         val reportedModules = mutableSetOf<String>()
-        for (entry in entries) {
-            val binary = ART_COMPILERS[entry.mountPoint] ?: continue
-            val suffix = "/bin/$binary"
-            if (!entry.root.endsWith(suffix)) continue
-            val directory = entry.root.removeSuffix(suffix)
-            val path = if (directory.startsWith("/adb/modules/")) "/data$directory" else directory
-            if (!MODULE_DIRECTORY.matches(path)) continue
-            val signature = pathEntries.firstOrNull { it.path == path && it.framework != null } ?: continue
-            if (!reportedModules.add(path)) continue
-            add(
-                Finding(
+        var anonymousReported = false
+        // Prefer a corroborated ABI when two targets belong to the same registered module.
+        val compilers = entries.filter { it.mountPoint in ART_COMPILERS }
+        for (entry in compilers.sortedByDescending { it.mountId in verified }) {
+            val path = entry.compilerModule() ?: continue
+            val signature = pathEntries.firstOrNull { it.path == path && it.framework != null }
+            val corroborated = entry.mountId in verified
+            if (signature != null) {
+                if (!reportedModules.add(path)) continue
+                add(Finding(
                     ruleId = "mount.art_compiler.${signature.framework}",
                     collector = CollectorId.C2_MOUNT,
                     confidence = Confidence.C,
@@ -110,8 +200,21 @@ class MountAnalyzer(
                     framework = signature.framework,
                     detail = "ART compiler mounted from the ${signature.framework} module at ${entry.mountPoint}. App injection is unconfirmed.",
                     raw = mapOf("mountPoint" to entry.mountPoint, "pathSignature" to signature.id, "evidence" to "module_art_compiler"),
-                ),
-            )
+                ))
+            } else {
+                if (!corroborated || anonymousReported) continue
+                anonymousReported = true
+                add(Finding(
+                    ruleId = "mount.art_data_override",
+                    collector = CollectorId.C2_MOUNT,
+                    confidence = Confidence.C,
+                    category = Finding.Category.ROOT_USERSPACE,
+                    framework = null,
+                    detail = "An ART compiler is mounted from a module on the data partition.",
+                    raw = mapOf("mountPoint" to entry.mountPoint, "evidence" to "art_data_override"),
+                ))
+            }
+            if (corroborated) onRootMount(lastIndex, last())
         }
 
         // A directory override alone does not identify the CA issuer or prove traffic interception.
@@ -161,6 +264,7 @@ class MountAnalyzer(
                 },
                 raw = evidence,
             ))
+            if (provider != null || (moduleOverlay && e.hasModuleLayer())) onRootMount(lastIndex, last())
         }
 
         // Residual mount paths provide weak evidence.
@@ -257,10 +361,6 @@ internal fun defaultPathEntries(): List<SignatureEntries.PathEntry> = listOf(
     SignatureEntries.PathEntry("path.apatch.ap", "/data/adb/ap", "apatch", Confidence.C, Finding.Category.ROOT_KERNEL),
     // Legacy Riru entries.
     SignatureEntries.PathEntry("path.riru.dir", "/data/adb/riru", null, Confidence.C, Finding.Category.HOOK),
-    // Legacy su paths.
-    SignatureEntries.PathEntry("path.su.system", "/system/bin/su", null, Confidence.C, Finding.Category.ROOT_USERSPACE),
-    SignatureEntries.PathEntry("path.su.system_xbin", "/system/xbin/su", null, Confidence.C, Finding.Category.ROOT_USERSPACE),
-    SignatureEntries.PathEntry("path.su.sbin", "/sbin/su", null, Confidence.C, Finding.Category.ROOT_USERSPACE),
 )
 
 /** Registered filesystem signatures. */

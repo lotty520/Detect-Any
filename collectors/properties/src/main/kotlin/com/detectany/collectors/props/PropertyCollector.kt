@@ -39,12 +39,19 @@ class PropertyCollector(
         } else {
             PropertyAnalyzer.analyzeArea(areaScanner())
         }
-        val findings = PropertyAnalyzer.analyze(map, signatureEntries, directRead = ::nativePropGet) + areaFindings
+        val propertyFindings = PropertyAnalyzer.analyze(map, signatureEntries, directRead = ::nativePropGet)
+        val findings = propertyFindings + areaFindings
+        val exactKeys = signatureEntries.groupBy { it.id }.mapValues { it.value.singleOrNull()?.keyPrefix }
+        val meta = mutableMapOf("count" to map.size.toString())
+        propertyFindings.forEachIndexed { index, finding ->
+            val key = finding.raw["key"] ?: return@forEachIndexed
+            if (key == exactKeys[finding.ruleId] && key in map) meta["root.$index"] = finding.ruleId
+        }
         CollectorResult(
             collector = id,
             status = CollectorResult.Status.OK,
             findings = findings,
-            meta = mapOf("count" to map.size.toString()),
+            meta = meta,
         )
     } catch (e: Throwable) {
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))

@@ -28,17 +28,25 @@ long da_raw_ptrace(long request, long pid, long addr, long data);
 
 namespace {
 
-std::vector<std::string> scan_fds() {
+std::vector<std::string> scan_fds(bool *complete = nullptr) {
     std::vector<std::string> names;
     DIR *d = opendir("/proc/self/fd");
     if (d == nullptr) return names;
     struct dirent *de;
     char link[512];
-    while ((de = readdir(d)) != nullptr) {
+    bool reliable = true;
+    while (true) {
+        errno = 0;
+        de = readdir(d);
+        if (de == nullptr) {
+            if (complete != nullptr) *complete = reliable && errno == 0;
+            break;
+        }
         if (de->d_name[0] == '.') continue;
         snprintf(link, sizeof(link), "/proc/self/fd/%s", de->d_name);
         char buf[512];
         const ssize_t n = readlink(link, buf, sizeof(buf) - 1);
+        if (n <= 0 || n == sizeof(buf) - 1) reliable = false;
         if (n > 0) {
             buf[n] = '\0';
             names.emplace_back(buf);
@@ -81,23 +89,25 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
         sigemptyset(&sa.sa_mask);
         sa.sa_flags = SA_NODEFER;
         sigaction(31 /*SIGSYS*/, &sa, nullptr);
-        const auto before = scan_fds();
+        bool before_ok = false, after_ok = false;
+        const auto before = scan_fds(&before_ok);
         errno = 0;
         const long r = da_ksu_reboot_supercall(magic1, magic2, magic3, arg4);
         const int e = errno;
-        const auto after = scan_fds();
+        const auto after = scan_fds(&after_ok);
         char head[96];
         snprintf(head, sizeof(head), "ret=%ld;errno=%d\n", r, e);
-        if (write(pipefd[1], head, strlen(head)) < 0) _exit(3);
+        if (write(pipefd[1], head, strlen(head)) != static_cast<ssize_t>(strlen(head))) _exit(3);
         for (const auto &name : after) {
             if (std::find(before.begin(), before.end(), name) == before.end()) {
                 char line[513];
                 snprintf(line, sizeof(line), "%s\n", name.c_str());
-                if (write(pipefd[1], line, strlen(line)) < 0) _exit(3);
+                if (name.find('\n') != std::string::npos) after_ok = false;
+                if (write(pipefd[1], line, strlen(line)) != static_cast<ssize_t>(strlen(line))) _exit(3);
             }
         }
         close(pipefd[1]);
-        _exit(0);
+        _exit(before_ok && after_ok ? 0 : 4);
     }
     close(pipefd[1]);
     // Read the pipe and reap the child.
@@ -110,7 +120,7 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
     }
     close(pipefd[0]);
     int status = 0;
-    waitpid(child, &status, 0);
+    const pid_t waited = waitpid(child, &status, 0);
     if ((WIFEXITED(status) && WEXITSTATUS(status) == 86) ||
         (WIFSIGNALED(status) && WTERMSIG(status) == 31 /*SIGSYS*/)) {
         *ret = 0;
@@ -136,7 +146,10 @@ int da_ksu_probe(long magic1, long magic2, long magic3, long arg4,
             new_fds->push_back(line);
         }
     }
-    return 0;
+    // Keep original observations for scoring even when the transcript is incomplete.
+    const bool complete = waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+        n == 0 && !report.empty() && report.back() == '\n';
+    return complete ? 0 : -1;
 }
 
 // Direct calls return the kernel error independently of libc errno.

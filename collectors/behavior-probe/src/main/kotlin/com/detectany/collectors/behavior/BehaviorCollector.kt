@@ -21,6 +21,7 @@ class BehaviorCollector(
     private val apatch: SupercallSpec? = null,
     internal val legacyPrctlOption: Long? = null,
     private val tripleExecutor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
+    private val configuredKsu: SupercallSpec? = null,
 ) : Collector {
 
     /** Read protocol constants from signature data. */
@@ -28,6 +29,7 @@ class BehaviorCollector(
         supercalls: List<SupercallSpec>,
         tripleExecutor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
     ) : this(
+        configuredKsu = supercalls.singleOrNull { it.family == "ksu_reboot" },
         ksuMagic1 = supercalls.firstOrNull { it.family == "ksu_reboot" }?.magic1 ?: KSU_MAGIC1,
         ksuMagic2 = supercalls.firstOrNull { it.family == "ksu_reboot" }?.magic2 ?: KSU_MAGIC2,
         apatch = supercalls.singleOrNull { it.family == "apatch_supercall" },
@@ -40,8 +42,9 @@ class BehaviorCollector(
 
     override fun collect(input: ScanInput): CollectorResult = collectRound {
         buildList {
-            addAll(ksuSupercall(ksuMagic1, ksuMagic2))
-            addAll(apatchSupercall(apatch))
+            val abi = BehaviorProbes.processAbi(ProbeJni.compiledAbi(), android.os.Process.is64Bit())
+            addAll(ksuSupercall(ksuMagic1, ksuMagic2, configuredKsu, abi))
+            addAll(apatchSupercall(apatch, abi, offset = size))
             legacyPrctlOption?.let { addAll(legacyPrctl(it)) }
             addAll(selinuxLabelSemantics())
             addAll(nativebridgeSticky())
@@ -78,16 +81,32 @@ internal class BehaviorProbes {
     var meta: Map<String, String> = emptyMap()
         private set
 
+    // Bind a verified observation to the protocol values used by this scan only.
+    private fun mark(index: Int, rule: String, abi: String, protocol: String) {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(protocol.toByteArray())
+            .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        meta = meta + ("root.$index" to "$rule:1:$abi:$digest")
+    }
+
     /** Validate the returned descriptor before accepting a KernelSU result. */
-    fun ksuSupercall(magic1: Long, magic2: Long): List<Finding> {
-        val out = ProbeJni.ksuProbe(magic1, magic2, 0L, 0L)
+    fun ksuSupercall(
+        magic1: Long, magic2: Long, configured: SupercallSpec?, abi: String,
+        out: Array<String> = ProbeJni.ksuProbe(magic1, magic2, 0L, 0L),
+    ): List<Finding> {
         val head = out.firstOrNull() ?: return emptyList()
         val ret = Regex("ret=(-?\\d+)").find(head)?.groupValues?.get(1)?.toLongOrNull()
         val errno = Regex("errno=(-?\\d+)").find(head)?.groupValues?.get(1)?.toIntOrNull()
         val newFds = out.drop(1)
-        meta = meta + ("ksuRet" to head)
+        meta = meta + ("ksuRet" to head.substringBefore(";complete="))
+        val trusted = configured?.family == "ksu_reboot" && configured.magic1 == magic1 &&
+            configured.magic2 == magic2 && magic1 > 0 && magic2 > 0 &&
+            abi in setOf("arm64-v8a", "armeabi-v7a") && ret != null && ret >= 0 &&
+            head == "ret=$ret;errno=0;complete=1"
         return buildList {
             newFds.filter { it.contains("ksu_driver") }.forEach { fd ->
+                if (trusted && fd == "anon_inode:[ksu_driver]") {
+                    mark(size, "behavior.ksu_supercall", abi, "$magic1:$magic2")
+                }
                 add(
                     Finding(
                         ruleId = "behavior.ksu_supercall",
@@ -108,6 +127,7 @@ internal class BehaviorProbes {
         spec: SupercallSpec?,
         abi: String = processAbi(ProbeJni.compiledAbi(), android.os.Process.is64Bit()),
         allowed: () -> Boolean = { SyscallJni.svcNrAllowed(45L) },
+        offset: Int = 0,
         invoke: (String, Long) -> LongArray = { key, cmd -> ProbeJni.apatchProbe(key, cmd) },
     ): List<Finding> {
         fun diagnostic(outcome: String, reason: String) {
@@ -130,6 +150,9 @@ internal class BehaviorProbes {
                     "apatchNs" to result[2].toString())
                 if (ret == expected) {
                     diagnostic("MATCH", "NONE")
+                    if (spec.family == "apatch_supercall" && result[1] == 0L) {
+                        mark(offset, "behavior.apatch_supercall", abi, "$cmd:$expected:$key")
+                    }
                     return listOf(Finding(
                         ruleId = "behavior.apatch_supercall",
                         collector = CollectorId.C8_BEHAVIOR,

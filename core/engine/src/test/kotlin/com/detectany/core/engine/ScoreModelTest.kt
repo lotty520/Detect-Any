@@ -18,6 +18,19 @@ class ScoreModelTest {
 
     private val model = ScoreModel()
 
+    @Test fun suRulesScoreOnceAndCannotConfirmRoot() {
+        val engine = com.detectany.core.rules.RulesEngine(com.detectany.core.rules.BundledRuleSet.ruleSet)
+        val hit = Finding("path.su.one", CollectorId.C1_PATH, Confidence.C, Finding.Category.ROOT_USERSPACE, null, "")
+        val other = hit.copy(ruleId = "path.su.two")
+        for (items in listOf(listOf(hit), listOf(hit, hit), listOf(hit, other, hit))) {
+            val rules = engine.evaluate(items)
+            assertEquals("rule.su_binary", rules.single().rule.id)
+            val verdict = model.score(items, rules)
+            assertEquals(8 + items.distinct().size * 5, verdict.frameworkScores["ROOT_USERSPACE"])
+            assertFalse(verdict.conclusive)
+        }
+    }
+
     @Test
     fun singleBIsNotConclusive() {
         val v = model.score(listOf(f("behavior.ksu_supercall", Confidence.B, "ksu")), emptyList())
