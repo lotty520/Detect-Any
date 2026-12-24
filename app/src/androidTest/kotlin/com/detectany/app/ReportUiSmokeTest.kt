@@ -265,6 +265,13 @@ class ReportUiSmokeTest {
         val runId = InstrumentationRegistry.getArguments().getString("scanRun") ?: "manual"
         require(runId.matches(Regex("[A-Za-z0-9_-]{1,48}")))
         val coverage = report.coverage
+        val instrument = report.collectorResults.single { it.collector == C9_INSTRUMENTATION }
+        // DR-FR-002. Limit diagnostics to read states, with no endpoint or process identifiers.
+        if (instrument.status != CollectorResult.Status.OK) {
+            val unavailable = listOf("mapsRead", "threadsRead", "rwxRead", "externalRead", "glibRead", "endpointRead")
+                .filter { instrument.meta[it] in setOf("PARTIAL", "UNAVAILABLE") }
+            println("C9-QUALITY run=$runId incomplete=$unavailable")
+        }
         val rows = coverage.collectors.joinToString(",") { "${it.id.name}:${it.status.name}:${it.reason.name}" }
         val all = report.findings
         // Validate the actual UI and JSON paths without logging private evidence.

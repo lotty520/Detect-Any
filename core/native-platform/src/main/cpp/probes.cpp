@@ -24,7 +24,6 @@
 
 long da_ksu_reboot_supercall(long magic1, long magic2, long magic3, long arg4);
 long da_apatch_supercall(const char *key, long ver_and_cmd, long arg3, long arg4);
-long da_raw_ptrace(long request, long pid, long addr, long data);
 
 namespace {
 
@@ -217,48 +216,6 @@ int da_nativebridge_error() {
     return hadError ? 1 : 0;
 }
 
-// A negative value means tracing state could not be determined.
-long da_ptrace_parent_eventmsg() {
-    int pipefd[2];
-    if (pipe(pipefd) != 0) return -1;
-    const pid_t parent = getppid();
-    const pid_t child = fork();
-    if (child < 0) {
-        close(pipefd[0]);
-        close(pipefd[1]);
-        return -1;
-    }
-    if (child == 0) {
-        // Child process.
-        close(pipefd[0]);
-        long msg = -1;
-        errno = 0;
-        if (da_raw_ptrace(16 /*PTRACE_ATTACH*/, parent, 0, 0) == 0) {
-            int status = 0;
-            waitpid(parent, &status, 0);
-            errno = 0;
-            if (da_raw_ptrace(0x4201 /*PTRACE_GETEVENTMSG*/, parent, 0,
-                              reinterpret_cast<long>(&msg)) != 0) {
-                msg = -1;
-            }
-            da_raw_ptrace(17 /*PTRACE_DETACH*/, parent, 0, 0);
-        }
-        const auto m = static_cast<uint64_t>(msg);
-        if (write(pipefd[1], &m, sizeof(m)) != static_cast<ssize_t>(sizeof(m))) {
-            _exit(2);
-        }
-        _exit(0);
-    }
-    // Parent process.
-    close(pipefd[1]);
-    uint64_t msg = 0xFFFFFFFFFFFFFFFFULL;
-    const ssize_t n = read(pipefd[0], &msg, sizeof(msg));
-    close(pipefd[0]);
-    int status = 0;
-    waitpid(child, &status, 0);
-    return (n == static_cast<ssize_t>(sizeof(msg))) ? static_cast<long>(msg) : -1;
-}
-
 // Read the current process safely for code verification.
 long da_mem_read(unsigned long addr, void *buf, size_t len) {
     struct iovec local {buf, len};
@@ -394,19 +351,41 @@ int da_thread_comms(std::vector<std::string> *out) {
     if (d == nullptr) return -1;
     struct dirent *de;
     char path[300];
-    while ((de = readdir(d)) != nullptr) {
+    bool partial = false;
+    for (;;) {
+        errno = 0;
+        de = readdir(d);
+        if (de == nullptr) {
+            if (errno != 0) partial = true;
+            break;
+        }
         if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;  // Skip dot entries.
         snprintf(path, sizeof(path), "/proc/self/task/%s/comm", de->d_name);
+        // A task can exit between readdir and the comm read. Only exclude a
+        // vanished task when its directory has also disappeared.
+        auto vanished = [&]() {
+            if (errno != ENOENT && errno != ESRCH) return false;
+            struct stat st{};
+            return fstatat(dirfd(d), de->d_name, &st, 0) < 0 && errno == ENOENT;
+        };
         FILE *f = fopen(path, "re");
-        if (f == nullptr) continue;
+        if (f == nullptr) {
+            if (!vanished()) partial = true;
+            continue;
+        }
         char line[64];
+        errno = 0;
         if (fgets(line, sizeof(line), f) != nullptr) {
             char *nl = strchr(line, '\n');
             if (nl != nullptr) *nl = '\0';
             out->emplace_back(line);
+        } else if (!vanished()) {
+            partial = true;
         }
         fclose(f);
     }
     closedir(d);
+    // An empty entry denotes an unreadable name, without exposing a thread ID.
+    if (partial) out->emplace_back();
     return 0;
 }

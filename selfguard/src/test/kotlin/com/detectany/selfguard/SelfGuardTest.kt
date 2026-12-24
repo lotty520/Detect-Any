@@ -20,18 +20,16 @@ class SelfGuardTest {
         sig: ByteArray? = null,
         crc: Long? = null,
         tracer: Long = 0,
-        probe: Int = 0,
+        readTrace: () -> Long = { tracer },
         expSig: ByteArray = sigA,
         expCrc: Long = 42L,
     ) = SelfGuardService(
         signatureSha256 = { sig },
         dexCrc = { crc },
-        tracerPid = { tracer },
-        debuggerProbe = { probe },
+        tracerPid = readTrace,
         expectedSignature = expSig,
         expectedDexCrc = expCrc,
         bytesEqual = { a, b -> a.contentEquals(b) },
-        probeIntervalMs = 0, // Use synchronous checks without background workers.
     )
 
     @Test
@@ -47,7 +45,7 @@ class SelfGuardTest {
     fun noBaselineNeverSelfCalibrates() {
         val guard = SelfGuardService(
             signatureSha256 = { error("no reference") }, dexCrc = { error("no reference") },
-            tracerPid = { 0 }, debuggerProbe = { 0 }, probeIntervalMs = 0,
+            tracerPid = { 0 },
             expectedSignature = null, expectedDexCrc = null,
         )
         assertTrue(!guard.integrityConfigured)
@@ -73,13 +71,52 @@ class SelfGuardTest {
     fun tracerPidDetected() {
         val f = service(tracer = 90210).inspect()
         val hit = f.first { it.ruleId == "selfguard.tracer_pid" }
-        assertTrue(hit.detail.contains("90210"))
+        assertTrue("90210" !in hit.detail && hit.raw.isEmpty())
+        assertEquals(Confidence.B, hit.confidence)
+        assertEquals(Finding.Category.HOOK, hit.category)
+        assertEquals(CollectorId.C7_CODE_INTEGRITY, hit.collector)
     }
 
     @Test
-    fun debuggerProbeDetected() {
-        val f = service(probe = 1).inspect()
-        assertTrue(f.any { it.ruleId == "selfguard.debugger_attached" })
+    fun noBackgroundWorkOrCachedProbeAtConstruction() {
+        var reads = 0
+        val guard = service(readTrace = { reads++; 0L })
+        assertEquals(0, reads)
+        repeat(2) { guard.inspect() }
+        assertEquals(2, reads)
+        assertTrue(guard.javaClass.declaredFields.none {
+            java.util.concurrent.Executor::class.java.isAssignableFrom(it.type)
+        })
+    }
+
+    @Test
+    fun independentObservationsRetainOnlyTheirOwnFindings() {
+        val sequence = listOf(7L, -1L, 0L, 12L, 0L).iterator()
+        val guard = service(readTrace = { sequence.next() })
+        for (expected in listOf(1, 0, 0, 1, 0)) {
+            assertEquals(expected, guard.inspect().size)
+        }
+    }
+
+    @Test
+    fun anUnreadableSampleIsNotAnObservedZero() {
+        for (trace in listOf(-1L, 0L, 1L)) {
+            val result = service(tracer = trace).inspectWithStatus()
+            assertEquals(trace >= 0, result.traceReadable)
+            assertEquals(trace > 0, result.findings.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun failedSampleCannotInheritTraceOrSuppressIntegrity() {
+        var calls = 0
+        val guard = service(sig = sigB, readTrace = {
+            if (++calls == 1) 99L else throw SecurityException("unavailable")
+        })
+        assertEquals(2, guard.inspect().size)
+        val second = guard.inspectWithStatus()
+        assertTrue(!second.traceReadable)
+        assertEquals(listOf("selfguard.repackaged_signature"), second.findings.map { it.ruleId })
     }
 
     @Test
@@ -110,20 +147,30 @@ class SelfGuardTest {
 
     private fun finding() = Finding("x", CollectorId.C7_CODE_INTEGRITY, Confidence.A, Finding.Category.REPACKAGED, null, "t", emptyMap())
 
+    // DBG-FR-004: measure policy time, not the duration of a real scan.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun silentResponseDelaysAndNeverThrows() = runTest {
-        var fired = false
-        val policy = SilentResponsePolicy(delayMs = 100) { fired = true }
+        val input = listOf(finding())
+        val calls = mutableListOf<Pair<Long, List<Finding>>>()
+        val policy = SilentResponsePolicy { calls += testScheduler.currentTime to it }
         policy.handle(emptyList())
-        assertTrue(!fired, "No response without findings")
-        policy.handle(listOf(finding()))
-        assertTrue(fired, "Respond after a delay when findings exist")
+        assertTrue(calls.isEmpty())
+        assertEquals(0L, testScheduler.currentTime)
+        policy.handle(input)
+        assertEquals(listOf(5_000L to input), calls)
+        assertEquals(5_000L, testScheduler.currentTime)
     }
 
     @Test
     fun silentResponseSwallowsCallbackExceptions() = runTest {
-        val policy = SilentResponsePolicy(delayMs = 10) { error("callback exploded") }
+        var attempts = 0
+        val policy = SilentResponsePolicy(delayMs = 10) {
+            if (++attempts == 1) error("fixture failure")
+        }
         policy.handle(listOf(finding()))
-        // Callback errors cannot propagate through the API.
+        assertEquals(1, attempts)
+        policy.handle(listOf(finding()))
+        assertEquals(2, attempts)
     }
 }

@@ -15,40 +15,28 @@ class SelfGuardService(
     private val signatureSha256: () -> ByteArray?,
     private val dexCrc: () -> Long?,
     private val tracerPid: () -> Long = { readTracerPid() },
-    private val debuggerProbe: () -> Int = { GuardJni.debuggerProbe() },
     private val expectedSignature: ByteArray?,
     private val expectedDexCrc: Long?,
     /** Use native comparison in production and an injected implementation in host tests. */
     private val bytesEqual: (ByteArray, ByteArray) -> Boolean = { a, b -> GuardJni.constantTimeEquals(a, b) },
-    /** A zero interval selects synchronous checks for testing. */
-    private val probeIntervalMs: Long = 30_000L,
 ) {
     val integrityConfigured: Boolean get() = expectedSignature != null && expectedDexCrc != null
 
-    @Volatile internal var lastDebuggerProbe: Int = 0
+    data class Inspection(val findings: List<Finding>, val traceReadable: Boolean)
 
-    @Volatile internal var lastProbeAtMs: Long = 0L
+    fun inspect(): List<Finding> = inspectWithStatus().findings
 
-    private val probeScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "DetectAny-GuardProbe").apply { isDaemon = true }
-    }
-
-    init {
-        if (probeIntervalMs > 0) {
-            // Keep process creation off the quick scan path. Treat an unavailable cached observation
-            // as inconclusive.
-            probeScheduler.scheduleAtFixedRate({
-                runCatching {
-                    lastDebuggerProbe = debuggerProbe()
-                    lastProbeAtMs = System.currentTimeMillis()
-                }
-            }, 0L, probeIntervalMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+    /** Every result belongs to this call, including failures. Never retain process IDs. */
+    fun inspectWithStatus(): Inspection {
+        val trace = try {
+            tracerPid()
+        } catch (_: Exception) {
+            -1L
         }
+        return Inspection(findings(trace > 0), trace >= 0)
     }
 
-
-    /** Inspection is idempotent and must not throw. */
-    fun inspect(): List<Finding> = buildList {
+    private fun findings(traced: Boolean): List<Finding> = buildList {
         // Compare the signing identity with the trusted baseline.
         if (expectedSignature != null) {
             val actualSig = signatureSha256()
@@ -84,9 +72,7 @@ class SelfGuardService(
             }
         }
 
-        // Read TracerPid.
-        val tp = tracerPid()
-        if (tp > 0) {
+        if (traced) {
             add(
                 Finding(
                     ruleId = "selfguard.tracer_pid",
@@ -94,28 +80,7 @@ class SelfGuardService(
                     confidence = Confidence.B,
                     category = Finding.Category.HOOK,
                     framework = null,
-                    detail = "TracerPid=$tp (process is being traced)",
-                    raw = mapOf("tracerPid" to tp.toString()),
-                ),
-            )
-        }
-
-        // Use the cached child process check unless the interval selects synchronous mode.
-        val probe = if (probeIntervalMs > 0) {
-            if (System.currentTimeMillis() - lastProbeAtMs <= probeIntervalMs * 3) lastDebuggerProbe else 0
-        } else {
-            debuggerProbe()
-        }
-        if (probe == 1) {
-            add(
-                Finding(
-                    ruleId = "selfguard.debugger_attached",
-                    collector = CollectorId.C7_CODE_INTEGRITY,
-                    confidence = Confidence.B,
-                    category = Finding.Category.HOOK,
-                    framework = null,
-                    detail = "Child PTRACE_ATTACH to parent returned EPERM (debugger attached)",
-                    raw = emptyMap(),
+                    detail = "A tracer was visible to this process at sampling time.",
                 ),
             )
         }

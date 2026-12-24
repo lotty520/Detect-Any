@@ -274,6 +274,8 @@ class ScanOrchestrator(context: Context) {
             abi = android.os.Build.SUPPORTED_ABIS.firstOrNull(),
         )
         // Include self-protection findings in the verdict.
-        return engine.scan(input, tier, extraFindings = selfGuard.inspect())
+        val inspection = selfGuard.inspectWithStatus()
+        return engine.scan(input, tier, extraFindings = inspection.findings)
+            .copy(traceReadable = inspection.traceReadable)
     }
 }

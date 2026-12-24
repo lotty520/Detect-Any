@@ -59,6 +59,8 @@ fun ModulesScreen(controller: ScanController) {
                             rows.count { it.status == ScanCoverage.Status.DEGRADED },
                             rows.count { it.status >= ScanCoverage.Status.BLOCKED }),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (report.traceReadable == false) Text(stringResource(R.string.trace_unknown))
+                        if (model?.endpointScope == "DEFAULT_ONLY") Text(stringResource(R.string.endpoint_default_only))
                         if (!report.coverage.planValid) Text(stringResource(R.string.status_invalid), color = severityColors().critical)
                     }
                 }
@@ -165,9 +167,9 @@ private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, m
                         )
                     } else if (r.collector != com.detectany.core.model.CollectorId.C12_SCREEN_SHARE &&
                         r.collector != com.detectany.core.model.CollectorId.C11_BEHAVIORAL) r.meta.filterKeys {
-                        it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") && !it.startsWith("root.") &&
+                        it !in setOf("elapsedMs", "error", "ppid", "ptraceMsg") && !it.startsWith("apd.") && !it.startsWith("root.") &&
                             !it.startsWith("user.") && !it.startsWith("av.") && !it.startsWith("ri.") && !it.startsWith("cs.")
-                    }.entries.take(3).forEach { (k, v) ->
+                    }.entries.take(if (r.collector == com.detectany.core.model.CollectorId.C9_INSTRUMENTATION) 12 else 3).forEach { (k, v) ->
                         val humanKey = when (k) {
                             "unixGate" -> "socket gate"
                             "probed" -> "paths probed"
@@ -181,8 +183,6 @@ private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, m
                             "apatchRet" -> "APatch supercall"
                             "apatchNs" -> "APatch latency(ns)"
                             "nativebridgeError" -> "NativeBridge"
-                            "ptraceMsg" -> "ptrace residue"
-                            "ppid" -> "parent PID"
                             else -> k
                         }
                         Text(

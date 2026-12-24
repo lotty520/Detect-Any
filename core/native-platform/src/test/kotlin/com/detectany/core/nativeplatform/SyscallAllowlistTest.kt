@@ -13,13 +13,13 @@ class SyscallAllowlistTest {
 
     @Test
     fun arm64AllowlistMatchesDocumentedNrs() {
-        assertEquals(setOf(56L, 57L, 79L, 48L, 43L, 142L, 167L, 117L, 45L), SyscallAllowlist.ARM64)
+        assertEquals(setOf(56L, 57L, 79L, 48L, 43L, 142L, 167L, 45L), SyscallAllowlist.ARM64)
     }
 
     @Test
     fun arm32AllowlistMatchesDocumentedNrs() {
         // ARM EABI constants.
-        assertEquals(setOf(322L, 6L, 327L, 334L, 266L, 88L, 172L, 26L), SyscallAllowlist.ARM32)
+        assertEquals(setOf(322L, 6L, 327L, 334L, 266L, 88L, 172L), SyscallAllowlist.ARM32)
     }
 
     @Test
@@ -62,7 +62,13 @@ class SyscallAllowlistTest {
     @Test
     fun allowlistsContainOnlyTheDocumentedSet() {
         // Only arm64 supports the extra operation.
-        assertTrue(SyscallAllowlist.ARM64.size == 9 && SyscallAllowlist.ARM32.size == 8)
+        assertTrue(SyscallAllowlist.ARM64.size == 8 && SyscallAllowlist.ARM32.size == 7)
+    }
+
+    @Test
+    fun retiredTracingCallsAreDenied() {
+        assertFalse(117L in SyscallAllowlist.ARM64)
+        assertFalse(26L in SyscallAllowlist.ARM32)
     }
 
     @Test

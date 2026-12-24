@@ -155,8 +155,8 @@
     <string name="risk_r107">Development build indicators</string>
     <string name="risk_r201">Hook indicators</string>
     <string name="risk_r202">Zygisk indicators</string>
-    <string name="risk_r203">Dynamic instrumentation</string>
-    <string name="risk_r204">Debugger or tracer</string>
+    <string name="risk_r203">Dynamic instrumentation indicators</string>
+    <string name="risk_r204">Process tracing at sample time</string>
     <string name="risk_r205">App integrity mismatch</string>
     <string name="risk_r206">Memory mapping anomalies</string>
     <string name="risk_r301">Emulator indicators</string>
@@ -196,13 +196,13 @@
     <string name="area_memory">Memory &amp; Injection Traces</string>
     <string name="about_memory">maps/smaps/solist cross-checks, RWX self-probe, fd linkage</string>
     <string name="area_integrity">Integrity &amp; Self-Protection</string>
-    <string name="about_integrity">prologue/GOT verification, signature digest, anti-debug</string>
+    <string name="about_integrity">Function and GOT checks, signature digest and process tracing status</string>
     <string name="area_attest">Hardware Attestation (L3)</string>
     <string name="about_attest">Keymaster chain, CRL, field cross-checks</string>
     <string name="area_kernel">Kernel Interface Behavior</string>
     <string name="about_kernel">supercall probes, SELinux errno semantics, triple-path diff</string>
     <string name="area_instrumentation">Instrumentation Detection</string>
-    <string name="about_instrumentation">Frida defenses: strings / D-Bus protocol / RWX pages</string>
+    <string name="about_instrumentation">Memory, thread and local endpoint checks. A single indicator cannot confirm live Frida instrumentation in this process.</string>
     <string name="area_virtual_env">Virtual Environment</string>
     <string name="about_virtual_env">4-dimension emulator cross: props/hardware/sensors/GL</string>
     <string name="area_behavioral">Behavioral Anomalies</string>
@@ -292,7 +292,9 @@
     <string name="obs_recording_missing">Android did not report this app in a recording. Other mirroring methods can still share its screen.</string>
     <string name="obs_recording_seen">Android reported a screen from this app’s UID in a recording. This does not identify the recorder or confirm remote control.</string>
     <string name="obs_screen_note">These readings describe the last scan. Missing samples cannot exclude sharing or control.</string>
-    <string name="obs_dev_note">Unknown means the app could not verify the state. Power source and debugging settings cannot confirm an ADB connection or host authorization.</string>
+    <string name="trace_unknown">Process tracing status was unavailable for this scan.</string>
+    <string name="endpoint_default_only">Only the default instrumentation endpoint was checked.</string>
+    <string name="obs_dev_note">A managed debugger connection is shown for context only. Unknown means the app could not verify the state. Power source and debugging settings cannot confirm an ADB connection or host authorization.</string>
     <string name="obs_user_note">The breakdown includes this installation. Android may hide other users or withhold their type. Installation does not establish concurrent use.</string>
     <string name="obs_container">Container diagnostics</string>
     <string name="obs_container_note">Debug comparison only. Shared ownership does not identify a specific container. Existing findings retain their original scores.</string>
@@ -381,7 +383,7 @@
     <string name="title_mount_system_ca_tmpfs">System CA directory mount</string>
     <string name="title_behavior_apatch_supercall">APatch kernel interface</string>
     <string name="title_behavior_ksu_supercall">KernelSU kernel interface</string>
-    <string name="title_behavior_ptrace_residue">Process tracing traces</string>
+    <string name="title_behavior_ptrace_residue">Historical parent process observation (retired)</string>
     <string name="title_behavior_triple_diff">File access results differ</string>
     <string name="title_behavior_nativebridge_sticky">Native bridge state</string>
     <string name="title_emulator_sensors_absent">No sensors reported</string>

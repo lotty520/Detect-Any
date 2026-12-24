@@ -48,7 +48,7 @@ class BehaviorCollector(
             legacyPrctlOption?.let { addAll(legacyPrctl(it)) }
             addAll(selinuxLabelSemantics())
             addAll(nativebridgeSticky())
-            addAll(ptraceResidue(tripleExecutor))
+            addAll(tripleDifferences(tripleExecutor))
         }
     }
 
@@ -258,27 +258,8 @@ internal class BehaviorProbes {
         }
     }
 
-    /** Compare tracing state across independent reads. */
-    fun ptraceResidue(executor: TriplePathExecutor): List<Finding> {
+    fun tripleDifferences(executor: TriplePathExecutor): List<Finding> {
         val findings = mutableListOf<Finding>()
-        runCatching {
-            val msg = ProbeJni.ptraceParentEventmsg()
-            val ppid = readPpid()
-            meta = meta + mapOf("ptraceMsg" to msg.toString(), "ppid" to ppid.toString())
-            if (msg >= 0 && ppid > 0 && msg == ppid) {
-                findings.add(
-                    Finding(
-                        ruleId = "behavior.ptrace_residue", // Absence of tracer residue cannot exclude injection.
-                        collector = CollectorId.C8_BEHAVIOR,
-                        confidence = Confidence.A,
-                        category = Finding.Category.ZYGISK,
-                        framework = null,
-                        detail = "Parent (zygote=$ppid) has injection-residue eventmsg (ZN/ReZygisk/NeoZygisk pattern)",
-                        raw = mapOf("msg" to msg.toString(), "ppid" to ppid.toString()),
-                    ),
-                )
-            }
-        }
         // Compare the three interface results.
         for (path in listOf("/system/lib64/libc.so", "/system/bin/sh", "/data/local/tmp")) {
             runCatching {
@@ -301,13 +282,6 @@ internal class BehaviorProbes {
         return findings
     }
 
-    private fun readPpid(): Long {
-        val stat = runCatching { java.io.File("/proc/self/stat").readText() }.getOrNull() ?: return -1
-        // The process name can contain spaces and parentheses. Read ppid after the state that
-        // follows the last closing parenthesis.
-        val after = stat.substringAfterLast(')')
-        return after.trim().split(Regex("\\s+")).getOrNull(1)?.toLongOrNull() ?: -1
-    }
 
     /**
      * Historical timing experiment.

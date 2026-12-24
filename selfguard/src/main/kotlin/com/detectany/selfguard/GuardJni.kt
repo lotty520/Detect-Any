@@ -11,7 +11,4 @@ object GuardJni {
 
     /** Compare in constant time. */
     external fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean
-
-    /** Debugger result is zero for absent, one for present and negative when unavailable. */
-    external fun debuggerProbe(): Int
 }

@@ -37,11 +37,15 @@ class RulesEngine(private val ruleSet: RuleSet) {
      */
     fun evaluate(findings: List<Finding>): List<RuleHit> {
         // Select the longest matching prefix.
-        val bestRuleByFinding = findings.associate { f ->
+        val bestRuleByFinding = findings.map { f ->
             // Break ties by framework specificity and then declaration order.
             var bestLen = -1
             var best: RuleSet.RuleDef? = null
-            ruleSet.rules.forEachIndexed { idx, rule ->
+            ruleSet.rules.forEachIndexed { _, rule ->
+                // Some legacy C9 IDs share the prefix but belong to overlay tools.
+                if (rule.id == "rule.frida" && f.category != Finding.Category.INSTRUMENTATION) {
+                    return@forEachIndexed
+                }
                 val len = rule.matchRuleIdPrefixes.filter { f.ruleId.startsWith(it) }.maxOfOrNull { it.length } ?: return@forEachIndexed
                 val better = when {
                     best == null -> true
@@ -52,12 +56,12 @@ class RulesEngine(private val ruleSet: RuleSet) {
                 }
                 if (better) { bestLen = len; best = rule }
             }
-            f.ruleId to best
+            best
         }
         val hits = mutableListOf<RuleHit>()
         for (rule in ruleSet.rules) {
-            val matched = findings.filter { f -> bestRuleByFinding[f.ruleId] === rule }
-                .map { it.ruleId }
+            val matched = findings.indices.filter { bestRuleByFinding[it] === rule }
+                .map { findings[it].ruleId }
                 .distinct()
             if (matched.isNotEmpty()) {
                 hits.add(RuleHit(rule, matched))
@@ -71,7 +75,7 @@ class RulesEngine(private val ruleSet: RuleSet) {
 object BundledRuleSet {
 
     val ruleSet = RuleSet(
-        version = 3,
+        version = 4,
         rules = listOf(
             // Magisk evidence.
             RuleSet.RuleDef("rule.magisk", framework = "magisk", matchRuleIdPrefixes = listOf("app.magisk", "mount.source_magisk", "mount.debug_ramdisk", "path.debug_ramdisk", "sock.fs.magisk_socket", "prop.init_svc_magisk", "prop.magisk_version", "mount.stdev_deviation", "behavior.selinux_label.magisk"), weight = 12),
@@ -84,7 +88,7 @@ object BundledRuleSet {
             // ---- LSPosed ----
             RuleSet.RuleDef("rule.lsposed", framework = "lsposed", matchRuleIdPrefixes = listOf("sock.lsposed", "mem.known_path", "behavior.selinux_label.lsposed", "path.riru", "prop.riru_bridge", "path.lsposed", "app.lsposed_manager"), weight = 12),
             // Zygisk implementations.
-            RuleSet.RuleDef("rule.zygisknext", framework = "zygisknext", matchRuleIdPrefixes = listOf("behavior.nativebridge_sticky", "behavior.ptrace_residue", "path.zygisk", "sock.zygiskd", "sock.fs.zygisk", "path.rezygisk", "mem.injected_memfd", "prop.zygisk_denylists"), weight = 12),
+            RuleSet.RuleDef("rule.zygisknext", framework = "zygisknext", matchRuleIdPrefixes = listOf("behavior.nativebridge_sticky", "path.zygisk", "sock.zygiskd", "sock.fs.zygisk", "path.rezygisk", "mem.injected_memfd", "prop.zygisk_denylists"), weight = 12),
             RuleSet.RuleDef("rule.rezygisk", framework = "rezygisk", matchRuleIdPrefixes = listOf("path.rezygisk"), weight = 12),
             // Generic integrity differences without framework attribution.
             RuleSet.RuleDef("rule.hook", category = "HOOK", matchRuleIdPrefixes = listOf("triple.svc_libc", "triple.java_native", "behavior.triple_diff", "integrity.prologue", "integrity.got_", "mem.maps_tampered", "mem.hidden_mapping", "mem.fd_data_adb"), weight = 15),

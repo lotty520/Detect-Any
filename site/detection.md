@@ -100,6 +100,8 @@ After L2 or L3, tap **Development & debugging** in the scan summary to open all 
 | App debuggable | Whether Android allows debugging this installed app build. |
 | Managed debugger attached | Whether the Android runtime reports a debugger attached to this process. This observation does not cover all native tracing. |
 
+The managed debugger reading carries no points. R204 uses a separate read of this process at scan time. A failed read cannot confirm that tracing ended. R203 includes instrumentation indicators such as local endpoints, which alone cannot prove that this app is instrumented. Multiple matches on the same mapping remain visible and count once.
+
 ### Screen visibility and input
 
 On Android 15 and later, R502 (grade C) means Android reported an activity under this app's UID in a recording. Earlier releases report this check as unsupported. If Android does not report this app in a recording, another mirroring method can still transmit its screen. A default display and no secondary displays cannot rule that out. On older platforms where access is allowed, R501 (grade C) can identify a matching abstract transport endpoint. This cannot confirm an active stream.
@@ -172,7 +174,7 @@ When reading a saved report, use `ReportExporter.readRedacted(json)`. It replace
 | Codes | Observations |
 | --- | --- |
 | R101–R107 | R101 kernel root, R102 userspace root, R103 boot integrity, R104 system mounts, R105 concealment, R106 attestation, R107 development build |
-| R201–R206 | R201 hook, R202 Zygisk, R203 dynamic instrumentation, R204 debugger or tracer, R205 app integrity, R206 memory mappings |
+| R201–R206 | R201 hook, R202 Zygisk, R203 instrumentation indicators, R204 process tracing at sample time, R205 app integrity, R206 memory mappings |
 | R301–R305 | R301 emulator, R302 virtual environment, R303 cloned user, R304 sensors, R305 battery telemetry |
 | R401–R405 | R401 enabled accessibility services, R402 automation, R403 accessibility input, R404 synthetic input, R405 test instrumentation |
 | R501–R505 | R501 screen sharing, R502 recording, R503 remote control indicators, R504 virtual display, R505 obscured touch |

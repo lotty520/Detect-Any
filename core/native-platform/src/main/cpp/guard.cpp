@@ -1,16 +1,5 @@
-#include <errno.h>
 #include <jni.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <memory>
-
-#include "svc_arch.h"
-
-long da_raw_ptrace(long request, long pid, long addr, long data);
 
 // P0-FR-006. The other share is generated from the signing certificate and DEX
 // inputs before packaging. The mask is an encoding, not a trust anchor.
@@ -39,45 +28,4 @@ Java_com_detectany_selfguard_GuardJni_constantTimeEquals(JNIEnv *env, jobject,
     unsigned char diff = 0;
     for (jsize i = 0; i < na; i++) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
     return diff == 0 ? JNI_TRUE : JNI_FALSE;
-}
-
-// Debugger check. A negative result indicates an unavailable observation.
-extern "C" JNIEXPORT jint JNICALL
-Java_com_detectany_selfguard_GuardJni_debuggerProbe(JNIEnv *env, jobject) {
-    int pipefd[2];
-    if (pipe(pipefd) != 0) return -1;
-    const pid_t parent = getppid();
-    const pid_t child = fork();
-    if (child < 0) {
-        close(pipefd[0]);
-        close(pipefd[1]);
-        return -1;
-    }
-    if (child == 0) {
-        close(pipefd[0]);
-        errno = 0;
-        const long r = da_raw_ptrace(16 /*PTRACE_ATTACH*/, parent, 0, 0);
-        int flag;
-        if (r == 0) {
-            int status = 0;
-            waitpid(parent, &status, 0);
-            da_raw_ptrace(17 /*PTRACE_DETACH*/, parent, 0, 0);
-            flag = 0;
-        } else if (errno == EPERM) {
-            flag = 1;  // A debugger already holds the trace.
-        } else {
-            flag = -1;
-        }
-        const uint32_t v = static_cast<uint32_t>(flag);
-        if (write(pipefd[1], &v, sizeof(v)) != static_cast<ssize_t>(sizeof(v))) _exit(3);
-        _exit(0);
-    }
-    close(pipefd[1]);
-    uint32_t v = 0xFFFFFFFFu;
-    const ssize_t n = read(pipefd[0], &v, sizeof(v));
-    close(pipefd[0]);
-    int status = 0;
-    waitpid(child, &status, 0);
-    if (n != static_cast<ssize_t>(sizeof(v))) return -1;
-    return static_cast<jint>(v);
 }

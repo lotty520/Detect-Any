@@ -28,6 +28,16 @@ sealed interface ScanComparison {
                 return Unavailable.PARTIAL_SCAN
             }
 
+            val reports = listOf(previous, current)
+            if (reports.any { it.traceReadable == false } &&
+                reports.any { model -> model.riskTypes.any { it.code == "R204" } }) {
+                return Unavailable.PARTIAL_SCAN
+            }
+            if (previous.endpointScope != current.endpointScope &&
+                reports.any { model -> model.findings.any { it.ruleId.startsWith("frida.dbus.") } }) {
+                return Unavailable.DIFFERENT_SCOPE
+            }
+
             val sources = after.filter { it.status == ScanCoverage.Status.OK }.map { it.id.name }.toSet()
             if (previous.findings.any { it.collector !in sources } || current.findings.any { it.collector !in sources }) {
                 return Unavailable.UNKNOWN_SOURCE

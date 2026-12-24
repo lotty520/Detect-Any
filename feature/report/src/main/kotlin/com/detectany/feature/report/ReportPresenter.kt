@@ -31,6 +31,8 @@ data class ReportModel(
     val userEnvironment: UserEnvironment? = null,
     val screenCoverage: ScreenCoverage? = null,
     val rootCorrelation: RootCorrelation? = null,
+    val traceReadable: Boolean? = null,
+    val endpointScope: String? = null,
 ) {
     val summary: RiskSummary get() = RiskSummary(riskScore, conclusive, coverage.state)
     val emptyState: ScanCoverage.State? get() = coverage.state.takeIf { findings.isEmpty() }
@@ -141,6 +143,8 @@ object ReportPresenter {
         }
         return ReportModel(
             screenCoverage = ScreenCoverage.from(report),
+            traceReadable = report.traceReadable,
+            endpointScope = observed(CollectorId.C9_INSTRUMENTATION)?.meta?.get("endpointRead"),
             rootCorrelation = RootPolicy.production.evaluate(report),
             debugEnvironment = observed(CollectorId.C12_SCREEN_SHARE)?.let(DebugEnvironment::from),
             userEnvironment = observed(CollectorId.C10_VIRTUAL_ENV)?.let(UserEnvironment::from),

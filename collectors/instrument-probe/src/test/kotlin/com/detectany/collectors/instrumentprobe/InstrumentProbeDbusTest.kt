@@ -106,8 +106,8 @@ class InstrumentProbeDbusTest {
 
     /** Inject empty process observations and only the test ports. */
     private fun collector(ports: List<Int>, budgetMs: Int = 2_000) = InstrumentProbeCollector(
-        mapsLines = { emptyList() },
-        threadComms = { emptyList() },
+        mapsLines = { listOf("1000-2000 r--p 0 00:00 0") },
+        threadComms = { listOf("main") },
         dbusPorts = { ports },
         dbusBudgetMs = budgetMs,
     )
@@ -186,10 +186,14 @@ class InstrumentProbeDbusTest {
             assertTrue(dbusFindings(collector(http.port).collect(input)).isEmpty())
         }
         FakeServer(null).use { silent ->
-            assertTrue(dbusFindings(collector(silent.port, timeoutMs = 300).collect(input)).isEmpty())
+            val result = collector(silent.port, timeoutMs = 300).collect(input)
+            assertEquals(CollectorResult.Status.DEGRADED, result.status)
+            assertTrue(dbusFindings(result).isEmpty())
         }
         val closed = ServerSocket(0).use { it.localPort } // Release the reserved port before probing.
-        assertTrue(dbusFindings(collector(closed, timeoutMs = 300).collect(input)).isEmpty())
+        val result = collector(closed, timeoutMs = 300).collect(input)
+        assertEquals(CollectorResult.Status.OK, result.status)
+        assertTrue(dbusFindings(result).isEmpty())
     }
 
     @Test

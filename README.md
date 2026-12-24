@@ -44,6 +44,7 @@ Switch between English, Simplified Chinese and the system default in **Settings 
 - **Check coverage first.** A score below 40 appears as **Unrated** when coverage is limited or incomplete. Retry an incomplete scan.
 - **Review the evidence behind the score.** The score (0–100) summarizes evidence strength. A single weak finding is inconclusive. In **Threats**, filter by [evidence grade](site/detection.md#how-the-verdict-works) or tap a finding to see its rule and source.
 - **USB debugging alone adds no points.** All eight readings under **Development & debugging** are unscored, as are matches against local app lists.
+- **Tracing is sampled once per scan.** R204 means a tracer was visible to this process at that moment. R203 covers instrumentation indicators. A local endpoint alone cannot establish that Frida is running inside the app.
 
 The [root assessment](site/detection.md#root-assessment) on `main` was added after v0.7.0. **Suspected ROOT** groups related traces from one scan. It adds no points and cannot confirm root access.
 

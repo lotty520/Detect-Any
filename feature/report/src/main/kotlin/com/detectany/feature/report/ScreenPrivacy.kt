@@ -6,7 +6,16 @@ import com.detectany.feature.report.ReportExporter.ExportedReport.ExportedFindin
 import com.detectany.feature.report.ReportExporter.ExportedReport
 
 /** AVR-NFR-002. Legacy details and raw maps may contain paths, IDs or stable hashes. */
-private fun ExportedFinding.withSafeContainerEvidence(): ExportedFinding = when (ruleId) {
+private fun ExportedFinding.withSafeEvidence(): ExportedFinding = when (ruleId) {
+    "selfguard.tracer_pid" -> copy(
+        framework = null, detail = "A tracer was visible to this process at sampling time.", raw = emptyMap(),
+    )
+    "selfguard.debugger_attached", "behavior.ptrace_residue" -> copy(
+        framework = null, detail = "Historical observation from a retired probe.", raw = emptyMap(),
+    )
+    "frida.external_mapping" -> copy(
+        framework = null, detail = "Executable mapping observed outside the application directory.", raw = emptyMap(),
+    )
     "virtual.container.path" -> copy(
         framework = null,
         detail = "Private data directory does not contain the application package name.",
@@ -67,7 +76,7 @@ internal class ScreenPrivacy {
                 it.startsWith("/data/data/") || it.startsWith("/data/user/")
             } == true)
         val service = isService(key)
-        if (!app && !service && !key.startsWith("screenshare.")) return row.withSafeContainerEvidence()
+        if (!app && !service && !key.startsWith("screenshare.")) return row.withSafeEvidence()
         val framework = when {
             app -> null
             row.framework == null -> null

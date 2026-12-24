@@ -34,7 +34,6 @@ int da_apatch_probe(const char *key, long ver_and_cmd, long *ret, int *err, long
 long da_selinux_label_probe(const char *label, int *out_errno);
 long da_legacy_prctl_probe(long option, long arg2, long arg3, long arg4, long arg5);
 int da_nativebridge_error();
-long da_ptrace_parent_eventmsg();
 long da_mem_read(unsigned long addr, void *buf, size_t len);
 long da_text_read(unsigned long addr, void *buf, size_t len);
 int da_solist(std::vector<std::string> *out);
@@ -250,10 +249,6 @@ extern "C" JNIEXPORT jlongArray JNICALL DA_PKG(ProbeJni_prctlProbe)(JNIEnv *env,
     jlongArray arr = env->NewLongArray(2);
     env->SetLongArrayRegion(arr, 0, 2, out);
     return arr;
-}
-
-extern "C" JNIEXPORT jlong JNICALL DA_PKG(ProbeJni_ptraceParentEventmsg)(JNIEnv *, jobject) {
-    return da_ptrace_parent_eventmsg();
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL DA_PKG(ProbeJni_memRead)(JNIEnv *env, jobject, jlong addr, jint len) {

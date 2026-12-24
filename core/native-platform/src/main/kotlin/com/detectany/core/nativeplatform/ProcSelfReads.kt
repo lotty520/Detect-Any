@@ -6,14 +6,14 @@ package com.detectany.core.nativeplatform
 object ProcSelfReads {
 
     /** Bound maps input to limit memory use. */
-    private const val MAX_FILE = 8 * 1024 * 1024
+    const val MAX_FILE = 8 * 1024 * 1024
 
     /** Trim thread names and use JVM enumeration if needed. */
     fun threadComms(): List<String> =
         runCatching { ProbeJni.threadComms()?.toList() }.getOrNull()
             ?: runCatching {
                 java.io.File("/proc/self/task").listFiles()
-                    ?.mapNotNull { dir -> runCatching { java.io.File(dir, "comm").readText().trim() }.getOrNull() }
+                    ?.map { dir -> runCatching { java.io.File(dir, "comm").readText().trim() }.getOrDefault("") }
                     .orEmpty()
             }.getOrDefault(emptyList())
 

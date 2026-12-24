@@ -22,7 +22,6 @@ constexpr long kAllowedNrs[] = {
     43L,    // Filesystem type check.
     142L,   // The ordinary kernel denies the request without boot privileges.
     167L,   // Legacy behavior observation.
-    117L,   // Parent tracing state.
     45L,    // Architecture-specific behavior check.
 #else
     // Use ARM EABI numbers, never the arm64 table. On ARM, 300 means semctl and 46 means setgid.
@@ -33,7 +32,6 @@ constexpr long kAllowedNrs[] = {
     266L,   // statfs64 (arm32)
     88L,    // reboot (arm32)
     172L,   // prctl (arm32)
-    26L,    // ptrace (arm32)
     // No supported 32-bit interface.
 #endif
 };
@@ -226,14 +224,4 @@ int da_supercall_timing(long *out_truncate_ns, long *out_ftruncate_ns, long *out
     *out_getpid_ns = total_pid / iterations;
 
     return 0;
-}
-
-// Read parent tracing state.
-long da_raw_ptrace(long request, long pid, long addr, long data) {
-#if defined(__aarch64__)
-    constexpr long kNr = 117L;
-#else
-    constexpr long kNr = 26L;
-#endif
-    return guarded(kNr, request, pid, addr, data, true);
 }

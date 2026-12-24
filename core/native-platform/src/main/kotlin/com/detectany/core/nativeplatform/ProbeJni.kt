@@ -41,9 +41,6 @@ object ProbeJni {
      */
     external fun supercallTiming(iterations: Int): LongArray
 
-    /** Return the parent trace event message or -1 when unavailable. */
-    external fun ptraceParentEventmsg(): Long
-
     /** Read ordinary process memory. Execute-only regions may appear zero-filled. */
     external fun memRead(addr: Long, len: Int): ByteArray?
 

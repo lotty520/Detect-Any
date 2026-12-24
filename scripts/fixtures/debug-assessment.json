@@ -1,0 +1,114 @@
+[
+  {
+    "schema": 1,
+    "source": "replay",
+    "variant": "debug",
+    "apk": null,
+    "test_apk": null,
+    "device": "emulator",
+    "api": 35,
+    "abi": "arm64-v8a",
+    "rules": 3,
+    "db": 26,
+    "tool_version": null,
+    "method": "ordinary",
+    "tier": "L2",
+    "scenario": "mixed",
+    "phase": "active",
+    "load": "warm",
+    "session": "S0001",
+    "scan": 1,
+    "primary": 1,
+    "declared": true,
+    "result": "finished",
+    "report": {
+      "valid": true,
+      "state": "COMPLETE",
+      "rows": [
+        "C1_PATH:OK:NONE",
+        "C2_MOUNT:OK:NONE",
+        "C3_PROPERTY:OK:NONE",
+        "C4_ENDPOINT:OK:NONE",
+        "C5_APP_FINGERPRINT:OK:NONE",
+        "C6_MEMORY_MAP:OK:NONE",
+        "C7_CODE_INTEGRITY:OK:NONE",
+        "C8_BEHAVIOR:OK:NONE",
+        "C9_INSTRUMENTATION:OK:NONE",
+        "C10_VIRTUAL_ENV:OK:NONE",
+        "C11_BEHAVIORAL:OK:NONE",
+        "C12_SCREEN_SHARE:OK:NONE"
+      ],
+      "score": 50,
+      "conclusive": true,
+      "evidence": [
+        {
+          "rule": "frida.maps.frida-agent",
+          "grade": "B",
+          "risk": "R203",
+          "origin": 1
+        },
+        {
+          "rule": "frida.external_mapping",
+          "grade": "B",
+          "risk": "R203",
+          "origin": 1
+        }
+      ],
+      "v2": []
+    },
+    "channels": [
+      {
+        "target": "agent",
+        "truth": "present",
+        "proof": "synthetic",
+        "match": "matched",
+        "expected": "positive",
+        "read": "ok",
+        "observed": "positive",
+        "thread": "unknown",
+        "duration": "unknown",
+        "indices": [
+          0
+        ]
+      },
+      {
+        "target": "external",
+        "truth": "present",
+        "proof": "synthetic",
+        "match": "matched",
+        "expected": "positive",
+        "read": "ok",
+        "observed": "positive",
+        "thread": "unknown",
+        "duration": "unknown",
+        "indices": [
+          1
+        ]
+      },
+      {
+        "target": "trace",
+        "truth": "absent",
+        "proof": "synthetic",
+        "match": "matched",
+        "expected": "negative",
+        "read": "ok",
+        "observed": "negative",
+        "thread": "unknown",
+        "duration": "unknown",
+        "indices": []
+      },
+      {
+        "target": "managed",
+        "truth": "unknown",
+        "proof": "none",
+        "match": "matched",
+        "expected": "unknown",
+        "read": "unreadable",
+        "observed": "unknown",
+        "thread": "unknown",
+        "duration": "unknown",
+        "indices": []
+      }
+    ]
+  }
+]

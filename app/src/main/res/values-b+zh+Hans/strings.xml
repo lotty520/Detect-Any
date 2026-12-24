@@ -150,8 +150,8 @@
     <string name="risk_r107">开发版系统迹象</string>
     <string name="risk_r201">Hook 迹象</string>
     <string name="risk_r202">Zygisk 迹象</string>
-    <string name="risk_r203">动态插桩</string>
-    <string name="risk_r204">调试器或跟踪器</string>
+    <string name="risk_r203">动态插桩迹象</string>
+    <string name="risk_r204">采样时的进程跟踪</string>
     <string name="risk_r205">应用完整性不一致</string>
     <string name="risk_r206">内存映射异常</string>
     <string name="risk_r301">模拟器迹象</string>
@@ -191,13 +191,13 @@
     <string name="area_memory">内存与注入痕迹</string>
     <string name="about_memory">交叉核对内存映射与已加载库，检查可写可执行内存和文件描述符</string>
     <string name="area_integrity">完整性与自保护</string>
-    <string name="about_integrity">函数入口与 GOT 校验、签名摘要、反调试</string>
+    <string name="about_integrity">函数入口与 GOT 校验、签名摘要、当前进程跟踪状态</string>
     <string name="area_attest">硬件证明（L3）</string>
     <string name="about_attest">Keymaster 证书链、吊销列表和字段交叉核对</string>
     <string name="area_kernel">内核接口行为</string>
     <string name="about_kernel">特权调用、SELinux 错误码和多路径对比</string>
     <string name="area_instrumentation">动态插桩检测</string>
-    <string name="about_instrumentation">Frida 字符串、D-Bus 协议和可写可执行内存页</string>
+    <string name="about_instrumentation">检查内存、线程和本地端点。单项迹象无法确认 Frida 正在本进程执行插桩。</string>
     <string name="area_virtual_env">虚拟运行环境</string>
     <string name="about_virtual_env">用户与分身、应用托管、系统属性、传感器和图形环境</string>
     <string name="area_behavioral">行为异常</string>
@@ -287,7 +287,9 @@
     <string name="obs_recording_missing">系统未报告本应用出现在录屏中，其他投屏方式仍可能共享其画面。</string>
     <string name="obs_recording_seen">系统报告本应用 UID 下的画面出现在录屏中。无法据此识别录制方或确认远程控制。</string>
     <string name="obs_screen_note">以上为本轮扫描的观测结果。样本缺失时无法排除屏幕共享或远程控制。</string>
-    <string name="obs_dev_note">未知表示应用无法验证状态。供电来源和调试开关均无法确认 ADB 是否连接或当前主机是否已获授权。</string>
+    <string name="trace_unknown">本次无法读取自身跟踪状态。</string>
+    <string name="endpoint_default_only">本次仅检查了默认插桩端点。</string>
+    <string name="obs_dev_note">托管调试器连接仅作环境展示。未知表示应用无法验证状态。供电来源和调试开关均无法确认 ADB 是否连接或当前主机是否已获授权。</string>
     <string name="obs_user_note">统计包含当前安装。系统可能隐藏其他用户或不提供用户类型。安装数量不能说明是否同时使用。</string>
     <string name="obs_container">容器诊断</string>
     <string name="obs_container_note">仅供调试对照。归属相同不足以识别特定容器，不影响原有评分。</string>
@@ -376,7 +378,7 @@
     <string name="title_mount_system_ca_tmpfs">系统证书目录挂载</string>
     <string name="title_behavior_apatch_supercall">APatch 内核接口</string>
     <string name="title_behavior_ksu_supercall">KernelSU 内核接口</string>
-    <string name="title_behavior_ptrace_residue">进程跟踪痕迹</string>
+    <string name="title_behavior_ptrace_residue">历史父进程观察（已停用）</string>
     <string name="title_behavior_triple_diff">文件访问结果不一致</string>
     <string name="title_behavior_nativebridge_sticky">原生桥接状态</string>
     <string name="title_emulator_sensors_absent">未报告传感器</string>

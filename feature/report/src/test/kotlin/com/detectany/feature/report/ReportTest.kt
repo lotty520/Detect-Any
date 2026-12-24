@@ -55,6 +55,42 @@ class ReportTest {
         }
     }
 
+    @Test fun blockedAndQuickScansCannotInheritAManagedConnection() {
+        val context = DebugEnvironment(true, null, true, PowerSource.USB, true, true)
+        var status = CollectorResult.Status.OK
+        val screen = object : Collector {
+            override val id = CollectorId.C12_SCREEN_SHARE
+            override fun collect(input: ScanInput) = CollectorResult(id, status, meta = context.toMeta())
+        }
+        val engine = DetectionEngine(listOf(screen), RulesEngine(BundledRuleSet.ruleSet))
+        fun scan(tier: ScanTier): ReportModel {
+            val report = engine.scan(ScanInput(tier, 35, 35, null, null), tier)
+            assertEquals(0, report.verdict.riskScore)
+            assertTrue(report.findings.isEmpty())
+            assertTrue(report.verdict.evidenceVector.isEmpty())
+            val json = ReportExporter.export(report)
+            for (key in context.toMeta().keys + listOf("adbAuthorized", "adbConnected")) {
+                assertTrue(key !in json)
+            }
+            return ReportPresenter.present(report)
+        }
+        try {
+            val full = scan(ScanTier.L2)
+            assertEquals(context, full.debugEnvironment)
+            val observations = EnvironmentGroup.debugging(requireNotNull(full.debugEnvironment)).evidence
+            assertEquals(8, observations.size)
+            assertEquals("Yes", observations["Managed debugger attached"])
+            assertNull(scan(ScanTier.L1).debugEnvironment)
+            status = CollectorResult.Status.BLOCKED
+            val blocked = scan(ScanTier.L2)
+            assertEquals(ScanCoverage.State.INCOMPLETE, blocked.coverage.state)
+            assertNull(blocked.debugEnvironment)
+            assertTrue(blocked.riskTypes.isEmpty())
+        } finally {
+            engine.shutdown()
+        }
+    }
+
     @Test fun debuggingMetadataAddsNoThreatOrRiskPoints() {
         val environment = DebugEnvironment(
             developerModeEnabled = true, usbDebuggingEnabled = true, wirelessDebuggingEnabled = true,

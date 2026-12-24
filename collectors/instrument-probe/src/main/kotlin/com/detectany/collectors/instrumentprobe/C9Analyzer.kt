@@ -30,14 +30,16 @@ object C9Analyzer {
     }
 
     /** Report matching executable paths. */
-    fun externalExecMapping(mapsLines: List<String>, prefixes: List<String> = EXTERNAL_PREFIXES): String? {
+    fun externalExecMapping(mapsLines: List<String>, prefixes: List<String> = EXTERNAL_PREFIXES): String? =
+        externalExecPaths(mapsLines, prefixes).firstOrNull()
+
+    internal fun externalExecPaths(mapsLines: List<String>, prefixes: List<String> = EXTERNAL_PREFIXES) = sequence {
         for (line in mapsLines) {
             val perms = line.split(Regex("\\s+")).getOrNull(1) ?: continue
             if (!perms.contains('x')) continue
             val path = line.trim().substringAfterLast(' ', "")
-            if (prefixes.any { path.startsWith(it) }) return path
+            if (prefixes.any { path.startsWith(it) }) yield(path)
         }
-        return null
     }
 
     /** Look for correlated GLib thread names. */
@@ -61,16 +63,20 @@ object C9Analyzer {
     /**
      * Collect candidates from complete socket tables, including headers.
      */
-    fun dbusCandidatePorts(procNetTcp: List<String>): List<Int> {
+    fun dbusCandidatePorts(procNetTcp: List<String>): List<Int> =
+        candidatePorts(procNetTcp).first
+
+    /** Return the original bounded candidates and whether the table exceeded the budget. */
+    internal fun candidatePorts(procNetTcp: List<String>): Pair<List<Int>, Boolean> {
         val listening = procNetTcp.drop(1).mapNotNull { line ->
             val fields = line.trim().split(Regex("\\s+"))
             if (fields.size <= 3 || fields[3] != "0A") return@mapNotNull null // Only consider listening sockets.
             fields[1].split(":").getOrNull(1)?.toIntOrNull(16)
         }
-        return (listOf(FRIDA_DEFAULT_PORT) + listening)
+        val candidates = (listOf(FRIDA_DEFAULT_PORT) + listening)
             .filter { it in 1024..65535 }
             .distinct()
-            .take(MAX_DBUS_PROBE_PORTS)
+        return candidates.take(MAX_DBUS_PROBE_PORTS) to (candidates.size > MAX_DBUS_PROBE_PORTS)
     }
 
     /**

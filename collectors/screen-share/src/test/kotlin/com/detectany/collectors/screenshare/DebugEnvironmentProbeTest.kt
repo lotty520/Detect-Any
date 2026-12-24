@@ -7,6 +7,32 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DebugEnvironmentProbeTest {
+    // DBG-FR-001: a managed connection does not establish an ADB session.
+    @Test fun managedConnectionSurvivesIndependentSettingFailuresAtApiBoundaries() {
+        for (api in listOf(24, 29, 30, 35)) {
+            for (attached in listOf(true, false, null)) {
+                val reads = mutableListOf<String>()
+                val sample = DebugEnvironmentProbe.sample(api, { 2 }, { false }, { attached }) { key ->
+                    reads += key
+                    if (key == "adb_enabled") throw SecurityException("denied")
+                    1
+                }
+                assertEquals(if (api >= 30) 1 else 0, reads.count { it == "adb_wifi_enabled" })
+                assertEquals(if (api >= 30) true else null, sample.wirelessDebuggingEnabled)
+                assertTrue(sample.developerModeEnabled == true)
+                assertNull(sample.usbDebuggingEnabled)
+                assertEquals(PowerSource.USB, sample.powerSource)
+                assertEquals(false, sample.appDebuggable)
+                assertEquals(attached, sample.debuggerAttached)
+                assertNull(sample.adbConnected)
+                assertNull(sample.adbAuthorized)
+            }
+            val failed = DebugEnvironmentProbe.sample(api, debugger = { error("unavailable") }) { 1 }
+            assertNull(failed.debuggerAttached)
+            assertEquals(true, failed.usbDebuggingEnabled)
+        }
+    }
+
     @Test fun switchesAreIndependentAndReadOnce() {
         val keys = mutableListOf<String>()
         val sample = DebugEnvironmentProbe.sample(35) { key ->

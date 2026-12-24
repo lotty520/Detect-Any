@@ -16,12 +16,12 @@ class MapsSnapshotTest {
     private val expected = listOf("frida.maps.frida-agent", "frida.rwx.anon_clusters", "frida.external_mapping")
 
     private fun collector(read: () -> List<String>) = InstrumentProbeCollector(
-        mapsLines = read, threadComms = { emptyList() }, dbusPorts = { emptyList() },
+        mapsLines = read, threadComms = { listOf("main") }, dbusPorts = { emptyList() },
     )
 
-    private fun InstrumentProbeCollector.ids(): List<String> {
+    private fun InstrumentProbeCollector.ids(expectedStatus: CollectorResult.Status = CollectorResult.Status.OK): List<String> {
         val result = collect(input)
-        assertEquals(CollectorResult.Status.OK, result.status)
+        assertEquals(expectedStatus, result.status)
         return result.findings.map { it.ruleId }
     }
 
@@ -40,9 +40,24 @@ class MapsSnapshotTest {
             val probe = collector {
                 if (++calls > 1) sample else if (throws) throw java.io.IOException() else emptyList()
             }
-            assertEquals(expected.drop(1), probe.ids())
+            assertEquals(expected.drop(1), probe.ids(CollectorResult.Status.DEGRADED))
             assertEquals(2, calls)
         }
+    }
+
+    @Test fun incompleteThreadNamesPreserveHitsAndPreventNegativeInferences() {
+        val result = InstrumentProbeCollector({ clean }, { listOf("gum-js-loop", "") }, { emptyList() }).collect(input)
+        assertEquals(CollectorResult.Status.DEGRADED, result.status)
+        assertEquals("PARTIAL", result.meta["threadsRead"])
+        assertEquals("PARTIAL", result.meta["glibRead"])
+        assertEquals("1", result.meta["threadHits"])
+        assertEquals("frida.thread.gum-js-loop", result.findings.single().ruleId)
+    }
+
+    @Test fun unreadableInputsWithoutACompletedEndpointAreBlocked() {
+        val result = InstrumentProbeCollector({ emptyList() }, { listOf("") }, { listOf(-1) }).collect(input)
+        assertEquals(CollectorResult.Status.BLOCKED, result.status)
+        assertEquals("UNAVAILABLE", result.meta["endpointRead"])
     }
 
     @Test fun concurrentRoundsNeverShareAList() {

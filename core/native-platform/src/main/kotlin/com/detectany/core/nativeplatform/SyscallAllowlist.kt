@@ -6,12 +6,12 @@ package com.detectany.core.nativeplatform
 object SyscallAllowlist {
 
     /** arm64 uses the generic Linux numbering. */
-    val ARM64 = setOf(56L, 57L, 79L, 48L, 43L, 142L, 167L, 117L, 45L)
+    val ARM64 = setOf(56L, 57L, 79L, 48L, 43L, 142L, 167L, 45L)
 
     /**
      * 32-bit ARM uses the EABI compatibility table.
      */
-    val ARM32 = setOf(322L, 6L, 327L, 334L, 266L, 88L, 172L, 26L)
+    val ARM32 = setOf(322L, 6L, 327L, 334L, 266L, 88L, 172L)
 
     /**
      * Keep historical numbering mistakes out of the allowlist.

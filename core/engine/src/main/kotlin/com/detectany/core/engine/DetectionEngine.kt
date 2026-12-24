@@ -66,6 +66,8 @@ class DetectionEngine(
          * Include self-protection evidence in reports even when collectors return no findings.
          */
         val extraFindings: List<Finding> = emptyList(),
+        /** Null when the caller did not supply a separate self-check. */
+        val traceReadable: Boolean? = null,
     ) {
         val l1Boolean: Boolean get() = verdict.conclusive
         /** Stable order for report-local evidence indices, including duplicate observations. */
@@ -140,7 +142,11 @@ class DetectionEngine(
         val results = withSystemCaContext(collected)
         val findings = results.flatMap { it.findings } + extraFindings
         // FR-001. Exclude installation signals before bonuses and independent-domain checks.
-        val core = findings.filterNot { it.isAppListEvidence }
+        // Keep historical evidence readable, but never score retired or corroborating rows.
+        val core = findings.filterNot {
+            it.isAppListEvidence || it.ruleId == "behavior.ptrace_residue" ||
+                it.ruleId == "selfguard.debugger_attached" || it.sharesMappingWith(findings)
+        }
         val verdict = scoreModel.score(core, rules.evaluate(core)).copy(
             evidenceVector = findings.map { it.ruleId }.distinct(),
         )
@@ -155,6 +161,13 @@ class DetectionEngine(
             elapsedMs = elapsed,
             extraFindings = extraFindings,
         )
+    }
+
+    private fun Finding.sharesMappingWith(rows: List<Finding>): Boolean {
+        if (collector != CollectorId.C9_INSTRUMENTATION) return false
+        val primary = raw["sameMappingAs"] ?: return false
+        return primary.startsWith("frida.maps.") && primary != ruleId &&
+            rows.any { it.collector == collector && it.ruleId == primary && "sameMappingAs" !in it.raw }
     }
 
     /** FR-104: describe co-occurrence within this scan without introducing another scoring input. */

@@ -134,6 +134,8 @@ class C9AnalyzerTest {
         // Keep the default candidate when the list is full.
         val lines = List(C9Analyzer.MAX_DBUS_PROBE_PORTS + 5) { tcpLine(20_000 + it) }
         val candidates = C9Analyzer.dbusCandidatePorts(lines)
+        assertEquals(true, C9Analyzer.candidatePorts(lines).second)
+        assertEquals(false, C9Analyzer.candidatePorts(lines.take(2)).second)
         assertEquals(C9Analyzer.MAX_DBUS_PROBE_PORTS, candidates.size)
         assertEquals(C9Analyzer.FRIDA_DEFAULT_PORT, candidates.first())
     }
