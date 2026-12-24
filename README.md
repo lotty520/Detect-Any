@@ -2,40 +2,60 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-Android environment integrity scanner for **Android 7.0 and later**. Inspect signs of root, code injection, virtualization and remote control on an ARM device without granting root access.
-
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![minSdk](https://img.shields.io/badge/minSdk-24_(Android_7.0)-orange.svg)](app/build.gradle.kts)
-[![16KB](https://img.shields.io/badge/Page_Size-16KB_Aligned-green.svg)](site/build.md)
 [![CI](https://github.com/lotty520/Detect-Any/actions/workflows/ci.yml/badge.svg)](https://github.com/lotty520/Detect-Any/actions/workflows/ci.yml)
+[![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84)](app/build.gradle.kts)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-## Try it
+Detect-Any is an **Android integrity scanner** that runs without root access. Check for signs of root, code injection, virtualization and remote control, then trace each finding back to the rule and observations that triggered it.
 
-[![Download APK](https://img.shields.io/badge/Download-Latest_APK-3DDC84?logo=android&logoColor=white)](https://github.com/lotty520/Detect-Any/releases/latest)
+[**Download APK**](https://github.com/lotty520/Detect-Any/releases/latest) · [Documentation](https://lotty520.github.io/Detect-Any/) · [Build from source](#build-from-source) · [Report an issue](https://github.com/lotty520/Detect-Any/issues)
 
-Download the APK from https://github.com/lotty520/Detect-Any/releases/latest and compare its SHA-256 checksum with the release notes. Open the app and tap **Start Scan** to run L2.
+## Quick start
 
-![Detect-Any UI v19 showing a sample scan, risk types and capabilities](screenshots/demo-scan-v19.gif)
+Requires Android 7.0 or later on ARM (`arm64-v8a` or `armeabi-v7a`). The [v0.7.0 APK](https://github.com/lotty520/Detect-Any/releases/tag/v0.7.0) is a debuggable build for diagnostic testing.
 
-## Read a scan
+1. Download the `.apk` under **Assets**. Verify its SHA-256 checksum against the release notes before installing.
+2. Open Detect-Any, keep **L2 Full** selected and tap **Start Scan**.
+3. Check **Capabilities** for any limits. Tap a reported risk type to inspect its evidence in **Threats**.
 
-| Tier | What runs | When to use it |
-| --- | --- | --- |
-| L1 Quick | Filesystem paths and system properties | Check a small set of visible traces |
-| L2 Full | Twelve collectors, including process memory and device settings | Inspect the environment and review individual findings |
-| L3 Deep | L2 plus Android key attestation | Check the certificate chain and compare attested fields with local observations |
+![Detect-Any v0.7.0 showing the L2 scan screen and a sample report with three risk types](screenshots/social-preview.png)
 
-1. Read the 0–100 score, risk rating and verdict alongside coverage. The score summarizes evidence strength. Retry an incomplete scan.
-2. Tap a [risk type](site/detection.md#risk-report) to see its evidence in **Threats**. The number in parentheses counts observations. Installed-app matches appear separately and carry no points.
-3. In **Threats**, expand one risk type at a time. Use **Filter** to narrow findings by evidence strength. Tap a finding to inspect the rule, collector and observations. After L2 or L3, tap **Development & debugging** to review eight unscored readings, even when there are no findings.
+<details>
+<summary>Why do 4 findings appear under 3 risk types? (12-second demo)</summary>
 
-**Settings → Language** switches between the system default, Simplified Chinese and English without clearing the current scan. Rule identifiers, technical evidence and JSON reports retain their original values.
+Two findings share the code `R101` (kernel root indicators). The other two concern system mounts and a virtual environment.
 
-L1 and L2 can run offline. Some checks contact services on the device over loopback. Builds with signed updates enabled can check GitHub at startup. L3 can request Google's public attestation revocation list. Review exported reports for personal information before sharing.
+![L2 scan showing the score, grouped findings and coverage for each check](screenshots/demo-scan-v19.gif)
 
-## Build and test
+</details>
 
-Use JDK 17, Android SDK 35, NDK 25.2.9519653 and CMake 3.22.1. See the [build guide](site/build.md) for SDK setup, supported architectures and device tests.
+Switch between English, Simplified Chinese and the system default in **Settings → Language**. The current scan, rule IDs and JSON data stay intact.
+
+## Scan modes
+
+| Mode | What it checks |
+| --- | --- |
+| **L1 Quick** | File paths and system properties |
+| **L2 Full** (default) | L1 plus checks for process memory, code integrity, device settings and screen sharing, among others (12 collectors total) |
+| **L3 Deep** | L2 plus Android key attestation to verify the certificate chain and compare attested fields with local readings |
+
+## Reading the results
+
+- **Check coverage first.** A score below 40 appears as **Unrated** when coverage is limited or incomplete. Retry an incomplete scan.
+- **Review the evidence behind the score.** The score (0–100) summarizes evidence strength. A single weak finding is inconclusive. In **Threats**, filter by [evidence grade](site/detection.md#how-the-verdict-works) or tap a finding to see its rule and source.
+- **USB debugging alone adds no points.** All eight readings under **Development & debugging** are unscored, as are matches against local app lists.
+
+The [root assessment](site/detection.md#root-assessment) on `main` was added after v0.7.0. **Suspected ROOT** groups related traces from one scan. It adds no points and cannot confirm root access.
+
+## Privacy and network access
+
+L1 and L2 work offline. Some checks use loopback connections to local services. If database updates are enabled, the app may check GitHub for signed updates at startup. L3 may fetch Google's public certificate revocation list.
+
+Use **Settings → Export report** to save the latest scan as [JSON](site/detection.md#json-version-3). Review the file before sharing it. Rule IDs and framework names can reveal installed software.
+
+## Build from source
+
+Install JDK 17, Android SDK 35, NDK 25.2.9519653 and CMake 3.22.1. Set `ANDROID_HOME` or specify `sdk.dir` in `local.properties`.
 
 ```bash
 git clone https://github.com/lotty520/Detect-Any.git
@@ -44,23 +64,25 @@ cd Detect-Any
 ./gradlew test :app:verify16kAlignment
 ```
 
-Installed-app checks are optional. Debug builds read [local app lists](site/detection.md#local-app-lists) when present. Use `-PDA_LOCAL_APP_LISTS=false` to omit them. Release builds always exclude the lists. Keep configured debug APKs and build outputs private.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. The last command runs host tests and checks 16 KB page alignment. See the [build guide](site/build.md) for device tests and the module map.
 
-## Documentation
+<details>
+<summary>Optional local app lists for debug builds</summary>
 
-Read the guide at https://lotty520.github.io/Detect-Any/ or browse the files here.
+Debug builds include [local app lists](site/detection.md#local-app-lists) when present unless you pass `-PDA_LOCAL_APP_LISTS=false`. Release builds always exclude them. Keep build outputs containing private lists confidential.
 
-- [Detection coverage and scoring](site/detection.md) explains each collector and the verdict rules.
-- [Threat model and limits](site/boundaries.md) describes what the app can observe.
-- [Accuracy and testing](site/accuracy.md) describes clean controls and positive cases.
-- [Two false positives on stock devices](site/essay-oem-fp-forensics.md) traces the causes and fixes.
-- [Contributing](CONTRIBUTING.md) covers changes, tests and reporting issues.
+</details>
 
-## License
+## Documentation and contributing
 
-Apache License 2.0 — see [LICENSE](LICENSE)
+- [Collector catalog](site/detection.md#collector-catalog) · [Risk codes](site/detection.md#risk-codes) · [Threat model and limits](site/boundaries.md)
+- [Accuracy and testing](site/accuracy.md) · [How two stock devices triggered false positives](site/essay-oem-fp-forensics.md)
+- [Contributing](CONTRIBUTING.md) · [Reporting a false positive or missed detection](CONTRIBUTING.md#report-a-finding)
 
 ## Acknowledgments
 
-- Community research: [Chunqiu Detector](https://github.com/mingzun09/Chunqiu-Detector-Problem-solution), [vvb2060/MagiskDetector](https://github.com/vvb2060/MagiskDetector)
-- [OWASP MASTG](https://mas.owasp.org/MASTG/) resilience methodology baseline
+[Chunqiu Detector](https://github.com/mingzun09/Chunqiu-Detector-Problem-solution) and [MagiskDetector](https://github.com/vvb2060/MagiskDetector) provided community research. The [OWASP Mobile Application Security Testing Guide](https://mas.owasp.org/MASTG/) informed the resilience tests.
+
+## License
+
+[Apache License 2.0](LICENSE)
