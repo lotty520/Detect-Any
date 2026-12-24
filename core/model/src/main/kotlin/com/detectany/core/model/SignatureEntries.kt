@@ -10,7 +10,20 @@ data class SignatureEntries(
     val apps: List<AppEntry> = emptyList(),
     val filesystems: List<FilesystemEntry> = emptyList(),
     val deviceBaselines: List<DeviceBaselineEntry> = emptyList(),
+    val mountPair: MountPair? = null,
+    val mountChecks: MountChecks? = null,
 ) {
+    data class MountChecks(val devpts: Boolean = false, val overlaySource: String? = null)
+
+    data class MountPair(
+        val source: String,
+        val framework: String,
+        val parentPoint: String,
+        val parentType: String,
+        val childPoint: String,
+        val childType: String,
+    )
+
     data class PathEntry(
         val id: String,
         val path: String,

@@ -42,7 +42,7 @@ data class LocalAppLists(
                     entry.certPins.all { it.matches(Regex("[a-fA-F0-9]{64}")) }
             })
             require(lists.appPaths.all { entry ->
-                entry.id.startsWith("path.") && entry.path.startsWith("/data/data/") &&
+                entry.id.startsWith("path.") && !entry.id.startsWith("path.su.") && entry.path.startsWith("/data/data/") &&
                     packagePattern.matches(entry.path.removePrefix("/data/data/"))
             })
             require((lists.queries + lists.remoteDesktop.keys + lists.automationPackages +

@@ -99,6 +99,47 @@ class SignedUpdateStoreTest {
         assertFalse(File(dir, "signature/update.json.tmp").exists(), "Atomic writes should leave no temporary files")
     }
 
+    @Test fun suSnapshotsReplayReplaceAndClearAtomically() {
+        val k = key()
+        fun fresh() = SignatureStore(verifier = SignatureVerifier(k.pubB64))
+        val db = fresh()
+        val original = db.current()
+        val old = original.paths.first { it.id.startsWith("path.su.") }
+        val changed = old.copy(path = "/fixture/replacement/su")
+        val added = old.copy(id = "path.su.new", path = "/fixture/added/su")
+        val paths = listOf(changed, added)
+        val data = SignatureDb(base + 1, paths = paths)
+        val update = signed(k, SignedUpdate(base + 1, base, data, ""))
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val attempts = List(2) {
+            java.util.concurrent.FutureTask { gate.await(); db.apply(decode(update)) }.also { Thread(it).start() }
+        }
+        gate.countDown()
+        assertEquals(1, attempts.count { it.get(10, java.util.concurrent.TimeUnit.SECONDS) is ApplyResult.Applied })
+        assertTrue(old in original.paths && added !in original.paths)
+        val next = envelopeForEmptyDelta(k, base + 2)
+        assertTrue(db.apply(decode(next)) is ApplyResult.Applied)
+        assertTrue(db.current().paths.containsAll(paths) && old !in db.current().paths)
+        val persisted = store()
+        persisted.save(update)
+        persisted.save(next)
+        val after = fresh()
+        persisted.load(after)
+        assertEquals(db.current(), after.current())
+        val reset = SignedUpdate(base + 3, null, original.copy(
+            version = base + 3, paths = original.paths.filterNot { it.id.startsWith("path.su.") },
+        ), "")
+        val text = signed(k, reset)
+        assertTrue(after.apply(decode(text)) is ApplyResult.Applied)
+        persisted.save(text)
+        val restarted = fresh()
+        persisted.load(restarted)
+        assertEquals(reset.payload, restarted.current())
+    }
+
+    private fun envelopeForEmptyDelta(k: Key, version: Long) =
+        signed(k, SignedUpdate(version, version - 1, SignatureDb(version), ""))
+
     @Test
     fun chainedDeltasSurviveRestart() {
         // The final delta alone cannot reconstruct prior changes.

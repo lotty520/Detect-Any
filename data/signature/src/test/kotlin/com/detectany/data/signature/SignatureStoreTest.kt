@@ -10,6 +10,29 @@ import kotlin.test.assertTrue
 
 /** Verify schema conversion, signed updates, delta merges and rejection behavior. */
 class SignatureStoreTest {
+    @Test fun mountChecksAreOptionalAndReplacedAtomically() {
+        val (pub, priv) = keyPair()
+        val store = SignatureStore(verifier = SignatureVerifier(pub))
+        fun apply(db: SignatureDb, full: Boolean = false) = store.apply(
+            SignedUpdate(db.version, if (full) null else store.current().version, db, sign(priv, db)),
+        )
+        val checks = requireNotNull(store.current().mountChecks)
+        assertTrue(checks.devpts)
+        assertEquals("apatch", store.current().overlaySources[checks.overlaySource])
+        for (source in listOf("", "a b", "../test", "*", "a".repeat(65))) {
+            assertTrue(apply(SignatureDb(base + 1, mountChecks = checks.copy(overlaySource = source))) is ApplyResult.Rejected)
+            assertEquals(base, store.current().version)
+        }
+        assertTrue(apply(SignatureDb(base + 1)) is ApplyResult.Applied)
+        assertEquals(checks, store.current().mountChecks)
+        val off = SignatureDb.MountChecks()
+        assertTrue(apply(SignatureDb(base + 2, mountChecks = off)) is ApplyResult.Applied)
+        assertEquals(false, LocalAppLists.EMPTY.collectorEntries(store.current()).mountChecks?.devpts)
+        assertEquals(null, store.current().mountChecks?.overlaySource)
+        assertTrue(apply(SignatureDb(base + 3), full = true) is ApplyResult.Applied)
+        assertEquals(null, BundledSignatureDb.toEntries(store.current()).mountChecks)
+    }
+
     @Test fun overlaySourcesFollowTheActiveSnapshot() {
         val legacy = BundledSignatureDb.json.decodeFromString(SignatureDb.serializer(), """{"version":22}""")
         assertTrue(legacy.overlaySources.isEmpty())
@@ -80,6 +103,62 @@ class SignatureStoreTest {
         sig.initSign(priv)
         sig.update(UpdateCodec.payloadBytes(payload))
         return Base64.getEncoder().encodeToString(sig.sign())
+    }
+
+    @Test fun mountPairIsOptionalValidatedAndReplacedAsOneUnit() {
+        val (pub, priv) = keyPair()
+        val store = SignatureStore(verifier = SignatureVerifier(pub))
+        val pair = requireNotNull(store.current().mountPair)
+        assertEquals("APatch", pair.source)
+        assertEquals("/debug_ramdisk/pts", pair.childPoint)
+        fun apply(db: SignatureDb, full: Boolean = false) = store.apply(
+            SignedUpdate(db.version, if (full) null else store.current().version, db, sign(priv, db)),
+        )
+        for (bad in listOf(
+            pair.copy(parentPoint = "/../bad", childPoint = "/../bad/pts"),
+            pair.copy(childPoint = "/unrelated/pts"), pair.copy(childPoint = pair.childPoint + "/extra"),
+            pair.copy(source = "APatch*"), pair.copy(framework = ""), pair.copy(parentType = " "), pair.copy(childType = ".."),
+        )) {
+            val payload = SignatureDb(base + 1, mountPair = bad)
+            assertTrue(apply(payload) is ApplyResult.Rejected)
+            assertEquals(base, store.current().version)
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                BundledSignatureDb.loadResource(UpdateCodec.payloadBytes(payload).inputStream())
+            }
+        }
+        assertTrue(apply(SignatureDb(base + 1)) is ApplyResult.Applied)
+        assertEquals(pair, store.current().mountPair)
+        val next = pair.copy(parentPoint = "/fixture", childPoint = "/fixture/term")
+        assertTrue(apply(SignatureDb(base + 2, mountPair = next)) is ApplyResult.Applied)
+        assertEquals(next.childPoint, LocalAppLists.EMPTY.collectorEntries(store.current()).mountPair?.childPoint)
+        assertTrue(apply(SignatureDb(base + 3), full = true) is ApplyResult.Applied)
+        assertEquals(null, BundledSignatureDb.toEntries(store.current()).mountPair)
+    }
+
+    @Test fun invalidResourcesAndSuUpdatesAreRejectedAtomically() {
+        kotlin.test.assertFailsWith<IllegalStateException> { BundledSignatureDb.loadResource(null) }
+        kotlin.test.assertFailsWith<IllegalArgumentException> { BundledSignatureDb.loadResource("{".byteInputStream()) }
+        val (pub, priv) = keyPair()
+        val store = SignatureStore(verifier = SignatureVerifier(pub))
+        val before = store.current()
+        val entry = SignatureDb.PathEntry("path.su.fixture", "/fixture/su", null, "C", "ROOT_USERSPACE")
+        val invalid = listOf("relative/su", "/bad//su", "/../su", "/./su", "/a*/su", "/a\u0000/su",
+            "/data/user/0/test/su", "/data/data/test/su", "/fixture/other").map { listOf(entry.copy(path = it)) } +
+            listOf(listOf(entry, entry), listOf(entry, entry.copy(id = "path.su.other")),
+                listOf(entry.copy(confidence = "B")), listOf(entry.copy(category = "HOOK")),
+                listOf(entry.copy(id = "path.other")), listOf(entry.copy(framework = "test")))
+        for (paths in invalid) {
+            val data = SignatureDb(base + 1, paths = paths)
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                BundledSignatureDb.loadResource(UpdateCodec.payloadBytes(data).inputStream())
+            }
+            assertTrue(store.apply(SignedUpdate(data.version, base, data, sign(priv, data))) is ApplyResult.Rejected)
+            assertTrue(before === store.current())
+        }
+        val collision = entry.copy(path = before.paths.first { it.id.startsWith("path.su.") }.path)
+        val delta = SignatureDb(base + 1, paths = listOf(collision))
+        assertTrue(store.apply(SignedUpdate(delta.version, base, delta, sign(priv, delta))) is ApplyResult.Rejected)
+        assertTrue(before === store.current())
     }
 
     @Test

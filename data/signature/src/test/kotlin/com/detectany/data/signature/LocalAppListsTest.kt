@@ -47,6 +47,7 @@ class LocalAppListsTest {
             fixture.replace("AUTOMATION", "INVALID"),
             fixture.replace("org.example.service", ""),
             fixture.replace("marker", ""),
+            fixture.replace("path.demo", "path.su.demo"),
         )) assertFailsWith<IllegalArgumentException> { LocalAppLists.parse(bad) }
     }
 }

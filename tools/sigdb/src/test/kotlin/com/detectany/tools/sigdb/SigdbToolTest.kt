@@ -64,11 +64,19 @@ class SigdbToolTest {
     private fun sign(f: Fixture, payloadText: String, extra: List<String> = listOf()): Pair<Int, String> {
         val payload = File(f.key.parentFile, "payload-${Random.nextInt()}.json").apply { writeText(payloadText) }
         val out = Output()
-        val code = SigdbTool.run(listOf("sign", "--payload", payload.path, "--key", f.key.path, "--db-dir", f.dbDir.path) + extra, out.stream)
+        val code = SigdbTool.run(listOf("sign", "--payload", payload.path, "--key", f.key.path, "--db-dir", f.dbDir.path) + extra, out.stream, out.stream)
         return code to out.text
     }
 
     private fun envelope(file: File): SignedUpdate = UpdateCodec.json.decodeFromString(SignedUpdate.serializer(), file.readText())
+
+    @Test fun signingRejectsInvalidSuPolicyBeforeWriting() {
+        val f = fixture()
+        val payload = """{"version":${base + 1},"paths":[{"id":"path.su.demo","path":"/fixture/su","confidence":"A","category":"ROOT_USERSPACE"}]}"""
+        val (code, reason) = sign(f, payload)
+        assertTrue(code != SigdbTool.EXIT_OK && "invalid su classification" in reason, reason)
+        assertTrue(f.dbDir.listFiles().isNullOrEmpty())
+    }
 
     @Test
     fun genKeyWritesPemAndPrintsAKeyTheVerifierAccepts() {

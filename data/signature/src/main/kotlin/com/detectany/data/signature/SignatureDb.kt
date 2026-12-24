@@ -19,7 +19,22 @@ data class SignatureDb(
     val systemCas: List<SystemCaEntry> = emptyList(),
     /** Exact overlay mount source labels mapped to framework keys. */
     val overlaySources: Map<String, String> = emptyMap(),
+    val mountPair: MountPair? = null,
+    val mountChecks: MountChecks? = null,
 ) {
+    @Serializable
+    data class MountChecks(val devpts: Boolean = false, val overlaySource: String? = null)
+
+    @Serializable
+    data class MountPair(
+        val source: String,
+        val framework: String,
+        val parentPoint: String,
+        val parentType: String,
+        val childPoint: String,
+        val childType: String,
+    )
+
     @Serializable
     data class SystemCaEntry(
         val framework: String,
@@ -121,4 +136,41 @@ data class SignatureDb(
         val mountCountMin: Int? = null,
         val stDev: Map<String, Long> = emptyMap(),
     )
+}
+
+/** Validate both the unmerged input (before duplicate IDs disappear) and the effective snapshot. */
+internal fun SignatureDb.validationError(): String? {
+    val token = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
+    mountChecks?.overlaySource?.let { if (!token.matches(it)) return "invalid overlay check source" }
+    mountPair?.let { pair ->
+        if (!listOf(pair.source, pair.framework, pair.parentType, pair.childType).all(token::matches)) {
+            return "invalid mount pair identifier"
+        }
+        if (!pair.parentPoint.startsWith('/') || pair.parentPoint.length > 256 ||
+            !pair.parentPoint.drop(1).split('/').all(token::matches) ||
+            pair.childPoint.substringBeforeLast('/', "") != pair.parentPoint ||
+            !token.matches(pair.childPoint.substringAfterLast('/'))
+        ) return "invalid mount pair path"
+    }
+    val ids = HashSet<String>()
+    val targets = HashSet<String>()
+    for (entry in paths) {
+        val path = entry.path
+        val reserved = entry.id.startsWith("path.su.")
+        val target = path.trimEnd('/').substringAfterLast('/') == "su"
+        if (!reserved && !target) continue
+        if (!reserved || !target || entry.id.removePrefix("path.su.").isBlank()) return "invalid su path ID"
+        if (!ids.add(entry.id) || !targets.add(path)) return "duplicate su ID or path"
+        if (entry.framework != null || entry.confidence != "C" || entry.category != "ROOT_USERSPACE") {
+            return "invalid su classification"
+        }
+        if (!path.startsWith('/') || path.drop(1).split('/').any { it.isEmpty() || it == "." || it == ".." } ||
+            path.any { it.isISOControl() || it in "*?[]{}\\" } ||
+            listOf("/data/data/", "/data/user/", "/data/user_de/").any(path::startsWith)
+        ) return "invalid su target"
+    }
+    if (apps.any { it.id.startsWith("path.su.") } || sockets.any { it.id.startsWith("path.su.") } ||
+        properties.any { it.id.startsWith("path.su.") } || filesystems.any { it.id.startsWith("path.su.") }
+    ) return "reserved su path ID"
+    return null
 }

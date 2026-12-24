@@ -23,3 +23,11 @@ dependencies {
     implementation(libs.bouncycastle)
     testImplementation(kotlin("test"))
 }
+
+// Decode the packaged input with the same policy as the device and signing tool.
+val verifyBundledSignatures by tasks.registering(JavaExec::class) {
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("com.detectany.data.signature.BundledSignatureDbKt")
+}
+
+tasks.jar { dependsOn(verifyBundledSignatures) }
