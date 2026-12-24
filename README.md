@@ -1,5 +1,7 @@
 # Detect-Any
 
+**English** | [简体中文](README.zh-CN.md)
+
 Android environment integrity scanner for **Android 7.0 and later**. Inspect signs of root, code injection, virtualization and remote control on an ARM device without granting root access.
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
