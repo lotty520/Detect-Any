@@ -30,6 +30,7 @@ data class ReportModel(
     val debugEnvironment: DebugEnvironment? = null,
     val userEnvironment: UserEnvironment? = null,
     val screenCoverage: ScreenCoverage? = null,
+    val rootCorrelation: RootCorrelation? = null,
 ) {
     val summary: RiskSummary get() = RiskSummary(riskScore, conclusive, coverage.state)
     val emptyState: ScanCoverage.State? get() = coverage.state.takeIf { findings.isEmpty() }
@@ -140,6 +141,7 @@ object ReportPresenter {
         }
         return ReportModel(
             screenCoverage = ScreenCoverage.from(report),
+            rootCorrelation = RootPolicy.production.evaluate(report),
             debugEnvironment = observed(CollectorId.C12_SCREEN_SHARE)?.let(DebugEnvironment::from),
             userEnvironment = observed(CollectorId.C10_VIRTUAL_ENV)?.let(UserEnvironment::from),
             riskTypes = index.riskTypes,
@@ -167,7 +169,10 @@ object ReportPresenter {
         },
         category = category.name,
         framework = framework,
-        detail = detail,
+        // The original property detail can contain both the cleartext key and its value.
+        detail = if (ruleId.startsWith("prop.") && "valueHash" in raw && "key" in raw) {
+            "Property hit #${raw.getValue("key").hashCode()}=#${raw.getValue("valueHash")}"
+        } else Redactor.redactDetail(ruleId, detail, raw),
         raw = raw.mapValues { Redactor.redactValue(ruleId, it.key, it.value) },
     )
 }

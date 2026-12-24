@@ -1,0 +1,5 @@
+[
+  {"id":"path.su.candidate_system_ext","path":"/system_ext/bin/su"},
+  {"id":"path.su.candidate_su_bin","path":"/su/bin/su"},
+  {"id":"path.su.candidate_failsafe","path":"/system/bin/failsafe/su"}
+]

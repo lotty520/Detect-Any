@@ -1,6 +1,11 @@
 package com.detectany.app
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.detectany.core.model.CollectorId
+import com.detectany.core.model.PathCoverage
+import com.detectany.data.signature.LocalAppLists
+import com.detectany.feature.report.ReportPresenter
 import com.detectany.collectors.appfp.AppFingerprintCollector
 import com.detectany.collectors.behavior.BehaviorCollector
 import com.detectany.collectors.codeintegrity.CodeIntegrityCollector
@@ -11,6 +16,7 @@ import com.detectany.collectors.props.PropertyCollector
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.ScanTier
+import com.detectany.data.signature.BundledSignatureDb
 import com.detectany.collectors.endpoints.EndpointCollector
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -27,9 +33,86 @@ class CollectorSmokeTest {
 
     private fun run(c: com.detectany.core.model.Collector): CollectorResult = c.collect(input())
 
+    private fun record(message: String) {
+        InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
+            putString("stream", "\nROOT-CHECK $message\n")
+        })
+    }
+
+    @Test fun compareIsolatedCandidates() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val entries = LocalAppLists.EMPTY.collectorEntries(BundledSignatureDb.db)
+        val baseline = entries.paths.filter { it.id.startsWith("path.su.") }
+        val config = org.json.JSONArray(inst.context.assets.open("root-candidates.json").bufferedReader().use { it.readText() })
+        val candidates = List(config.length()) { i ->
+            val row = config.getJSONObject(i)
+            baseline.first().copy(id = row.getString("id"), path = row.getString("path"))
+        }
+        val all = baseline + candidates
+        assertEquals(all.size, all.distinctBy { it.path }.size)
+        assertEquals(all.size, all.distinctBy { it.id }.size)
+        for (entry in all) {
+            val result = run(PathProbeCollector(listOf(entry)))
+            val counts = requireNotNull(PathCoverage.from(result))
+            assertEquals(1, counts.probed)
+            val hit = result.findings.any { it.ruleId == entry.id }
+            record("${entry.id} $counts hit=$hit")
+        }
+    }
+
+    @Test fun rootEvidenceInCurrentScan() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val offline = InstrumentationRegistry.getArguments().getString("offlineBaseline") == "true"
+        if (offline) {
+            assertTrue("Expected a public build", "risk-apps.json" !in ctx.assets.list("").orEmpty())
+            assertTrue(BuildConfig.DA_SIGNATURE_UPDATE_URL.isBlank())
+        }
+        val orchestrator = ScanOrchestrator(ctx)
+        val report = orchestrator.scan(ScanTier.L2)
+        val model = ReportPresenter.present(report)
+        val path = requireNotNull(PathCoverage.from(report.collectorResults.single { it.collector == CollectorId.C1_PATH }))
+        val version = orchestrator.signatureDbVersion.intValue
+        if (offline) {
+            assertEquals(BundledSignatureDb.db.version.toInt(), version)
+            assertEquals(LocalAppLists.EMPTY.collectorEntries(BundledSignatureDb.db).paths.size, path.probed)
+        }
+        val behavior = report.collectorResults.single { it.collector == CollectorId.C8_BEHAVIOR }
+        val root = model.rootCorrelation
+        val indices = root?.evidenceIndices.orEmpty()
+        assertTrue(indices.all { it in report.findings.indices })
+        record("v$version ${report.coverage.state} $path C8=${behavior.status} APD=${behavior.meta["apd.outcome"]} " +
+            "level=${root?.level} evidence=${indices.size}")
+    }
+
+    @Test fun suLinkUsesTargetModeAndBrokenLinkDoesNotMatch() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = java.io.File(context.cacheDir, java.util.UUID.randomUUID().toString())
+        assertTrue(dir.mkdir())
+        val target = java.io.File(dir, "inert")
+        val link = java.io.File(dir, "fixture")
+        try {
+            assertTrue(target.createNewFile())
+            android.system.Os.symlink(target.path, link.path)
+            val entry = BundledSignatureDb.toEntries().paths.first { it.id.startsWith("path.su.") }
+            val probe = PathProbeCollector(listOf(entry.copy(path = link.path)))
+            fun matched() = run(probe).findings.any { it.ruleId == entry.id }
+            assertTrue(!matched())
+            android.system.Os.chmod(target.path, 448) // owner rwx, empty file, never executed
+            assertTrue(matched())
+            assertTrue(target.delete())
+            val broken = run(probe)
+            assertTrue(broken.findings.isEmpty())
+            assertEquals("1", broken.meta["absent"])
+        } finally {
+            link.delete()
+            target.delete()
+            dir.delete()
+        }
+    }
+
     @Test
     fun c1PathProbeCleanNoFalsePositive() {
-        val r = run(PathProbeCollector())
+        val r = run(PathProbeCollector(BundledSignatureDb.toEntries().paths))
         val paths = requireNotNull(com.detectany.core.model.PathCoverage.from(r))
         assertTrue(paths.resolved > 0)
         assertEquals(0, paths.failed)

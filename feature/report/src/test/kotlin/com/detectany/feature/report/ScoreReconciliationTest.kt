@@ -53,6 +53,28 @@ class ScoreReconciliationTest {
         }
     }
 
+    @Test fun rootEligibilityCannotChangeTheScoreOrExport() {
+        val property = Finding("prop.magisk_version", C3_PROPERTY, B, ROOT_USERSPACE, "magisk", "",
+            mapOf("key" to "ro.magisk.version"))
+        val collector = object : Collector {
+            override val id = C3_PROPERTY
+            override fun collect(input: ScanInput) = CollectorResult(id, Status.OK, listOf(property))
+        }
+        val engine = DetectionEngine(listOf(collector), RulesEngine(BundledRuleSet.ruleSet))
+        val before = try { engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null), extraFindings = listOf(guard)) }
+            finally { engine.shutdown() }
+        val row = before.collectorResults.single()
+        val after = before.copy(collectorResults = listOf(row.copy(meta = row.meta + ("root.0" to property.ruleId))))
+        val original = ReportPresenter.present(before)
+        val correlated = ReportPresenter.present(after)
+        assertEquals("ro.magisk.version".hashCode().toString(), correlated.findings.first().raw["key"])
+        assertNull(original.rootCorrelation)
+        assertTrue(correlated.conclusive)
+        assertEquals(RootCorrelation.Level.SUSPECTED, correlated.rootCorrelation?.level)
+        assertEquals(original, correlated.copy(rootCorrelation = null))
+        assertEquals(ReportExporter.export(before, nowMs = 42), ReportExporter.export(after, nowMs = 42))
+    }
+
     private fun reconcile(report: DetectionEngine.ScanReport): ReportModel {
         val v = report.verdict
         val ui = ReportPresenter.present(report)

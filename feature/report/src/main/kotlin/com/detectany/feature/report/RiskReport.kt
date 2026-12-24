@@ -99,7 +99,8 @@ internal enum class RiskType(val title: String) {
                 id == "prop.zygisk_denylists" -> R202
                 id == "prop.test_keys" || id == "prop.debuggable" -> R107
                 id == "mount.system_ca_tmpfs" || id.startsWith("system_ca.") -> R603
-                id.startsWith("mount.overlay.") || id.startsWith("mount.art_compiler.") -> R104
+                id.startsWith("mount.overlay.") || id.startsWith("mount.art_compiler.") ||
+                    id == "mount.art_data_override" || id == "mount.overlay_view" -> R104
                 id == "selfguard.debugger_attached" || id == "selfguard.tracer_pid" -> R204
                 id == "mem.maps_tampered" || id == "mem.hidden_mapping" -> R206
                 id == "virtual.clone_user" -> R303

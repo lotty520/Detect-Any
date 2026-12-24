@@ -13,6 +13,315 @@ import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 
 class RiskReportTest {
+    private val behavior = Finding("behavior.apatch_supercall", C8_BEHAVIOR, Confidence.B, ROOT_KERNEL,
+        "apatch", "fixture", mapOf("ret" to "7"))
+    private val token = "${behavior.ruleId}:1:arm64-v8a:" + "a".repeat(64)
+    private val kernel = CollectorResult(C8_BEHAVIOR, CollectorResult.Status.OK, listOf(behavior), mapOf(
+        "root.0" to token, "apd.outcome" to "MATCH", "apd.abi" to "arm64-v8a",
+        "apatchRet" to "7", "apatchErrno" to "0",
+    ))
+    private val property = Finding("prop.zygisk_denylists", C3_PROPERTY, Confidence.B, ROOT_USERSPACE,
+        "zygisknext", "", mapOf("key" to "ro.zygisk.denylists"))
+    private val mismatch = Finding("prop.verified_boot_lie", C3_PROPERTY, Confidence.A, ANTI_DETECT_PRESENT, null, "",
+        mapOf("vbs" to "green".hashCode().toString()))
+    private val props = CollectorResult(C3_PROPERTY, CollectorResult.Status.OK, listOf(property, mismatch),
+        mapOf("root.0" to property.ruleId))
+    private val admitted = RootPolicy(mapOf(token to setOf(property.ruleId)))
+
+    private fun report(vararg inputs: CollectorResult): DetectionEngine.ScanReport {
+        val engine = DetectionEngine(inputs.map { row ->
+            object : Collector {
+                override val id = row.collector
+                override fun collect(input: ScanInput) = row
+            }
+        }, RulesEngine(BundledRuleSet.ruleSet))
+        return try {
+            engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test fun singleCertifiedKernelAndSeparateConcealmentHaveDistinctGates() {
+        val direct = report(kernel)
+        assertTrue(!direct.verdict.conclusive)
+        assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(direct)?.level)
+        val combined = report(kernel, props)
+        assertEquals(RootCorrelation.Level.SUSPECTED, ReportPresenter.present(combined).rootCorrelation?.level)
+        assertEquals(RootCorrelation.Level.SUSPECTED, admitted.evaluate(report(props))?.level)
+        val result = requireNotNull(admitted.evaluate(combined))
+        assertEquals(RootCorrelation.Level.ROOT_AND_HIDE, result.level)
+        assertEquals(listOf(0), result.kernel)
+        assertEquals(listOf(1, 2), result.concealment)
+        assertEquals(RootCorrelation.Level.CONFIRMED, RootPolicy(mapOf(token to emptySet())).evaluate(combined)?.level)
+        val changed = kernel.copy(meta = kernel.meta + ("root.0" to (token.dropLast(1) + "b")))
+        assertEquals(RootCorrelation.Level.SUSPECTED, admitted.evaluate(report(changed))?.level)
+        val blocked = props.copy(status = CollectorResult.Status.BLOCKED)
+        assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(report(blocked, kernel))?.level)
+        val partial = props.copy(status = CollectorResult.Status.DEGRADED, findings = listOf(property, mismatch, mismatch))
+        val reversed = report(partial, kernel)
+        assertEquals(listOf(3), admitted.evaluate(reversed)?.kernel)
+        assertEquals(result.level, admitted.evaluate(reversed.copy(tier = ScanTier.L3))?.level)
+        assertEquals(null, admitted.evaluate(reversed.copy(tier = ScanTier.L1)))
+        assertEquals(null, admitted.evaluate(report(kernel, kernel)))
+        assertEquals(null, admitted.evaluate(report(kernel.copy(collector = C5_APP_FINGERPRINT))))
+        assertEquals(null, admitted.evaluate(report(kernel.copy(meta = kernel.meta - "root.0"))))
+        assertEquals(null, admitted.evaluate(report(props.copy(findings = listOf(mismatch))).copy(extraFindings = listOf(behavior))))
+        assertEquals(null, admitted.evaluate(report(props.copy(findings = listOf(property.copy(raw = mapOf("key" to "other")))))))
+    }
+
+    private val module = Finding("path.hybridmount.module_dir", C1_PATH, Confidence.C, ROOT_KERNEL,
+        "hybridmount", "", mapOf("path" to "/sys/module/hybridmount"))
+    private val overlay = Finding("mount.overlay.2084404003", C2_MOUNT, Confidence.C, ROOT_USERSPACE,
+        "apatch", "", mapOf("mountPoint" to "/system/etc", "source" to "APatch", "fstype" to "overlay", "statfs" to "match"))
+    private val c1 = CollectorResult(C1_PATH, CollectorResult.Status.DEGRADED, listOf(module),
+        PathCoverage(1, 0, 1, 0).toMeta() + ("root.0" to module.ruleId))
+    private val c2 = CollectorResult(C2_MOUNT, CollectorResult.Status.OK, listOf(overlay),
+        mapOf("root.0" to overlay.ruleId, "systemEtcStatfs" to "match"))
+    private val hybrid = RootPolicy(emptyMap(), HybridMountApproval.ROOT_AND_ZYGISK)
+
+    @Test fun artOverrideAndSoftwareAttestationCannotConfirmOrImplyConcealment() {
+        val point = "/apex/com.android.art/bin/dex2oat64"
+        val anonymous = Finding("mount.art_data_override", C2_MOUNT, Confidence.C, ROOT_USERSPACE,
+            null, "", mapOf("mountPoint" to point, "evidence" to "art_data_override"))
+        val known = anonymous.copy(ruleId = "mount.art_compiler.example", framework = "example", category = HOOK,
+            raw = mapOf("mountPoint" to point, "evidence" to "module_art_compiler", "pathSignature" to "path.example"))
+        fun marked(f: Finding) = c2.copy(findings = listOf(f), meta = mapOf("root.0" to f.ruleId))
+        val claim = Finding("attest.software_root_hardware_claim", C13_ATTESTATION, Confidence.C, ATTESTATION_SPOOF,
+            null, "")
+        val attestation = CollectorResult(C13_ATTESTATION, CollectorResult.Status.DEGRADED, listOf(claim))
+        val policy = RootPolicy(mapOf(token to setOf(property.ruleId)), HybridMountApproval.ROOT_AND_ZYGISK)
+        fun l3(vararg rows: CollectorResult) = report(*rows).copy(tier = ScanTier.L3)
+        assertEquals(null, policy.evaluate(l3(attestation)))
+        for (art in listOf(known, anonymous)) {
+            val row = marked(art)
+            val scan = l3(row, attestation)
+            val result = requireNotNull(ReportPresenter.present(scan).rootCorrelation)
+            assertEquals(RootCorrelation.Level.SUSPECTED, result.level)
+            assertEquals(listOf(0), result.evidenceIndices)
+            assertEquals(result, policy.evaluate(l3(row)))
+            assertEquals("R104", RiskType.of(art).name)
+            assertEquals(result, policy.evaluate(l3(row, attestation, c1)))
+            val withKernel = requireNotNull(policy.evaluate(l3(row, kernel, attestation)))
+            assertEquals(RootCorrelation.Level.CONFIRMED, withKernel.level)
+            assertEquals(withKernel, policy.evaluate(l3(row, kernel)))
+            assertTrue(withKernel.concealment.isEmpty())
+            val noMark = l3(row.copy(meta = emptyMap()), attestation)
+            assertEquals(null, policy.evaluate(noMark))
+            assertEquals(scan.verdict, noMark.verdict)
+            assertEquals(ReportExporter.export(scan, nowMs = 42), ReportExporter.export(noMark, nowMs = 42))
+            assertEquals(null, policy.evaluate(report(row).copy(tier = ScanTier.L1)))
+            assertEquals(null, policy.evaluate(report(row, row)))
+            assertEquals(null, policy.evaluate(report(marked(art.copy(confidence = Confidence.B)))))
+            assertEquals(null, policy.evaluate(report(marked(art.copy(raw = art.raw + ("mountPoint" to "$point.bak"))))))
+        }
+        assertEquals(null, policy.evaluate(report(marked(known.copy(framework = "other")))))
+        assertEquals(null, policy.evaluate(report(marked(anonymous.copy(framework = "example")))))
+    }
+
+    @Test fun mountChecksCannotReplaceAnApprovedHybridTarget() {
+        val shape = overlay.copy(ruleId = "mount.devpts_shape", framework = null,
+            raw = mapOf("evidence" to "separate_devpts"))
+        val view = overlay.copy(ruleId = "mount.overlay_view")
+        for ((hit, key) in listOf(shape to "devptsShape", view to "overlayView")) {
+            val meta = c2.meta + mapOf("root.0" to hit.ruleId, key to "match")
+            val row = c2.copy(findings = listOf(hit), meta = meta)
+            val scan = report(row)
+            assertEquals(if (hit == shape) RiskType.R102 else RiskType.R104, RiskType.of(hit))
+            val root = requireNotNull(ReportPresenter.present(scan).rootCorrelation)
+            assertEquals(listOf(0), root.traces)
+            assertEquals(RootCorrelation.Level.SUSPECTED, root.level)
+            assertEquals(root, hybrid.evaluate(report(row.copy(status = CollectorResult.Status.DEGRADED))))
+            assertEquals(root, hybrid.evaluate(scan.copy(tier = ScanTier.L3)))
+            val combined = requireNotNull(hybrid.evaluate(report(c1, row, props)))
+            assertEquals(RootCorrelation.Level.SUSPECTED, combined.level)
+            assertTrue(combined.mount.isEmpty() && combined.concealment.isEmpty())
+            for (missing in listOf("root.0", key)) {
+                val noMark = report(row.copy(meta = meta - missing))
+                assertEquals(null, hybrid.evaluate(noMark))
+                assertEquals(scan.verdict, noMark.verdict)
+                assertEquals(ReportExporter.export(scan, nowMs = 42), ReportExporter.export(noMark, nowMs = 42))
+            }
+            assertEquals(null, hybrid.evaluate(report(row.copy(status = CollectorResult.Status.BLOCKED))))
+            assertEquals(null, hybrid.evaluate(report(row.copy(findings = listOf(hit.copy(confidence = Confidence.B))))))
+        }
+    }
+
+    @Test fun nativeMountPairIsOnlyOneTraceEvenWithHybridApproval() {
+        val native = overlay.copy(ruleId = "mount.native_pair", raw = mapOf(
+            "mountPoint" to "/work", "fstype" to "tmpfs", "source" to "Provider",
+        ))
+        val row = c2.copy(findings = listOf(native), meta = mapOf("root.0" to native.ruleId))
+        val scan = report(row)
+        val actual = requireNotNull(ReportPresenter.present(scan).rootCorrelation)
+        assertEquals(RootCorrelation.Level.SUSPECTED, actual.level)
+        assertEquals(listOf(0), actual.evidenceIndices)
+        assertTrue(actual.mount.isEmpty() && !actual.mountConfirmed)
+        assertEquals(RootCorrelation.Level.SUSPECTED, hybrid.evaluate(report(c1, row, props))?.level)
+        assertEquals(actual, hybrid.evaluate(scan.copy(tier = ScanTier.L3)))
+        assertEquals(null, hybrid.evaluate(scan.copy(tier = ScanTier.L1)))
+        assertEquals(null, hybrid.evaluate(report(row.copy(meta = emptyMap()))))
+        assertEquals(null, hybrid.evaluate(report(row.copy(findings = listOf(native.copy(confidence = Confidence.B))))))
+        assertEquals(null, hybrid.evaluate(report(row.copy(status = CollectorResult.Status.BLOCKED))))
+    }
+
+    @Test fun hybridPairAndIndependentPropertyApprovalAreSeparate() {
+        val blocked = kernel.copy(status = CollectorResult.Status.BLOCKED)
+        val raw = report(c2, props, c1, blocked)
+        val original = ReportPresenter.present(raw)
+        val preview = requireNotNull(original.rootCorrelation)
+        assertEquals(RootCorrelation.Level.SUSPECTED, preview.level)
+        assertEquals(listOf(0, 3), preview.mount)
+        assertTrue(!preview.mountConfirmed)
+        assertEquals(listOf(1), preview.traces)
+        val rootOnly = RootPolicy(emptyMap(), HybridMountApproval.ROOT_ONLY)
+        val confirmed = requireNotNull(rootOnly.evaluate(raw))
+        assertEquals(RootCorrelation.Level.CONFIRMED, confirmed.level)
+        assertTrue(confirmed.kernel.isEmpty() && confirmed.mountConfirmed)
+        assertTrue(confirmed.concealment.isEmpty())
+        val hidden = requireNotNull(hybrid.evaluate(raw))
+        assertEquals(RootCorrelation.Level.ROOT_AND_HIDE, hidden.level)
+        assertEquals(listOf(1, 2), hidden.concealment)
+        assertEquals(listOf(0, 1, 2, 3), hidden.evidenceIndices.sorted())
+        assertEquals(hidden, hybrid.evaluate(raw.copy(tier = ScanTier.L3)))
+        assertEquals(null, hybrid.evaluate(raw.copy(tier = ScanTier.L1)))
+        assertEquals(RootCorrelation.Level.CONFIRMED, hybrid.evaluate(report(c1, c2))?.level)
+        assertEquals(RootCorrelation.Level.CONFIRMED, hybrid.evaluate(report(c1, c2,
+            props.copy(status = CollectorResult.Status.BLOCKED)))?.level)
+        val wrongBoot = props.copy(findings = listOf(property, mismatch.copy(raw = emptyMap())))
+        assertEquals(RootCorrelation.Level.CONFIRMED, hybrid.evaluate(report(c1, c2, wrongBoot))?.level)
+        val magisk = property.copy(ruleId = "prop.magisk_version", framework = "magisk", raw = mapOf("key" to "ro.magisk.version"))
+        val otherProps = props.copy(findings = listOf(magisk, mismatch), meta = mapOf("root.0" to magisk.ruleId))
+        assertEquals(RootCorrelation.Level.CONFIRMED, hybrid.evaluate(report(c1, c2, otherProps))?.level)
+        val withoutMark = raw.copy(collectorResults = raw.collectorResults.map {
+            if (it.collector == C1_PATH) it.copy(meta = it.meta - "root.0") else it
+        })
+        assertEquals(original.copy(rootCorrelation = null), ReportPresenter.present(withoutMark).copy(rootCorrelation = null))
+        assertEquals(ReportExporter.export(raw, nowMs = 42), ReportExporter.export(withoutMark, nowMs = 42))
+    }
+
+    @Test fun hybridEvidenceCannotBorrowFromOtherRowsScansOrApprovals() {
+        assertEquals(null, hybrid.evaluate(report(c1)))
+        assertEquals(RootCorrelation.Level.SUSPECTED, hybrid.evaluate(report(c2, props))?.level)
+        for (bad in listOf(
+            c1.copy(status = CollectorResult.Status.BLOCKED),
+            c1.copy(meta = mapOf("root.1" to module.ruleId)),
+            c1.copy(findings = listOf(module.copy(framework = "other"))),
+            c1.copy(findings = listOf(module.copy(raw = mapOf("path" to "/sys/module/other")))),
+            c1.copy(findings = listOf(module.copy(confidence = Confidence.B))),
+        )) assertEquals(RootCorrelation.Level.SUSPECTED, hybrid.evaluate(report(bad, c2, props))?.level)
+        fun altered(key: String, value: String) = c2.copy(findings = listOf(overlay.copy(raw = overlay.raw + (key to value))))
+        val partial = altered("statfs", "unavailable").copy(meta = c2.meta + ("systemEtcStatfs" to "unavailable"))
+        val fallback = requireNotNull(hybrid.evaluate(report(c1, partial, props)))
+        assertEquals(RootCorrelation.Level.SUSPECTED, fallback.level)
+        assertTrue(fallback.mount.isEmpty() && fallback.concealment.isEmpty())
+        assertTrue(1 in fallback.traces)
+        for (bad in listOf(
+            altered("mountPoint", "/vendor/etc"), altered("source", "APatch-extra"),
+            altered("fstype", "tmpfs"), altered("statfs", "mismatch"),
+            c2.copy(meta = c2.meta - "root.0"),
+            c2.copy(meta = c2.meta + ("systemEtcStatfs" to "unavailable")),
+            c2.copy(findings = listOf(overlay.copy(framework = "other"))),
+            c2.copy(findings = listOf(overlay.copy(ruleId = "mount.overlay.123")), meta = c2.meta + ("root.0" to "mount.overlay.123")),
+            c2.copy(status = CollectorResult.Status.BLOCKED),
+        )) assertEquals(RootCorrelation.Level.SUSPECTED, hybrid.evaluate(report(c1, bad, props))?.level)
+        val both = report(c1, c2, kernel, props)
+        val bothApproved = RootPolicy(mapOf(token to emptySet()), HybridMountApproval.ROOT_AND_ZYGISK)
+        val result = requireNotNull(bothApproved.evaluate(both))
+        assertEquals(RootCorrelation.Level.ROOT_AND_HIDE, result.level)
+        assertEquals(listOf(2), result.kernel)
+        assertEquals(listOf(0, 1), result.mount)
+        assertEquals((0..4).toList(), result.evidenceIndices.sorted())
+        assertEquals(RootCorrelation.Level.CONFIRMED, RootPolicy(mapOf(token to emptySet())).evaluate(both)?.level)
+        assertEquals(RootCorrelation.Level.CONFIRMED, bothApproved.evaluate(report(kernel, props))?.level)
+        assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(report(kernel, c1, c2))?.level)
+        assertEquals(RootCorrelation.Level.SUSPECTED, hybrid.evaluate(report(c1, c1, c2, props))?.level)
+    }
+
+    @Test fun kernelDriverRequiresMatchingSuccessfulTranscript() {
+        val ksu = "behavior.ksu_supercall"
+        val proof = "$ksu:1:arm64-v8a:" + "c".repeat(64)
+        val policy = RootPolicy(mapOf(proof to emptySet()))
+        val finding = Finding(ksu, C8_BEHAVIOR, Confidence.B, ROOT_KERNEL, "ksu", "",
+            mapOf("fd" to "anon_inode:[ksu_driver]", "errno" to "0", "ret" to "0"))
+        val hit = kernel.copy(findings = listOf(finding), meta = mapOf("root.0" to proof, "ksuRet" to "ret=0;errno=0"))
+        assertEquals(RootCorrelation.Level.CONFIRMED, policy.evaluate(report(hit))?.level)
+        assertEquals(null, policy.evaluate(report(hit.copy(meta = hit.meta + ("ksuRet" to "ret=-1;errno=1")))))
+        assertEquals(null, policy.evaluate(report(hit.copy(findings = listOf(finding.copy(raw = finding.raw - "errno"))))))
+    }
+
+    @Test fun staticAndMountEvidenceNeverUpgradeByCountOrCoverage() {
+        val su = Finding("path.su.demo", C1_PATH, Confidence.C, ROOT_USERSPACE, null, "",
+            mapOf("path" to "/fixture/su"))
+        val files = CollectorResult(C1_PATH, CollectorResult.Status.OK, listOf(su))
+        val mount = Finding("mount.overlay.123", C2_MOUNT, Confidence.B, ROOT_USERSPACE, null, "",
+            mapOf("fstype" to "overlay", "upperdir" to "data_adb"))
+        val mounts = CollectorResult(C2_MOUNT, CollectorResult.Status.OK, listOf(mount, mount),
+            mapOf("root.1" to mount.ruleId))
+        assertEquals(listOf(1), admitted.evaluate(report(mounts))?.traces)
+        assertEquals(null, admitted.evaluate(report(mounts.copy(meta = emptyMap()))))
+        assertEquals(RootCorrelation.Level.SUSPECTED, admitted.evaluate(report(files))?.level)
+        assertEquals(RootCorrelation.Level.SUSPECTED, admitted.evaluate(report(files, mounts, props))?.level)
+        assertEquals(RootCorrelation.Level.SUSPECTED, admitted.evaluate(report(mounts,
+            kernel.copy(status = CollectorResult.Status.BLOCKED)))?.level)
+        // C2 supplies source only on an exact lookup in this scan's overlay provider map.
+        val named = mount.copy(confidence = Confidence.C, framework = "fixture",
+            raw = mapOf("fstype" to "overlay", "source" to "fixture-source"))
+        assertEquals(listOf(1), admitted.evaluate(report(mounts.copy(findings = listOf(named, named))))?.traces)
+        val registered = mounts.copy(findings = listOf(Finding("fs.susfs", C2_MOUNT, Confidence.B,
+            ROOT_KERNEL, "susfs", "", mapOf("fsName" to "susfs"))))
+        assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(report(registered, kernel))?.level)
+    }
+
+    @Test fun timeoutDropsTheCurrentKernelOnlyAndDoesNotReuseTheLastMatch() {
+        val release = java.util.concurrent.CountDownLatch(1)
+        val slow = object : Collector {
+            override val id = C8_BEHAVIOR
+            override fun collect(input: ScanInput): CollectorResult {
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return kernel
+            }
+        }
+        val mount = object : Collector {
+            override val id = C2_MOUNT
+            override fun collect(input: ScanInput): CollectorResult {
+                val hit = Finding("mount.overlay.1", id, Confidence.B, ROOT_USERSPACE, null, "",
+                    mapOf("fstype" to "overlay", "upperdir" to "data_adb"))
+                return CollectorResult(id, CollectorResult.Status.OK, listOf(hit), mapOf("root.0" to hit.ruleId))
+            }
+        }
+        val engine = DetectionEngine(listOf(mount, slow), RulesEngine(BundledRuleSet.ruleSet), collectorTimeoutMs = 500)
+        try {
+            assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(report(kernel))?.level)
+            val partial = engine.scan(ScanInput(ScanTier.L2, 35, 35, null, null))
+            assertEquals(com.detectany.core.engine.ScanCoverage.Reason.TIMEOUT,
+                partial.coverage.collectors.single { it.id == C8_BEHAVIOR }.reason)
+            release.countDown()
+            assertEquals(RootCorrelation.Level.SUSPECTED, admitted.evaluate(partial)?.level)
+            assertEquals(listOf(0), admitted.evaluate(partial)?.traces)
+        } finally {
+            release.countDown()
+            engine.shutdown()
+        }
+    }
+
+    @Test fun concurrentReportsNeverCombineEvidence() {
+        val a = report(kernel)
+        val b = report(props)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val runs = List(20) { i -> pool.submit<RootCorrelation.Level> {
+                requireNotNull(admitted.evaluate(if (i % 2 == 0) a else b)).level
+            } }
+            runs.forEachIndexed { i, future ->
+                assertEquals(if (i % 2 == 0) RootCorrelation.Level.CONFIRMED else RootCorrelation.Level.SUSPECTED,
+                    future.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun profileObservationIsDirectButCannotInfluenceScoreOrRuleBonuses() {
         val observed = UserEnvironment(UserEnvironment.Type.WORK, UserEnvironment.Basis.USER_FLAGS,
             false, true, true, 2, 1, false)
