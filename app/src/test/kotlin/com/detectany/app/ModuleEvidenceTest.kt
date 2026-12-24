@@ -25,6 +25,25 @@ class ModuleEvidenceTest {
         assertEquals("ROOT_KERNEL", group.category.name)
     }
 
+    @Test fun compilerMountLabelsDoNotAssumeAnInjection() {
+        for (rule in listOf("mount.art_compiler.example", "mount.art_data_override")) {
+            val view = ReportModel.FindingView(rule, "C2_MOUNT", "WEAK", "ROOT_USERSPACE", null, "", emptyMap())
+            assertEquals("ART compiler mount", view.evidenceTitle())
+        }
+    }
+
+    @Test fun nativePairDescribesOnlyTheMountSource() {
+        val pair = requireNotNull(BundledSignatureDb.toEntries().mountPair)
+        val view = ReportModel.FindingView("mount.native_pair", "C2_MOUNT", "WEAK", "ROOT_USERSPACE",
+            pair.framework, "", mapOf("source" to pair.source, "mountPoint" to pair.parentPoint, "fstype" to pair.parentType))
+        assertEquals("APatch mount source", view.evidenceTitle())
+        assertTrue(groupByThreat(listOf(view)).single().desc.contains("unconfirmed"))
+        assertEquals("APatch mount source", view.copy(ruleId = "mount.overlay_view").evidenceTitle())
+        assertEquals("Separate terminal filesystem", view.copy(
+            ruleId = "mount.devpts_shape", framework = null, raw = mapOf("evidence" to "separate_devpts"),
+        ).evidenceTitle())
+    }
+
     @Test fun overlaySourceIsOneWeakObservation() {
         val rows = MountInfoParser.parse(listOf(
             "1 0 0:40 / /system/etc rw - overlay APatch ro,lowerdir=/mnt/reqable-magisk/system/etc:/system/etc",

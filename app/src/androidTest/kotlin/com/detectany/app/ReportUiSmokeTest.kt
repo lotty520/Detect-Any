@@ -7,10 +7,22 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
-import com.detectany.app.ui.groupByThreat
-import com.detectany.app.ui.evidenceGroups
-import com.detectany.core.model.ScanTier
-import com.detectany.core.model.UserEnvironment
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
+import com.detectany.app.ui.*
+import com.detectany.app.ui.theme.DetectAnyTheme
+import com.detectany.core.model.*
+import com.detectany.core.model.CollectorId.*
+import com.detectany.core.model.Finding.Category.*
+import com.detectany.data.signature.BundledSignatureDb
+import com.detectany.feature.report.RootCorrelation
 import com.detectany.feature.report.ReportExporter
 import com.detectany.feature.report.ReportPresenter
 import org.json.JSONObject
@@ -26,6 +38,130 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class ReportUiSmokeTest {
+
+    @Test fun rootEvidenceAcrossScansAndLanguages() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(inst)
+        device.wakeUp()
+        val fixture = ScanCoverageDeviceTest()
+        val kernel = Finding("behavior.apatch_supercall", C8_BEHAVIOR, Confidence.B, ROOT_KERNEL, "apatch", "fixture")
+        val keyName = "ro.zygisk.denylists"
+        val residual = Finding("prop.zygisk_denylists", C3_PROPERTY, Confidence.B, ROOT_USERSPACE,
+            "zygisknext", "$keyName=private-value", mapOf("key" to keyName, "valueHash" to "42"))
+        val lie = Finding("prop.verified_boot_lie", C3_PROPERTY, Confidence.A, ANTI_DETECT_PRESENT, null, "")
+        val entry = BundledSignatureDb.toEntries().paths.first { it.id.startsWith("path.su.") }
+        val trace = Finding(entry.id, C1_PATH, Confidence.C, ROOT_USERSPACE, null, "", mapOf("path" to entry.path))
+        val raw = fixture.replay(extra = listOf(kernel, residual, lie), blocked = setOf(C4_ENDPOINT))
+        val base = ReportPresenter.present(raw)
+        fun index(finding: Finding) = raw.findings.indexOf(finding).also { require(it >= 0) }
+        // Exercise presentation independently of the production admission list.
+        val hidden = base.copy(rootCorrelation = RootCorrelation(RootCorrelation.Level.ROOT_AND_HIDE,
+            listOf(index(kernel)), listOf(index(residual), index(lie)), emptyList()))
+        assertTrue(keyName !in hidden.findings[index(residual)].toString())
+        assertTrue("private-value" !in hidden.findings[index(residual)].detail)
+        val confirmed = ReportPresenter.present(fixture.replay(extra = listOf(kernel))).copy(
+            rootCorrelation = RootCorrelation(RootCorrelation.Level.CONFIRMED, listOf(0), emptyList(), emptyList()))
+        assertTrue(!confirmed.conclusive)
+        val module = Finding("path.hybridmount.module_dir", C1_PATH, Confidence.C, ROOT_KERNEL,
+            "hybridmount", "fixture")
+        val mount = Finding("mount.overlay.2084404003", C2_MOUNT, Confidence.C, ROOT_USERSPACE,
+            "apatch", "fixture", mapOf("source" to "APatch", "statfs" to "match"))
+        val paired = ReportPresenter.present(fixture.replay(extra = listOf(module, mount, residual, lie)))
+        val pair = RootCorrelation(RootCorrelation.Level.CONFIRMED, emptyList(), emptyList(), listOf(2),
+            mount = listOf(0, 1), mountConfirmed = true)
+        val suspected = fixture.replay(extra = listOf(trace, lie))
+        assertTrue(suspected.verdict.conclusive)
+        val none = ReportPresenter.present(fixture.replay(extra = listOf(lie)))
+        assertNull(none.rootCorrelation)
+        var succeed = true
+        val controller = ScanController({ check(succeed); suspected }, { 24 }, { it })
+        fun scan() {
+            val done = java.util.concurrent.CountDownLatch(1)
+            controller.runScan(ScanTier.L2) { done.countDown() }
+            assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        scan()
+        val preview = mutableStateOf<com.detectany.feature.report.ReportModel?>(hidden)
+        val language = mutableStateOf(AppLanguage.ENGLISH)
+        fun visible(label: String) = assertTrue(label, device.wait(Until.hasObject(By.textContains(label)), 6000))
+        fun tap(label: String) {
+            checkNotNull(device.wait(Until.findObject(By.text(label)), 6000)) { label }.click()
+            device.waitForIdle(1000)
+        }
+        fun gone(label: String) = assertTrue(label, device.wait(Until.gone(By.textContains(label)), 5000))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    WithLanguage(language.value) {
+                        DetectAnyTheme(darkTheme = false) {
+                            val narrow = language.value == AppLanguage.SIMPLIFIED_CHINESE
+                            val density = LocalDensity.current
+                            CompositionLocalProvider(LocalDensity provides if (narrow) Density(density.density, 1.4f) else density) {
+                                Box(Modifier.systemBarsPadding().widthIn(max = if (narrow) 320.dp else 480.dp)) {
+                                    val model = preview.value
+                                    if (model == null) EvidenceScreen(controller)
+                                    else key(model) { EvidenceList(model, null) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            visible("Scan incomplete")
+            visible("ROOT & Hide")
+            visible("Kernel evidence")
+            visible("Concealment indicators")
+            tap("Filter")
+            tap("Strong 1")
+            gone("ROOT & Hide")
+            tap("Strong")
+            tap("All 3")
+            visible("ROOT & Hide")
+            tap("APatch kernel interface")
+            visible(kernel.ruleId)
+            scenario.onActivity { preview.value = confirmed }
+            visible("Confirmed ROOT")
+            gone(kernel.ruleId)
+            gone("Concealment indicators")
+            scenario.onActivity { preview.value = paired.copy(rootCorrelation = pair) }
+            visible("Mount and module evidence")
+            visible("Hybrid Mount kernel module directory")
+            gone("Kernel evidence")
+            tap("APatch mount source")
+            visible(mount.ruleId)
+            scenario.onActivity {
+                preview.value = paired.copy(rootCorrelation = pair.copy(level = RootCorrelation.Level.ROOT_AND_HIDE,
+                    concealment = listOf(2, 3), traces = emptyList()))
+            }
+            gone(mount.ruleId)
+            visible("ROOT & Hide")
+            visible("Concealment indicators")
+            scenario.onActivity {
+                preview.value = paired.copy(rootCorrelation = pair.copy(level = RootCorrelation.Level.SUSPECTED,
+                    mountConfirmed = false))
+            }
+            visible("Mount and module traces")
+            visible("Suspected ROOT")
+            gone("Concealment indicators")
+            scenario.onActivity { preview.value = none }
+            visible("Filter")
+            gone("Confirmed ROOT")
+            scenario.onActivity { preview.value = null }
+            visible("Suspected ROOT")
+            val config = android.content.res.Configuration(inst.targetContext.resources.configuration)
+            config.setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
+            val cn = inst.targetContext.createConfigurationContext(config)
+            scenario.onActivity { language.value = AppLanguage.SIMPLIFIED_CHINESE }
+            visible(cn.getString(R.string.root_suspected))
+            visible(cn.getString(R.string.root_trace_evidence))
+            scenario.onActivity { language.value = AppLanguage.ENGLISH }
+            visible("Suspected ROOT")
+            succeed = false
+            scan()
+            visible("Scan failed")
+            gone("Suspected ROOT")
+        }
+    }
 
     @Test
     fun activityLaunchesAndScreenshotCaptured() {

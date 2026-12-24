@@ -369,6 +369,8 @@
     <string name="title_mem_known_path">库路径匹配</string>
     <string name="title_mem_fd_data_adb">模块文件描述符</string>
     <string name="title_mem_libart_cow">ART 私有页面副本</string>
+    <string name="title_art_compiler_mount">ART 编译器挂载</string>
+    <string name="title_devpts_shape">独立终端文件系统</string>
     <string name="title_mount_debug_ramdisk">调试内存盘挂载</string>
     <string name="title_mount_source_magisk">Magisk 挂载来源</string>
     <string name="title_mount_system_ca_tmpfs">系统证书目录挂载</string>
@@ -393,4 +395,18 @@
     <string name="obs_http_proxy_on_vpn">VPN 使用 HTTP 代理</string>
     <string name="obs_automatic_proxy_pac_on_vpn">VPN 使用自动代理（PAC）</string>
     <string name="obs_proxy_configured_on_vpn">VPN 已配置代理</string>
+    <string name="root_hidden">ROOT &amp; Hide</string>
+    <string name="root_confirmed">明确 ROOT</string>
+    <string name="root_suspected">疑似 ROOT</string>
+    <string name="root_hidden_detail">已确认 ROOT，发现独立隐藏迹象。</string>
+    <string name="root_confirmed_detail">已核准的内核行为确认设备存在 ROOT。当前应用是否获授权仍未知。</string>
+    <string name="root_suspected_detail">发现 ROOT 线索，尚未满足确认条件。</string>
+    <string name="root_mount_confirmed_detail">已核准的挂载与内核模块组合确认设备存在 ROOT。当前应用是否获授权仍未知。</string>
+    <string name="title_hybrid_module">Hybrid Mount 内核模块目录</string>
+    <string name="root_mount_confirmed">挂载与模块依据</string>
+    <string name="root_mount_traces">挂载与模块线索</string>
+    <string name="root_score_note">整机定性综合所有风险，ROOT 专项结论不额外计分。</string>
+    <string name="root_kernel_evidence">内核依据</string>
+    <string name="root_hide_evidence">隐藏迹象</string>
+    <string name="root_trace_evidence">ROOT 线索</string>
 </resources>

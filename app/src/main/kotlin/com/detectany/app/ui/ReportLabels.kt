@@ -213,6 +213,7 @@ internal fun Context.observationValue(label: String, value: String): String = wh
 internal fun ReportModel.FindingView.displayTitle(): String {
     val context = LocalContext.current
     when (ruleId) {
+        "path.hybridmount.module_dir" -> return context.getString(R.string.title_hybrid_module)
         "prop.verified_boot_lie" -> return context.getString(R.string.title_prop_verified_boot_lie)
         "prop.zygisk_denylists" -> return context.getString(R.string.title_prop_zygisk_denylists)
         "prop.debuggable" -> return context.getString(R.string.title_prop_debuggable)
@@ -234,6 +235,7 @@ internal fun ReportModel.FindingView.displayTitle(): String {
         "mem.libart_cow" -> return context.getString(R.string.title_mem_libart_cow)
         "mount.debug_ramdisk" -> return context.getString(R.string.title_mount_debug_ramdisk)
         "mount.source_magisk" -> return context.getString(R.string.title_mount_source_magisk)
+        "mount.devpts_shape" -> return context.getString(R.string.title_devpts_shape)
         "mount.system_ca_tmpfs" -> return context.getString(R.string.title_mount_system_ca_tmpfs)
         "behavior.apatch_supercall" -> return context.getString(R.string.title_behavior_apatch_supercall)
         "behavior.ksu_supercall" -> return context.getString(R.string.title_behavior_ksu_supercall)
@@ -253,7 +255,9 @@ internal fun ReportModel.FindingView.displayTitle(): String {
     return when {
         ruleId.startsWith("automation.") && raw["serviceRef"] != null ->
             context.getString(R.string.service_number, raw.getValue("serviceRef"))
-        ruleId.startsWith("mount.overlay.") && raw["source"] != null ->
+        ruleId.startsWith("mount.art_compiler.") || ruleId == "mount.art_data_override" ->
+            context.getString(R.string.title_art_compiler_mount)
+        hasMountSource ->
             context.getString(R.string.mount_source, raw.getValue("source"))
         title == ruleId.substringAfterLast('.') -> title
         else -> context.observation(title)

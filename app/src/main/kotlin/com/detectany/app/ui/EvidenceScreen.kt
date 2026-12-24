@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.detectany.app.R
 import com.detectany.core.model.CollectorId
 import com.detectany.feature.report.ReportModel
+import com.detectany.feature.report.RootCorrelation
 
 @Composable
 fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
@@ -41,7 +42,7 @@ fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
 }
 
 @Composable
-private fun EvidenceList(model: ReportModel, focus: String?) {
+internal fun EvidenceList(model: ReportModel, focus: String?) {
     val context = LocalContext.current
     var filter by remember { mutableStateOf<String?>(null) }
     var expanded by remember(filter) { mutableStateOf(focus) }
@@ -68,6 +69,12 @@ private fun EvidenceList(model: ReportModel, focus: String?) {
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     GradeFilter(model, filter) { filter = it }
                 }
+            }
+        }
+        val root = model.rootCorrelation
+        if (filter == null && root != null) item {
+            RootSummary(model, root, risks) { group, finding ->
+                detail = group to finding
             }
         }
         if (groups.isEmpty() && filter != null) item {
@@ -159,6 +166,55 @@ private fun EvidenceList(model: ReportModel, focus: String?) {
         item { Spacer(Modifier.height(12.dp)) }
     }
     detail?.let { (group, finding) -> FindingDetails(group, finding) { detail = null } }
+}
+
+@Composable
+private fun RootSummary(
+    model: ReportModel,
+    root: RootCorrelation,
+    groups: List<ThreatGroup>,
+    inspect: (ThreatGroup, ReportModel.FindingView) -> Unit,
+) {
+    val (title, explanation) = when (root.level) {
+        RootCorrelation.Level.ROOT_AND_HIDE -> R.string.root_hidden to R.string.root_hidden_detail
+        RootCorrelation.Level.CONFIRMED -> R.string.root_confirmed to
+            if (root.kernel.isEmpty()) R.string.root_mount_confirmed_detail else R.string.root_confirmed_detail
+        RootCorrelation.Level.SUSPECTED -> R.string.root_suspected to R.string.root_suspected_detail
+    }
+    val byIndex = remember(model, groups) {
+        val byType = groups.associateBy { it.key }
+        buildMap {
+            for (type in model.riskTypes) {
+                val group = byType[type.code] ?: continue
+                type.evidenceIndices.forEach { put(it, group) }
+            }
+        }
+    }
+    Panel(Modifier.padding(bottom = 12.dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(explanation), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.root_score_note), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        for ((label, indices) in listOf(R.string.root_kernel_evidence to root.kernel,
+            (if (root.mountConfirmed) R.string.root_mount_confirmed else R.string.root_mount_traces) to root.mount,
+            R.string.root_hide_evidence to root.concealment, R.string.root_trace_evidence to root.traces)) {
+            if (indices.isEmpty()) continue
+            Text(stringResource(label), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            for (index in indices) {
+                val group = byIndex[index] ?: continue
+                val finding = model.findings[index]
+                Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { inspect(group, finding) }
+                    .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(finding.displayTitle(), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    ForwardIcon()
+                }
+            }
+        }
+    }
 }
 
 private fun rowShape(first: Boolean, last: Boolean): RoundedCornerShape {

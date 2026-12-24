@@ -41,7 +41,7 @@ class ScanCoverageDeviceTest {
     private val inst = InstrumentationRegistry.getInstrumentation()
     private val device = UiDevice.getInstance(inst)
 
-    private fun replay(
+    internal fun replay(
         blocked: Set<CollectorId> = emptySet(),
         timeout: Set<CollectorId> = emptySet(),
         limited: Boolean = false,

@@ -2,6 +2,18 @@
 
 Each collector inspects one part of the device environment. The engine runs the selected collectors in parallel, evaluates rules and builds a report with findings, scores and coverage.
 
+## Root assessment
+
+In **Threats**, L2 and L3 show at most one root assessment. Tap a supporting item to inspect the original evidence. Clear the strength filter to restore the full assessment. Switching languages keeps the same evidence.
+
+- **Suspected ROOT** identifies specific traces, such as a configured executable file or an exact framework property. A permission denial alone cannot establish root.
+- **Confirmed ROOT** requires either an approved kernel response or an approved combination of mount and module evidence from the same scan. Neither establishes that this app has root privileges.
+- **ROOT & Hide** requires confirmed root plus independent evidence of concealment. It does not identify a particular hiding tool.
+
+One mount check pairs an exact APatch overlay on `/system/etc` with a visible Hybrid Mount module directory. A filesystem type check must corroborate that same overlay. Tap the mount for its type check and the module for its directory evidence. These traces can appear together under **Suspected ROOT** while validation is pending. A missing `su` file is insufficient to infer concealment.
+
+Only the suspected tier is enabled today. The two higher tiers require validation with real devices and controls. No assessment means there was insufficient evidence or the check was outside the scan tier. The overall verdict considers all risks and can differ from the root assessment. This explanation adds no points and is available only in the app. JSON exports retain the underlying findings.
+
 ## Collector catalog
 
 L1 Quick runs C1 and C3. L2 Full runs C1 through C12. L3 Deep adds C13. Individual checks depend on the Android version, hardware and permissions.
@@ -9,7 +21,7 @@ L1 Quick runs C1 and C3. L2 Full runs C1 through C12. L3 Deep adds C13. Individu
 | ID | Area | Examples of observations |
 | --- | --- | --- |
 | C1 | Filesystem | Known paths and inconsistent file access results |
-| C2 | Mounts and system CAs | Overlay mounts, backing directories and matching system certificate authorities |
+| C2 | Mounts and system CAs | Overlay and ART compiler mounts, backing directories and matching system certificate authorities |
 | C3 | Properties | Boot state, build fields and framework properties |
 | C4 | Endpoints | Visible local sockets associated with known tools |
 | C5 | Applications | Visible package signatures and APK contents when configured locally |
@@ -26,7 +38,15 @@ C1 counts scheduled paths as present, absent or inaccessible. Open **Capabilitie
 
 At L2 and L3, C1 reports a visible Hybrid Mount kernel module directory as weak evidence. That directory alone cannot identify the host framework or the active mount mode.
 
+C2 can also identify a configured parent and child mount without Hybrid Mount. The bundled profile matches an `APatch` tmpfs at `/debug_ramdisk` and a directly attached `APatch` devpts at `/debug_ramdisk/pts` in the same snapshot. The pair contributes one weak finding to **Suspected ROOT**. A directory alone, a partial match or a second mount at either location is insufficient.
+
+With signature database v26, C2 can also check for a separate terminal filesystem under the debug ramdisk. It compares filesystem types and device metadata with the system terminal directory. This observation alone cannot identify the provider. If the system overlay entry is missing from a stable mount table, C2 can compare the configured source in mount statistics against the filesystem type and the mounts used by open files. Each check can supply one weak trace when its original evidence is absent. Neither check can confirm ROOT or concealment, and corroborating a reported mount adds no points.
+
 C2 matches the exact `APatch` source label on an overlay mount. A module directory name containing `magisk` cannot establish Magisk attribution. For an overlay at `/system/etc`, the `statfs` field shows whether the filesystem type agrees with the mount table (`match`, `mismatch` or `unavailable`). This check adds no extra points. A mount label alone cannot establish kernel interface access.
+
+C2 also checks whether a single Android Runtime (ART) compiler is mounted from a module on the data partition. The active and versioned ART component must agree on the original filesystem, and only the active compiler path may have that extra mount. An updated system package under `/data/apex` alone is insufficient. When the module is known, the root assessment links to the original finding. Otherwise one weak observation is shown without a module name. Neither case establishes injection into this app.
+
+An L3 software attestation chain claiming hardware protection remains a separate attestation anomaly. It cannot elevate an ART mount to **Confirmed ROOT** or **ROOT & Hide**.
 
 C2 excludes six verified read-only vendor overlay layouts from R104. The mount point, root, source, flags and ordered lower directories must match the observed layout. The entries still count toward total mounts. An extra layer, a writable mount or a recognized provider keeps the original evidence checks. The exception is independent of the device brand and model.
 

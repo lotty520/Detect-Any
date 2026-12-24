@@ -17,6 +17,7 @@ import com.detectany.core.nativeplatform.SyscallJni
 import com.detectany.data.signature.BundledSignatureDb
 import com.detectany.feature.report.ReportExporter
 import com.detectany.feature.report.ReportPresenter
+import com.detectany.feature.report.RootCorrelation
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -46,6 +47,31 @@ class HybridMountReviewTest {
         null -> "none"
         "magisk", "apatch" -> framework
         else -> "other"
+    }
+
+    /** Separate, unscored controls for the bundled configuration. Never execute a target. */
+    @Test
+    fun compareConfiguredPaths() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("hybridReview") == "1")
+        assertEquals(inst.targetContext.applicationInfo.uid, Process.myUid())
+        assertTrue(Process.myUid() != 0)
+        val entries = BundledSignatureDb.toEntries().paths.filter { it.id.startsWith("path.su.") }
+        fun observe(label: String, path: String) {
+            val file = File(path)
+            val svc = JniSyscallBackend.statSvc(path)
+            val libc = JniSyscallBackend.statLibc(path)
+            emit("path=$label svc=${stat(svc)} libc=${stat(libc)} " +
+                "javaExists=${file.exists()} javaExecutable=${file.canExecute()}")
+        }
+        emit("bundled=${BundledSignatureDb.db.version} configured=${entries.size}")
+        observe("shellControl", "/system/bin/sh")
+        observe("toolControl", "/system/bin/toybox")
+        observe("missingControl", "/system/bin/detectany_missing_control")
+        entries.forEachIndexed { index, entry ->
+            // Emit only the ordinal for nonstandard IDs, never the path or a private label.
+            val label = entry.id.takeIf { it.matches(Regex("path[.]su[.][a-z0-9_]{1,40}")) } ?: "entry$index"
+            observe(label, entry.path)
+        }
     }
 
     @Test
@@ -87,8 +113,10 @@ class HybridMountReviewTest {
             emit("$label exists=${File(path).exists()} libc=$libc svc=$svc")
         }
 
-        // Consume one ordinary L2. Never repeat a behavior call to obtain a diagnostic.
-        val report = ScanOrchestrator(context).scan(ScanTier.L2)
+        // Inspect a single scan. Never repeat a behavior call to obtain a diagnostic.
+        val args = InstrumentationRegistry.getArguments()
+        val tier = if (args.getString("deepReview") == "1") ScanTier.L3 else ScanTier.L2
+        val report = ScanOrchestrator(context).scan(tier)
         val results = report.collectorResults
         fun row(id: CollectorId) = results.single { it.collector == id }.also {
             assertEquals(CollectorResult.Status.OK, it.status)
@@ -97,15 +125,129 @@ class HybridMountReviewTest {
         val c6 = row(CollectorId.C6_MEMORY_MAP)
         val c8 = row(CollectorId.C8_BEHAVIOR)
         val rule = "mount.overlay.${target.hashCode().toUInt()}"
+        // Attribute only evidence referenced by this single L2. Keep paths and property values local.
+        val model = ReportPresenter.present(report)
+        val root = model.rootCorrelation
+        val refs = root?.evidenceIndices.orEmpty()
+        val findings = report.findings
+        val labels = refs.map { index ->
+            val finding = findings[index]
+            assertEquals(finding.ruleId, model.findings[index].ruleId)
+            when (finding.ruleId) {
+                rule -> "targetOverlay"
+                "mount.native_pair" -> "nativePair"
+                "mount.devpts_shape" -> "devptsShape"
+                "mount.overlay_view" -> "overlayView"
+                "path.hybridmount.module_dir" -> "moduleDir"
+                "fs.susfs" -> "registeredFs"
+                "prop.zygisk_denylists" -> "denylistProperty"
+                "prop.magisk_version" -> "versionProperty"
+                "prop.verified_boot_lie" -> "bootMismatch"
+                "behavior.ksu_supercall", "behavior.apatch_supercall" -> "kernel"
+                else -> when {
+                    finding.ruleId.startsWith("path.su.") -> "suFile"
+                    finding.ruleId.startsWith("mount.art_compiler.") -> "artKnown"
+                    finding.ruleId == "mount.art_data_override" -> "artAnonymous"
+                    else -> "other"
+                }
+            } + "-${finding.confidence}"
+        }
+        fun count(id: CollectorId, ruleId: String) = findings.count { it.collector == id && it.ruleId == ruleId }
+        val pair = root?.mount.orEmpty()
+        assertEquals(refs.size, refs.distinct().size)
+        val artFindings = findings.indices.filter { index ->
+            val f = findings[index]
+            f.collector == CollectorId.C2_MOUNT &&
+                (f.ruleId.startsWith("mount.art_compiler.") || f.ruleId == "mount.art_data_override")
+        }
+        val artRefs = refs.filter { it in artFindings }
+        val claims = count(CollectorId.C13_ATTESTATION, "attest.software_root_hardware_claim")
+        emit("artRefs=${artRefs.size} softwareClaims=$claims hiddenRefs=${root?.concealment.orEmpty().size}")
+        emit("artFindings=${artFindings.size}")
+        assertTrue(refs.none { findings[it].collector == CollectorId.C13_ATTESTATION })
+        if (tier == ScanTier.L2) assertEquals(0, claims)
+        args.getString("expectArt")?.let { expected ->
+            assertEquals(expected.toInt(), artFindings.size)
+            assertEquals(artFindings, artRefs.sorted())
+            val exported = JSONObject(ReportExporter.export(report)).getJSONArray("findings")
+            for (index in artFindings) {
+                val hit = findings[index]
+                assertTrue(index in requireNotNull(root).traces)
+                assertEquals("C", hit.confidence.name)
+                assertEquals(1, count(CollectorId.C2_MOUNT, hit.ruleId))
+                val raw = (0 until exported.length()).map { exported.getJSONObject(it) }
+                    .single { it.getString("ruleId") == hit.ruleId }.getJSONObject("raw")
+                val keys = if (hit.ruleId == "mount.art_data_override") setOf("mountPoint", "evidence")
+                    else setOf("mountPoint", "evidence", "pathSignature")
+                assertEquals(keys, raw.keys().asSequence().toSet())
+                keys.forEach { key -> assertEquals(hit.raw[key], raw.getString(key)) }
+                emit("artExport=verified")
+            }
+        }
+        val nativeRule = "mount.native_pair"
+        val devpts = c2.meta["devptsShape"] == "match"
+        val overlayView = c2.meta["overlayView"] == "match"
+        val stats = c2.meta["nativeStats"] == "match"
+        val shapeCount = count(CollectorId.C2_MOUNT, "mount.devpts_shape")
+        val viewCount = count(CollectorId.C2_MOUNT, "mount.overlay_view")
+        emit("devpts=$devpts nativeStats=$stats overlayView=$overlayView shapeCount=$shapeCount viewCount=$viewCount")
+        args.getString("expectMountChecks")?.let { profile ->
+            assertTrue(profile in setOf("native", "overlay", "none"))
+            assertEquals(profile == "native", devpts)
+            assertEquals(profile == "native", stats)
+            assertEquals(profile == "overlay", overlayView)
+            assertEquals(0, shapeCount)
+            assertEquals(0, viewCount)
+        }
+        val nativeCount = count(CollectorId.C2_MOUNT, nativeRule)
+        emit("tier=$tier nativePair=$nativeCount score=${report.verdict.riskScore} conclusive=${report.verdict.conclusive}")
+        args.getString("expectNativePair")?.let { expected ->
+            assertEquals(expected.toInt(), nativeCount)
+            if (nativeCount == 1) {
+                val config = requireNotNull(BundledSignatureDb.db.mountPair)
+                val parent = entries.single { it.mountPoint == config.parentPoint }
+                val child = entries.single { it.mountPoint == config.childPoint }
+                assertEquals(parent.mountId, child.parentId)
+                assertEquals(config.source, parent.source)
+                assertEquals(config.source, child.source)
+                assertEquals(config.parentType, parent.fstype)
+                assertEquals(config.childType, child.fstype)
+                assertEquals(1, labels.count { it == "nativePair-C" })
+                val index = findings.indexOfFirst { it.ruleId == nativeRule }
+                assertTrue(index in requireNotNull(root).traces)
+                assertEquals(config.framework, findings[index].framework)
+                val exported = JSONObject(ReportExporter.export(report)).getJSONArray("findings")
+                val hit = (0 until exported.length()).map { exported.getJSONObject(it) }
+                    .single { it.getString("ruleId") == nativeRule }
+                assertEquals("C", hit.getString("confidence"))
+                assertEquals(config.source, hit.getJSONObject("raw").getString("source"))
+                assertEquals(3, hit.getJSONObject("raw").length())
+                emit("nativePair=verified export=verified")
+            }
+        }
+        emit("mountPair=${pair.size} admitted=${root?.mountConfirmed}")
+        emit("root=${root?.level} refs=${labels.joinToString(",")} coverage=${report.coverage.state} " +
+            "module=${count(CollectorId.C1_PATH, "path.hybridmount.module_dir")} " +
+            "bootMismatch=${count(CollectorId.C3_PROPERTY, "prop.verified_boot_lie")} " +
+            "kernelMarks=${c8.meta.keys.count { it.startsWith("root.") }}")
         val hits = c2.findings.filter { it.ruleId == rule && it.raw["mountPoint"] == target }
         emit("targets=${hits.size} c6=${c6.findings.size} c8=${c8.findings.size}")
         // Require the independently confirmed Pixel fixture only when explicitly requested.
-        if (InstrumentationRegistry.getArguments().getString("expectHybrid") == "1") {
+        if (args.getString("expectHybrid") == "1") {
+            // Only the explicitly selected Pixel 8 fixture has this attestation baseline.
+            if (args.getString("expectArt") == "1") {
+                assertEquals(if (tier == ScanTier.L3) 1 else 0, claims)
+                assertEquals(RootCorrelation.Level.SUSPECTED, requireNotNull(root).level)
+                assertTrue(root.concealment.isEmpty())
+                assertTrue(!root.mountConfirmed)
+                assertEquals("mount.art_compiler.lsposed", findings[artRefs.single()].ruleId)
+            }
+            assertEquals(setOf("path.hybridmount.module_dir", rule), pair.map { findings[it].ruleId }.toSet())
             assertEquals(1, named.size)
             assertEquals(1, backing)
             assertEquals(1, corroborating)
             assertEquals("match", c2.meta["systemEtcStatfs"])
-            val groups = groupByThreat(ReportPresenter.present(report).findings)
+            val groups = groupByThreat(model.findings)
             val json = JSONObject(ReportExporter.export(report)).getJSONArray("findings")
             val exported = (0 until json.length()).map { json.getJSONObject(it) }
             fun checkEvidence(key: String, id: String): JSONObject {

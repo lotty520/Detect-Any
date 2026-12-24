@@ -11,11 +11,16 @@ import com.detectany.feature.report.ReportModel
  * identity.
  */
 
+internal val ReportModel.FindingView.hasMountSource: Boolean
+    get() = (ruleId == "mount.native_pair" || ruleId == "mount.overlay_view" ||
+        ruleId.startsWith("mount.overlay.")) && raw["source"] != null
+
 internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
     "hosting.droidplugin" -> "Suspected DroidPlugin hosting"
     "overlay.touch_obscured" -> "Obscured touch events"
     "input.accessibility_ratio" -> "Accessibility event ratio"
     "path.hybridmount.module_dir" -> "Kernel module directory"
+    "mount.devpts_shape" -> "Separate terminal filesystem"
     "network.vpn_active" -> "VPN active"
     "network.vpn_owner" -> "Always-on VPN configured"
     "network.global_proxy_set" -> "Global proxy configured"
@@ -39,7 +44,8 @@ internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
         }
     }
     else -> when {
-        ruleId.startsWith("mount.overlay.") && raw["source"] != null -> "${raw["source"]} mount source"
+        ruleId.startsWith("mount.art_compiler.") || ruleId == "mount.art_data_override" -> "ART compiler mount"
+        hasMountSource -> "${raw["source"]} mount source"
         ruleId.startsWith("automation.") && raw["serviceRef"] != null ->
             "Service ${raw.getValue("serviceRef")}"
         else -> ruleId.substringAfterLast('.')
@@ -142,7 +148,7 @@ private fun evidenceMeta(key: String, findings: List<ReportModel.FindingView>): 
     }
     val meta = THREATS[key] ?: return null
     return when {
-        key == "apatch" && findings.any { it.ruleId.startsWith("mount.overlay.") && it.raw["source"] != null } &&
+        key == "apatch" && findings.any { it.hasMountSource } &&
             findings.none { it.ruleId == "behavior.apatch_supercall" } ->
             meta.copy(desc = "APatch mount source observed. Kernel interface access is unconfirmed.")
         key == "lsposed" && findings.any { it.ruleId == "mount.art_compiler.lsposed" } ->

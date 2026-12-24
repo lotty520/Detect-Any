@@ -374,6 +374,8 @@
     <string name="title_mem_known_path">Library path match</string>
     <string name="title_mem_fd_data_adb">Module file descriptor</string>
     <string name="title_mem_libart_cow">ART private page copy</string>
+    <string name="title_art_compiler_mount">ART compiler mount</string>
+    <string name="title_devpts_shape">Separate terminal filesystem</string>
     <string name="title_mount_debug_ramdisk">Debug ramdisk mount</string>
     <string name="title_mount_source_magisk">Magisk mount source</string>
     <string name="title_mount_system_ca_tmpfs">System CA directory mount</string>
@@ -398,4 +400,18 @@
     <string name="obs_http_proxy_on_vpn">HTTP proxy on VPN</string>
     <string name="obs_automatic_proxy_pac_on_vpn">Automatic proxy (PAC) on VPN</string>
     <string name="obs_proxy_configured_on_vpn">Proxy configured on VPN</string>
+    <string name="root_hidden">ROOT &amp; Hide</string>
+    <string name="root_confirmed">Confirmed ROOT</string>
+    <string name="root_suspected">Suspected ROOT</string>
+    <string name="root_hidden_detail">Root confirmed. Independent evidence suggests concealment.</string>
+    <string name="root_confirmed_detail">A verified kernel response confirms root on this device. App authorization is unknown.</string>
+    <string name="root_suspected_detail">Root traces were found. They are insufficient to confirm root.</string>
+    <string name="root_mount_confirmed_detail">A verified combination of mount and kernel module evidence confirms root. App authorization is unknown.</string>
+    <string name="title_hybrid_module">Hybrid Mount kernel module directory</string>
+    <string name="root_mount_confirmed">Mount and module evidence</string>
+    <string name="root_mount_traces">Mount and module traces</string>
+    <string name="root_score_note">The overall verdict uses all risks. This assessment adds no points.</string>
+    <string name="root_kernel_evidence">Kernel evidence</string>
+    <string name="root_hide_evidence">Concealment indicators</string>
+    <string name="root_trace_evidence">Root traces</string>
 </resources>

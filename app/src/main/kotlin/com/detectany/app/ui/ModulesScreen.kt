@@ -165,7 +165,7 @@ private fun DomainCard(domain: CapabilityDomain, rows: List<ScanCoverage.Row>, m
                         )
                     } else if (r.collector != com.detectany.core.model.CollectorId.C12_SCREEN_SHARE &&
                         r.collector != com.detectany.core.model.CollectorId.C11_BEHAVIORAL) r.meta.filterKeys {
-                        it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") &&
+                        it !in setOf("elapsedMs", "error") && !it.startsWith("apd.") && !it.startsWith("root.") &&
                             !it.startsWith("user.") && !it.startsWith("av.") && !it.startsWith("ri.") && !it.startsWith("cs.")
                     }.entries.take(3).forEach { (k, v) ->
                         val humanKey = when (k) {
