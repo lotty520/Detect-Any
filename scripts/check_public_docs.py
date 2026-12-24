@@ -17,6 +17,10 @@ HAN = re.compile(
     r"\U00020000-\U0002fa1f\U00030000-\U0003347f]"
 )
 SIMPLIFIED_CHINESE = "app/src/main/res/values-b+zh+Hans/strings.xml"
+CHINESE_DOCS = {
+    "README.md": "README.zh-CN.md",
+    "site/detection.md": "site/detection.zh-CN.md",
+}
 TRANSLATION = re.compile(
     r'\s*(?:<string name="[a-z0-9_]+">[^<>]*</string>'
     r'|<item quantity="other">[^<>]*</item>)\s*'
@@ -24,7 +28,12 @@ TRANSLATION = re.compile(
 
 
 def _translation(path: str, line: str) -> bool:
-    """Allow translated values only. Comments, keys and all other files stay English."""
+    """Allow localized pages, their language links and Android translation values."""
+    if path in CHINESE_DOCS.values():
+        return True
+    if path in CHINESE_DOCS:
+        target = posixpath.basename(CHINESE_DOCS[path])
+        return line == f"**English** | [\u7b80\u4f53\u4e2d\u6587]({target})"
     return path == SIMPLIFIED_CHINESE and TRANSLATION.fullmatch(line) is not None
 
 

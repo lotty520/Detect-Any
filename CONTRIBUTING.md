@@ -20,8 +20,8 @@ Remove serial numbers, account details, unrelated package names and private path
 
 - [ ] Run the relevant [build and test commands](site/build.md) and report the results.
 - [ ] Include a redacted before/after comparison for each affected device class. Investigate every unexpected finding.
-- [ ] Update the English guide in `site/` when behavior changes. Keep the README concise and link to the guide.
+- [ ] Update the relevant guides in `site/` when behavior changes. Keep the [Chinese README](README.zh-CN.md) and [Chinese detection guide](site/detection.zh-CN.md) in sync with their English editions.
 - [ ] Keep device profiles, baselines, measurement files and engineering notes local. Use synthetic data in test fixtures.
-- [ ] Use English for tracked file names, source comments, messages, scripts and documentation. Use Unicode escapes when a test requires a specific non-English input.
-- [ ] Run `python3 -B scripts/check_public_docs.py` after staging changes. It checks the Git index for local-only paths, Han characters in names and text (except translation values in `app/src/main/res/values-b+zh+Hans/strings.xml`), and missing local documentation links.
+- [ ] Use English for tracked file names, source comments, messages, scripts and documentation outside the localized pages. Use Unicode escapes when a test requires a specific non-English input.
+- [ ] Run `python3 -B scripts/check_public_docs.py` after staging changes. It checks the Git index for local-only paths, missing local documentation links and unexpected Han characters. Only the two Chinese pages, their language links on the English pages and translation values in `app/src/main/res/values-b+zh+Hans/strings.xml` may contain Han characters.
 - [ ] Run `mkdocs build --strict` to verify the site.

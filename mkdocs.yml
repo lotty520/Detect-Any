@@ -32,6 +32,8 @@ theme:
     logo: material/shield-check
 
 markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
   - tables
   - admonition
   - attr_list
@@ -42,6 +44,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Detection Coverage: detection.md
+  - detection.zh-CN.md
   - Threat Model and Limits: boundaries.md
   - Accuracy and Testing: accuracy.md
   - Build and Contribute: build.md

@@ -1,5 +1,7 @@
 # Detection coverage and scoring
 
+**English** | [简体中文](detection.zh-CN.md)
+
 Each collector inspects one part of the device environment. The engine runs the selected collectors in parallel, evaluates rules and builds a report with findings, scores and coverage.
 
 ## Root assessment

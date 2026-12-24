@@ -7,6 +7,17 @@ from check_public_docs import ROOT, SIMPLIFIED_CHINESE, _translation
 
 
 class UiResourcesTest(unittest.TestCase):
+    def test_localized_docs_and_exact_language_links(self):
+        label = "\u7b80\u4f53\u4e2d\u6587"
+        for path, target in [("README.md", "README.zh-CN.md"), ("site/detection.md", "detection.zh-CN.md")]:
+            link = f"**English** | [{label}]({target})"
+            self.assertTrue(_translation(path, link))
+            self.assertTrue(_translation(path.replace(".md", ".zh-CN.md"), label))
+            self.assertFalse(_translation(path, link + label))
+            self.assertFalse(_translation(path, link.replace(target, "other.md")))
+            self.assertFalse(_translation("site/index.md", link))
+        self.assertFalse(_translation("site/other.zh-CN.md", label))
+
     def test_only_localized_values_allow_han(self):
         value = "\u626b\u63cf"
         line = f'<string name="tab_scan">{value}</string>'
