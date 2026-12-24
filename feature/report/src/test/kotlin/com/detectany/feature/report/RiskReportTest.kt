@@ -42,6 +42,9 @@ class RiskReportTest {
         }
     }
 
+    private fun exportWithoutTiming(scan: DetectionEngine.ScanReport) =
+        ReportExporter.export(scan.copy(elapsedMs = 0), nowMs = 42)
+
     @Test fun singleCertifiedKernelAndSeparateConcealmentHaveDistinctGates() {
         val direct = report(kernel)
         assertTrue(!direct.verdict.conclusive)
@@ -109,7 +112,7 @@ class RiskReportTest {
             val noMark = l3(row.copy(meta = emptyMap()), attestation)
             assertEquals(null, policy.evaluate(noMark))
             assertEquals(scan.verdict, noMark.verdict)
-            assertEquals(ReportExporter.export(scan, nowMs = 42), ReportExporter.export(noMark, nowMs = 42))
+            assertEquals(exportWithoutTiming(scan), exportWithoutTiming(noMark))
             assertEquals(null, policy.evaluate(report(row).copy(tier = ScanTier.L1)))
             assertEquals(null, policy.evaluate(report(row, row)))
             assertEquals(null, policy.evaluate(report(marked(art.copy(confidence = Confidence.B)))))
@@ -140,7 +143,7 @@ class RiskReportTest {
                 val noMark = report(row.copy(meta = meta - missing))
                 assertEquals(null, hybrid.evaluate(noMark))
                 assertEquals(scan.verdict, noMark.verdict)
-                assertEquals(ReportExporter.export(scan, nowMs = 42), ReportExporter.export(noMark, nowMs = 42))
+                assertEquals(exportWithoutTiming(scan), exportWithoutTiming(noMark))
             }
             assertEquals(null, hybrid.evaluate(report(row.copy(status = CollectorResult.Status.BLOCKED))))
             assertEquals(null, hybrid.evaluate(report(row.copy(findings = listOf(hit.copy(confidence = Confidence.B))))))
