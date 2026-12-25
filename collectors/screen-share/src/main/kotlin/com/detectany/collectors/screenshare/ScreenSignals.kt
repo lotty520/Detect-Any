@@ -93,17 +93,18 @@ internal fun remoteApps(
 internal class ScreenSignals {
     private val meta = linkedMapOf<String, String>()
     private val findings = mutableListOf<Finding>()
-    private var success = false
 
     fun channel(key: String, collect: () -> Pair<Map<String, String>, List<Finding>>) {
         val result = runCatching(collect).getOrNull()
         if (result == null) {
             meta["screen.$key"] = Access.UNAVAILABLE.name
+            // Both readings depend on the same call when the entire sample throws.
+            if (key == "display") meta["screen.route"] = Access.UNAVAILABLE.name
+            if (key == "input") meta["screen.pointer"] = Access.UNAVAILABLE.name
             return
         }
         meta.putAll(result.first)
         findings.addAll(result.second)
-        success = true
     }
 
     fun recording(value: RecordingSnapshot) = channel("recording") {
@@ -130,9 +131,23 @@ internal class ScreenSignals {
         ) else emptyList()
     }
 
+    private fun status(): CollectorResult.Status {
+        // SS-NFR-001: a probe can return UNAVAILABLE without throwing. Preserve independent evidence.
+        if (findings.isNotEmpty()) return CollectorResult.Status.OK
+        if (meta.isEmpty()) return CollectorResult.Status.BLOCKED
+        if (Access.UNAVAILABLE.name !in meta.values) return CollectorResult.Status.OK
+
+        // Only direct readings count. Display and route share a snapshot but may fail independently.
+        val observed = meta["screen.recording"] in setOf(RecordingState.VISIBLE.name, RecordingState.NOT_VISIBLE.name) ||
+            meta["screen.display"] == Access.COMPLETE.name || meta["screen.endpoint"] == Access.COMPLETE.name ||
+            meta["screen.route"] in setOf("DEFAULT", "AVAILABLE", "SELECTED", "REMOTE") ||
+            meta["screen.input"] in setOf("PRESENT", "NONE")
+        return if (observed) CollectorResult.Status.OK else CollectorResult.Status.BLOCKED
+    }
+
     fun result(displayEvents: Map<String, String> = emptyMap()) = CollectorResult(
         collector = C12_SCREEN_SHARE,
-        status = if (success) CollectorResult.Status.OK else CollectorResult.Status.BLOCKED,
+        status = status(),
         findings = findings.toList(), meta = meta + displayEvents,
     )
 }

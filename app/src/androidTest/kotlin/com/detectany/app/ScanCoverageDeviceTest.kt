@@ -1,5 +1,7 @@
 package com.detectany.app
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Bundle
 
 import androidx.activity.compose.setContent
@@ -20,6 +22,8 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.detectany.app.ui.*
 import com.detectany.app.ui.theme.DetectAnyTheme
+import com.detectany.collectors.screenshare.InputEventMonitor
+import com.detectany.collectors.screenshare.ScreenShareCollector
 import com.detectany.core.engine.DetectionEngine
 import com.detectany.core.engine.ScanCoverage
 import com.detectany.core.model.*
@@ -29,6 +33,7 @@ import com.detectany.core.rules.BundledRuleSet
 import com.detectany.core.rules.RulesEngine
 import com.detectany.feature.report.ReportExporter
 import com.detectany.feature.report.ScanComparison
+import com.detectany.feature.report.ScreenCoverage
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -158,6 +163,58 @@ class ScanCoverageDeviceTest {
         val header = generateSequence(label) { it.parent }.first { it.isClickable }
         assertTrue(header.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
         visible("Recording visibility")
+    }
+
+    @Test fun screenServiceFailuresReachCoverageAndRecover() {
+        var denyInput = true
+        val probe = ScreenShareCollector(object : ContextWrapper(inst.targetContext) {
+            override fun getApplicationContext() = this
+            override fun getSystemService(name: String): Any? = when (name) {
+                Context.MEDIA_ROUTER_SERVICE -> throw SecurityException("private")
+                Context.DISPLAY_SERVICE -> null
+                Context.INPUT_SERVICE -> if (denyInput) null else super.getSystemService(name)
+                else -> super.getSystemService(name)
+            }
+        })
+        // Replay the API 34 gates so recording and /proc/net/unix cannot provide a reading.
+        val input = ScanInput(ScanTier.L2, 34, 35, null, null)
+        val engine = DetectionEngine(listOf(probe), RulesEngine(BundledRuleSet.ruleSet))
+        InputEventMonitor.reset()
+        try {
+            val failed = engine.scan(input)
+            val result = failed.collectorResults.single()
+            assertEquals(Status.BLOCKED, result.status)
+            assertEquals("UNSUPPORTED", result.meta["screen.recording"])
+            for (key in listOf("route", "display", "input", "pointer", "endpoint")) {
+                assertEquals(key, "UNAVAILABLE", result.meta["screen.$key"])
+            }
+            assertNull(result.meta["screen.endpoints"])
+            assertNull(result.meta["screen.displays"])
+            assertTrue(failed.findings.isEmpty())
+            assertEquals(ScanCoverage.State.INCOMPLETE, failed.coverage.state)
+            assertEquals(ScanCoverage.Reason.BLOCKED, failed.coverage.collectors.single().reason)
+            assertEquals(setOf("Blocked"), ScreenCoverage.from(failed).group.evidence.values.toSet())
+
+            denyInput = false
+            val recovered = engine.scan(input)
+            assertEquals(ScanCoverage.State.COMPLETE, recovered.coverage.state)
+            assertTrue(recovered.collectorResults.single().meta["screen.input"] in setOf("NONE", "PRESENT"))
+            val screen = ScreenCoverage.from(recovered)
+            assertTrue(screen.limited)
+            assertEquals("Unavailable", screen.group.evidence["Secondary displays"])
+            assertEquals(0, recovered.verdict.riskScore)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
+    @Test fun timedOutScreenCollectorCannotPublishRecordingState() {
+        val report = replay(timeout = setOf(C12_SCREEN_SHARE), recording = "VISIBLE")
+        assertEquals(ScanCoverage.State.INCOMPLETE, report.coverage.state)
+        assertEquals(ScanCoverage.Reason.TIMEOUT, report.coverage.collectors.single { it.id == C12_SCREEN_SHARE }.reason)
+        val screen = ScreenCoverage.from(report)
+        assertEquals(setOf("Blocked"), screen.group.evidence.values.toSet())
+        assertNull(screen.recordingNote)
     }
 
     @Test fun screenCoverageIsLocalAndUnscored() {

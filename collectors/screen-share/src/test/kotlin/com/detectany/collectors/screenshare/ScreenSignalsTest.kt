@@ -1,5 +1,9 @@
 package com.detectany.collectors.screenshare
 
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Frame
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Panel
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Route
+import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Video
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import java.io.IOException
@@ -40,6 +44,90 @@ class ScreenSignalsTest {
                 assertEquals(if (delta > 0) 0 else 1, result.count)
             }
         }
+    }
+
+    @Test fun returnedFailuresAndExceptionsBlockTheWholeCollector() {
+        val signals = ScreenSignals()
+        signals.recording(RecordingSnapshot(RecordingState.UNAVAILABLE))
+        signals.endpoints { Endpoints(Access.UNAVAILABLE) }
+        for (key in listOf("debug", "touch", "display", "input", "apps")) {
+            signals.channel(key) { throw SecurityException("private") }
+        }
+        val result = signals.result()
+        assertEquals(CollectorResult.Status.BLOCKED, result.status)
+        assertTrue(result.findings.isEmpty())
+        assertEquals(setOf("UNAVAILABLE"), result.meta.values.toSet())
+        assertEquals("UNAVAILABLE", result.meta["screen.route"])
+        assertEquals("UNAVAILABLE", result.meta["screen.pointer"])
+        assertNull(result.meta["screen.endpoints"])
+        assertNull(result.meta["screen.displays"])
+    }
+
+    @Test fun contextAndDerivedFieldsCannotMaskFailedScreenSamples() {
+        val missing = Frame(null, null, Video(Route.UNAVAILABLE))
+        val signals = ScreenSignals()
+        signals.recording(RecordingSnapshot(RecordingState.UNSUPPORTED))
+        signals.channel("debug") { mapOf("appDebuggable" to "true") to emptyList() }
+        signals.channel("touch") { mapOf("inputEvents" to "0") to emptyList() }
+        signals.channel("display") { VirtualDisplayClassifier.compare(missing, missing) }
+        signals.channel("input") { error("private") }
+        signals.endpoints { ScreenEndpoints.read(35, 35) { error("gated") } }
+        signals.channel("apps") { mapOf("screen.apps" to "NOT_CONFIGURED") to emptyList() }
+        val result = signals.result(mapOf("screen.displayEvents" to "ACTIVE", "screen.displayAdded" to "1"))
+        assertEquals(CollectorResult.Status.BLOCKED, result.status)
+        assertEquals("UNAVAILABLE", result.meta["screen.route"])
+        assertEquals("UNAVAILABLE", result.meta["screen.display"])
+        assertNull(result.meta["screen.displays"])
+        assertNull(result.meta["screen.endpoints"])
+        assertTrue(result.findings.isEmpty())
+    }
+
+    @Test fun oneCompleteNegativeReadingKeepsTheCollectorAvailable() {
+        fun verify(sample: ScreenSignals.() -> Unit): CollectorResult {
+            val signals = ScreenSignals()
+            signals.channel("touch") { error("private") }
+            signals.sample()
+            val result = signals.result()
+            assertEquals(CollectorResult.Status.OK, result.status, result.meta.toString())
+            assertTrue(result.findings.isEmpty())
+            return result
+        }
+        verify { recording(RecordingSnapshot(RecordingState.NOT_VISIBLE)) }
+        verify {
+            channel("input") { mapOf("screen.input" to "NONE", "screen.pointer" to "INSUFFICIENT") to emptyList() }
+        }
+        val endpoints = verify { endpoints { Endpoints(Access.COMPLETE, 0) } }
+        assertEquals("0", endpoints.meta["screen.endpoints"])
+        val route = Frame(null, null, Video(Route.DEFAULT))
+        val displays = Frame(listOf(Panel(0, null)), 0, Video(Route.UNAVAILABLE))
+        verify { channel("display") { VirtualDisplayClassifier.compare(route, route) } }
+        val result = verify { channel("display") { VirtualDisplayClassifier.compare(displays, displays) } }
+        assertEquals("0", result.meta["screen.displays"])
+    }
+
+    @Test fun limitationsAloneAreNotExecutionFailures() {
+        val signals = ScreenSignals()
+        signals.recording(RecordingSnapshot(RecordingState.UNSUPPORTED))
+        signals.endpoints { Endpoints(Access.TRUNCATED) }
+        signals.channel("input") { mapOf("screen.input" to "UNKNOWN", "screen.pointer" to "UNKNOWN") to emptyList() }
+        signals.channel("apps") { mapOf("screen.apps" to "NOT_CONFIGURED") to emptyList() }
+        val result = signals.result()
+        assertEquals(CollectorResult.Status.OK, result.status)
+        assertTrue(result.findings.isEmpty())
+        assertNull(result.meta["screen.endpoints"])
+    }
+
+    @Test fun anIndependentFindingSurvivesFailedScreenSamples() {
+        val signals = ScreenSignals()
+        signals.recording(RecordingSnapshot(RecordingState.UNAVAILABLE))
+        signals.endpoints { throw SecurityException("private") }
+        val matches = remoteApps(mapOf("org.example.remote" to "fixture"), { true }) { null }
+        signals.channel("apps") { mapOf("screen.apps" to "1") to matches }
+        val result = signals.result()
+        assertEquals(CollectorResult.Status.OK, result.status)
+        assertEquals(matches.single(), result.findings.single())
+        assertEquals("UNAVAILABLE", result.meta["screen.recording"])
+        assertEquals("UNAVAILABLE", result.meta["screen.endpoint"])
     }
 
     @Test fun independentChannelsAndFrozenRecording() {
