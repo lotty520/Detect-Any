@@ -142,6 +142,7 @@
     <string name="online_updates">Online updates</string>
     <string name="service_number">Service %1$s</string>
     <string name="mount_source">%1$s mount source</string>
+    <string name="title_overlay_mount">Overlay mount</string>
     <string name="empty_export">No report to export yet (run a scan first)</string>
     <string name="select_grade">Filter</string>
     <string name="grade_total">All %1$d</string>

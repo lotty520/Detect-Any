@@ -259,6 +259,7 @@ internal fun ReportModel.FindingView.displayTitle(): String {
             context.getString(R.string.title_art_compiler_mount)
         hasMountSource ->
             context.getString(R.string.mount_source, raw.getValue("source"))
+        ruleId.startsWith("mount.overlay.") -> context.getString(R.string.title_overlay_mount)
         title == ruleId.substringAfterLast('.') -> title
         else -> context.observation(title)
     }

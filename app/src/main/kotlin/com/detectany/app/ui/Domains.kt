@@ -46,6 +46,7 @@ internal fun ReportModel.FindingView.evidenceTitle(): String = when (ruleId) {
     else -> when {
         ruleId.startsWith("mount.art_compiler.") || ruleId == "mount.art_data_override" -> "ART compiler mount"
         hasMountSource -> "${raw["source"]} mount source"
+        ruleId.startsWith("mount.overlay.") -> "Overlay mount"
         ruleId.startsWith("automation.") && raw["serviceRef"] != null ->
             "Service ${raw.getValue("serviceRef")}"
         else -> ruleId.substringAfterLast('.')

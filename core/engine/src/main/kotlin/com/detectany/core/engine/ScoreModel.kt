@@ -24,7 +24,7 @@ data class ScanVerdict(
     val riskScore: Int,
     val conclusive: Boolean,
     val categories: Set<Finding.Category>,
-    /** Scores grouped by framework. */
+    /** Attributed weights. Unattributed observations may share a scoring domain with named ones. */
     val frameworkScores: Map<String, Int>,
     val evidenceVector: List<String>,
     val antiDetectPresent: Boolean,
@@ -63,7 +63,7 @@ class ScoreModel(
         // SC-FR-004: Deduplicate scoring inputs within the scan and keep original observations for
         // reporting.
         val uniqueFindings = findings.distinctBy {
-            EvidenceKey(it.collector, it.ruleId, it.confidence, it.category, it.framework?.takeIf(String::isNotBlank))
+            EvidenceKey(it.collector, it.ruleId, it.confidence, it.category, it.scoringFramework())
         }
 
         val categories = uniqueFindings.map { it.category }.toSet()
@@ -78,17 +78,20 @@ class ScoreModel(
 
         // Base weights are 40, 15 and 5. Add each rule weight once.
         val domainScores = mutableMapOf<String, Int>()
+        var sharedMountWeight = 0
         uniqueFindings.forEach { f ->
             if (namedCa && isCaTrace(f) && f.framework.isNullOrBlank() &&
                 f.ruleId == "mount.system_ca_tmpfs") return@forEach
-            val domain = f.framework?.takeIf(String::isNotBlank) ?: f.category.name
+            val domain = f.scoringFramework() ?: f.category.name
             val base = when (f.confidence) {
                 Confidence.A -> 40
                 Confidence.B -> 15
                 Confidence.C -> 5
             }
             val multiplier = if (f.category == Finding.Category.ANTI_DETECT_PRESENT) 1.5 else 1.0
-            domainScores.merge(domain, (base * multiplier).toInt(), Int::plus)
+            val weight = (base * multiplier).toInt()
+            domainScores.merge(domain, weight, Int::plus)
+            if (domain == "ksu" && f.framework == null) sharedMountWeight += weight
         }
         hits.distinctBy { it.rule.id }.forEach { h ->
             val domain = h.rule.framework ?: h.rule.category ?: "generic"
@@ -122,6 +125,13 @@ class ScoreModel(
         val score = raw.coerceAtLeast(0).coerceAtMost(100)
         val conclusiveScore = if (conclusive) score.coerceAtLeast(conclusiveThreshold) else score.coerceAtMost(conclusiveThreshold - 1)
 
+        // Split only the public weights, after the verdict. Keep genuine KSU evidence and bonuses.
+        if (sharedMountWeight != 0) {
+            val named = domainScores.getValue("ksu") - sharedMountWeight
+            if (named == 0) domainScores.remove("ksu") else domainScores["ksu"] = named
+            domainScores.merge("OVERLAY_MOUNT", sharedMountWeight, Int::plus)
+        }
+
         return ScanVerdict(
             riskScore = conclusiveScore,
             conclusive = conclusive,
@@ -132,8 +142,19 @@ class ScoreModel(
         )
     }
 
-    private fun evidenceDomain(finding: Finding): EvidenceDomain = finding.framework
-        ?.takeIf(String::isNotBlank)
+    // APR-FR-012. Preserve the old grouping for deduplication, nonlinear scoring and double-B
+    // checks. The historical substring comparison is deliberately not an attribution rule.
+    private fun Finding.scoringFramework(): String? {
+        framework?.let { return it.takeIf(String::isNotBlank) }
+        if (collector != CollectorId.C2_MOUNT || category != Finding.Category.ROOT_USERSPACE ||
+            raw["fstype"] != "overlay" || raw["source"] != null) return null
+        val point = raw["mountPoint"] ?: return null
+        return "ksu".takeIf {
+            point.contains("/adb/modules", ignoreCase = true) && ruleId == "mount.overlay.${point.hashCode().toUInt()}"
+        }
+    }
+
+    private fun evidenceDomain(finding: Finding): EvidenceDomain = finding.scoringFramework()
         ?.let { EvidenceDomain(isFramework = true, value = it) }
         ?: EvidenceDomain(isFramework = false, value = finding.category.name)
 }

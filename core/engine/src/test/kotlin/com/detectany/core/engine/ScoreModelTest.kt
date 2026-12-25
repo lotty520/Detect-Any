@@ -18,6 +18,58 @@ class ScoreModelTest {
 
     private val model = ScoreModel()
 
+    @Test fun correctedMountInputsRetainIndependentVerdicts() {
+        val rules = com.detectany.core.rules.RulesEngine(com.detectany.core.rules.BundledRuleSet.ruleSet)
+        fun score(vararg rows: Finding) = model.score(rows.toList(), rules.evaluate(rows.toList()))
+        val weak = Finding("mount.overlay.1", CollectorId.C2_MOUNT, Confidence.C,
+            Finding.Category.ROOT_USERSPACE, null, "")
+        val module = weak.copy(confidence = Confidence.B)
+        val conflict = weak.copy(ruleId = "mount.fstype_cross.1", confidence = Confidence.B,
+            category = Finding.Category.ROOT_KERNEL)
+        assertEquals(50, score(module, conflict).riskScore)
+        assertTrue(score(module, conflict).conclusive)
+        assertEquals(4, score(weak).riskScore)
+        assertEquals(6, score(module).riskScore)
+        assertEquals(14, score(conflict).riskScore)
+        assertEquals(listOf(weak.ruleId), score(weak).evidenceVector)
+        assertTrue(score(weak, f("fixture.strong", Confidence.A)).conclusive)
+        assertTrue(score(weak, conflict, f("fixture.second", Confidence.B, "independent")).conclusive)
+    }
+
+    @Test fun sharedModuleAttributionPreservesExistingVerdictsAndBonuses() {
+        val rules = com.detectany.core.rules.RulesEngine(com.detectany.core.rules.BundledRuleSet.ruleSet)
+        fun score(rows: List<Finding>) = model.score(rows, rules.evaluate(rows))
+        fun overlay(point: String, confidence: Confidence) = Finding(
+            "mount.overlay.${point.hashCode().toUInt()}", CollectorId.C2_MOUNT, confidence,
+            Finding.Category.ROOT_USERSPACE, null, "fixture",
+            mapOf("fstype" to "overlay", "mountPoint" to point),
+        )
+        val named = f("behavior.ksu_supercall", Confidence.B, "ksu")
+        val context = listOf(named, f("behavior.apatch_supercall", Confidence.B, "apatch"),
+            overlay("/system/etc", Confidence.B), f("fixture.strong", Confidence.A),
+            f("fixture.weak", Confidence.C, "ksu"))
+        for (grade in listOf(Confidence.B, Confidence.C)) {
+            val shared = overlay("/data/ADB/modules/demo", grade)
+            val old = shared.copy(framework = "ksu")
+            for (mask in 0 until (1 shl context.size)) {
+                val other = context.filterIndexed { i, _ -> mask and (1 shl i) != 0 }
+                for (reverse in listOf(false, true)) {
+                    fun replay(row: Finding): ScanVerdict {
+                        val inputs = other + row + row.copy(detail = "repeat")
+                        return score(if (reverse) inputs.reversed() else inputs)
+                    }
+                    val before = replay(old)
+                    val after = replay(shared)
+                    val expected = score(other).frameworkScores + ("OVERLAY_MOUNT" to if (grade == Confidence.B) 15 else 5)
+                    assertEquals(before.copy(frameworkScores = expected), after, "mask=$mask grade=$grade")
+                }
+            }
+            val withKsu = score(listOf(shared, named))
+            assertFalse(withKsu.conclusive)
+            assertEquals(29, withKsu.frameworkScores["ksu"])
+        }
+    }
+
     @Test fun suRulesScoreOnceAndCannotConfirmRoot() {
         val engine = com.detectany.core.rules.RulesEngine(com.detectany.core.rules.BundledRuleSet.ruleSet)
         val hit = Finding("path.su.one", CollectorId.C1_PATH, Confidence.C, Finding.Category.ROOT_USERSPACE, null, "")

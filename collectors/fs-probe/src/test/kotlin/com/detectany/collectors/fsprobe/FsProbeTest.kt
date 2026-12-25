@@ -204,6 +204,104 @@ class FsProbeTest {
 
     // ---- C2 mountinfo ----
 
+    private val viewRoot = "1 0 0:1 / / ro - rootfs rootfs ro"
+    private val vendorBase = "30 1 1:2 / /vendor ro - ext4 disk ro"
+    private val vendorTop = "2 30 0:3 / /vendor ro - overlay overlay ro,lowerdir=/vendor"
+
+    private fun partitionScan(rows: List<String>, sample: (String) -> LongArray) = MountCollector(
+        mountInfoReader = { rows }, filesystemsReader = { emptyList() },
+        deviceModel = { "fixture" }, stDevPaths = emptyList(), statfsSampler = sample,
+    ).collect(input)
+
+    @Test fun partitionReplayPreservesOnlyVisibleConflicts() {
+        val near = vendorTop.replace("=/vendor", "=/data/adb_backup")
+        val real = vendorTop.replace("=/vendor", "=/data/adb/modules/demo")
+        val rows = listOf(
+            listOf(vendorBase), listOf(vendorTop.replace("2 30 ", "2 1 ")),
+            listOf(near.replace("2 30 ", "2 1 ")), listOf(vendorBase, vendorTop),
+            listOf(vendorBase, near), listOf(vendorBase, real), listOf(vendorBase),
+        )
+        for (reverse in listOf(false, true)) {
+            val results = rows.mapIndexed { i, branch ->
+                val table = listOf(viewRoot) + branch
+                partitionScan(if (reverse) table.reversed() else table) {
+                    longArrayOf(0, 0, if (i == 0) 0xef53 else 0x794c7630, 4096, 1)
+                }.also {
+                    assertEquals(CollectorResult.Status.OK, it.status)
+                    assertEquals(table.size.toString(), it.meta["mounts"])
+                }
+            }
+            assertEquals(listOf("", "C", "C", "C", "C", "B", "B"),
+                results.map { it.findings.joinToString("") { f -> f.confidence.name } })
+            assertEquals("ext4", results.last().findings.single().raw["claimed"])
+        }
+    }
+
+    @Test fun partitionVisibilityFollowsParentsRatherThanOrderOrIds() {
+        val third = "5 2 0:4 / /vendor ro - erofs test ro"
+        val newRoot = "7 1 0:5 / / ro - ext4 test ro"
+        val exposed = "8 7 0:6 / /vendor ro - f2fs test ro"
+        fun check(expected: Set<Long>, vararg rows: String) {
+            val table = MountInfoParser.parse(rows.toList())
+            for (order in listOf(table, table.reversed())) {
+                assertEquals(expected, visiblePartitions(order).map { it.mountId }.toSet(), rows.toList().toString())
+            }
+        }
+        for (parent in listOf(0, 1, 999)) {
+            check(setOf(1, 5), viewRoot.replace("1 0 ", "1 $parent "), vendorBase, vendorTop, third)
+        }
+        check(setOf(7), viewRoot, newRoot, vendorBase, vendorTop)
+        check(setOf(7, 8), viewRoot, newRoot, vendorBase, vendorTop, exposed)
+        check(emptySet(), vendorBase)
+        check(emptySet(), viewRoot, newRoot, newRoot.replace("7 1", "6 1"))
+        check(emptySet(), viewRoot.replace("1 0 ", "1 30 "), vendorBase)
+        check(emptySet(), viewRoot.replace("1 0 ", "0 0 "), vendorBase)
+        check(setOf(1), viewRoot, vendorTop)
+        check(setOf(1), viewRoot, vendorBase, vendorBase)
+        check(setOf(1), viewRoot, vendorBase, vendorTop, third.replace("5 2 ", "5 30 "))
+        check(setOf(1), viewRoot, vendorBase, vendorTop, third.replace("5 2 ", "5 5 "))
+        check(setOf(1), viewRoot, vendorBase.replace("30 1 ", "30 2 "), vendorTop)
+        check(setOf(1), viewRoot, vendorBase.replace("30 1 ", "-1 1 "))
+        check(setOf(1), viewRoot, vendorBase.replace("30 1 ", "30 0 "))
+        check(setOf(1), viewRoot, vendorBase.replace("/vendor", "/vendor_extra"), vendorTop)
+    }
+
+    @Test fun partitionSamplingIsLocalOnceAndNeverFallsBack() {
+        val data = "4 1 1:3 / /data rw - ext4 disk rw"
+        val calls = mutableListOf<String>()
+        fun scan(vararg rows: String, value: () -> LongArray): CollectorResult {
+            calls.clear()
+            return partitionScan(listOf(viewRoot, vendorBase) + rows) { calls += it; value() }
+        }
+        val actual = longArrayOf(0, 0, 0xef53, 4096, 1)
+        val conflict = scan(vendorTop) { actual }
+        assertEquals(listOf("/vendor"), calls)
+        assertEquals("overlay", conflict.findings.single { it.ruleId.startsWith("mount.fstype_cross.") }.raw["claimed"])
+        for (bad in listOf(longArrayOf(0), longArrayOf(0, 5, 1, 0, 0), longArrayOf(1, 13, 0, 0, 0))) {
+            assertEquals(Confidence.C, scan(vendorTop) { bad }.findings.single().confidence)
+            assertEquals(listOf("/vendor"), calls)
+        }
+        assertEquals(Confidence.C, scan(vendorTop) { throw SecurityException() }.findings.single().confidence)
+        assertEquals(listOf("/vendor"), calls)
+        scan(vendorTop.replace("- overlay", "- unknown")) { actual }
+        assertTrue(calls.isEmpty())
+        scan(vendorTop, "bad row") { actual }
+        assertTrue(calls.isEmpty())
+        val hidden = scan("7 1 1:9 / / ro - rootfs disk ro") { actual }
+        assertTrue(calls.isEmpty() && hidden.findings.isEmpty())
+        val local = scan(vendorTop, vendorTop, data) { longArrayOf(0, 0, 0x794c7630, 0, 0) }
+        assertEquals(listOf("/data"), calls)
+        assertEquals("/data", local.findings.single { it.ruleId.startsWith("mount.fstype_cross.") }.raw["mountPoint"])
+    }
+
+    @Test fun incompleteTableCannotProvePartitionConflict() {
+        val scan = partitionScan(listOf(viewRoot, vendorBase, vendorTop, "broken")) {
+            longArrayOf(0, 0, 0x794c7630, 4096, 1)
+        }
+        assertEquals(CollectorResult.Status.DEGRADED, scan.status)
+        assertEquals(listOf(Confidence.C), scan.findings.map { it.confidence })
+    }
+
     @Test fun tmpfsMagicMatchesLinuxAndUnavailableSamplesDoNotScore() {
         fun scan(value: LongArray) = MountCollector(
             mountInfoReader = { listOf("1 0 0:23 / / rw - tmpfs tmpfs rw") },
@@ -299,7 +397,11 @@ class FsProbeTest {
 
     @Test fun systemEtcStatfsCorroboratesWithoutScoringOrGuessing() {
         val calls = mutableListOf<String>()
-        fun sample(rows: List<String>, read: () -> LongArray): CollectorResult {
+        fun sample(
+            rows: List<String>,
+            expected: CollectorResult.Status = CollectorResult.Status.OK,
+            read: () -> LongArray,
+        ): CollectorResult {
             calls.clear()
             val result = MountCollector(
                 mountInfoReader = { rows }, filesystemsReader = { emptyList() },
@@ -307,11 +409,11 @@ class FsProbeTest {
                 statfsSampler = { calls += it; read() },
                 overlaySources = mapOf("APatch" to "apatch"),
             ).collect(input)
-            assertEquals(CollectorResult.Status.OK, result.status)
+            assertEquals(expected, result.status)
             return result
         }
         fun checkOne(expected: String, read: () -> LongArray) {
-            val result = sample(listOf(etcOverlay), read)
+            val result = sample(listOf(etcOverlay), read = read)
             assertEquals(listOf("/system/etc"), calls)
             val hit = result.findings.single()
             assertEquals("apatch", hit.framework)
@@ -328,7 +430,7 @@ class FsProbeTest {
         checkOne("unavailable") { throw UnsatisfiedLinkError() }
         val malformed = "394 393 invalid / /system/etc ro - overlay overlay ro"
         for (badRow in listOf(malformed, "bad unrelated row")) {
-            val partial = sample(listOf(etcOverlay, badRow)) { error("incomplete snapshot") }
+            val partial = sample(listOf(etcOverlay, badRow), CollectorResult.Status.DEGRADED) { error("incomplete snapshot") }
             assertTrue(calls.isEmpty())
             val trace = partial.findings.single()
             assertEquals("apatch", trace.framework)
@@ -338,12 +440,13 @@ class FsProbeTest {
         }
         for (rows in listOf(emptyList(), listOf(etcOverlay, etcOverlay),
             listOf(etcOverlay.replace("overlay APatch", "unknown other")))) {
-            val result = sample(rows) { error("unexpected call") }
+            val status = if (rows.isEmpty()) CollectorResult.Status.BLOCKED else CollectorResult.Status.OK
+            val result = sample(rows, status) { error("unexpected call") }
             assertTrue(calls.isEmpty())
             assertEquals("unavailable", result.meta["systemEtcStatfs"])
             assertTrue(result.findings.none { it.ruleId.startsWith("mount.fstype_cross.") })
         }
-        val old = sample(listOf("1 0 1:1 / /system ro - ext4 test ro")) {
+        val old = sample(listOf(viewRoot, "2 1 1:1 / /system ro - ext4 test ro")) {
             longArrayOf(0, 0, 0x794c7630, 4096, 1)
         }
         assertEquals(listOf("/system"), calls)
@@ -427,7 +530,8 @@ class FsProbeTest {
         )) {
             snapshot = rows
             val rejected = probe.collect(input)
-            assertEquals(CollectorResult.Status.OK, rejected.status)
+            val expected = if ("malformed" in rows) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK
+            assertEquals(expected, rejected.status)
             assertTrue(rejected.findings.none { it.ruleId == finding.ruleId }, rows.toString())
         }
         val other = "12 2 0:21 / /etc rw - overlay Other rw"
@@ -435,6 +539,74 @@ class FsProbeTest {
         assertEquals(finding.ruleId, probe.collect(input).meta["root.1"])
         snapshot = snapshot + "bad"
         assertTrue(probe.collect(input).findings.single().ruleId.startsWith("mount.overlay."))
+    }
+
+    @Test fun compatiblePairNeverSplicesTablesOrScoresTwice() {
+        val main = SignatureEntries.MountPair("Provider", "fixture", "/main", "tmpfs", "/main/pts", "devpts")
+        val alt = main.copy(parentPoint = "/alt", childPoint = "/alt/pts")
+        val a = "45 2 0:36 / /alt rw - tmpfs Provider rw"
+        val b = "46 45 0:37 / /alt/pts rw - devpts Provider rw"
+        val c = "50 2 0:36 / /main rw - tmpfs Provider rw"
+        val d = "51 50 0:37 / /main/pts rw - devpts Provider rw"
+        fun evaluate(vararg rows: String) = MountCollector(
+            mountInfoReader = { rows.toList() }, filesystemsReader = { emptyList() },
+            deviceModel = { "fixture" }, stDevPaths = emptyList(), mountPair = main,
+            alternateLayouts = listOf(alt),
+        ).collect(input).findings.filter { it.ruleId == "mount.native_pair" }
+        assertEquals("/alt", evaluate(b, a).single().raw["mountPoint"])
+        assertEquals(evaluate(a, b), evaluate(b, a))
+        assertEquals(evaluate(c, d), evaluate(a, b, d, c))
+        assertEquals("/main", evaluate(a, b, c, d).single().raw["mountPoint"])
+        assertTrue(evaluate(a, d).isEmpty())
+        assertTrue(evaluate(a, b, a).isEmpty())
+        assertTrue(evaluate(a, b, c.replace("50", "45")).isEmpty())
+        assertTrue(evaluate(a, b, "malformed").isEmpty())
+        assertTrue(evaluate(a, b.replace("46 45", "46 2")).isEmpty())
+    }
+
+    @Test fun overlayStrengthRequiresAnUnambiguousLayerOption() {
+        fun grade(options: String) = MountAnalyzer().analyze(
+            MountInfoParser.parse(listOf("4 1 0:1 / /system ro - overlay overlay ro,$options")),
+        ).single().confidence
+        for (value in listOf(
+            "lowerdir=/data/adb", "lowerdir=/vendor:/data/adb/m:/system",
+            "lowerdir=/data/adb/demo\\040folder", "upperdir=/data/adb/m", "workdir=/data/adb",
+            "lowerdir=/data/adb/x\\054y", "lowerdir=/data/adb/x\\072y",
+            "lowerdir=/other\\:x:/data/adb", "upperdir=/data/adb/m,lowerdir=::",
+            "upperdir=/invalid,upperdir=/other,workdir=/data/adb",
+            "upperdir=/data/adb/m,workdir=../bad", "lowerdir=/data/adb/m,other=bad\\777",
+        )) assertEquals(Confidence.B, grade(value), value)
+        for (value in listOf(
+            "other=/data/adb", "lowerdir=/data/adb_backup", "workdir=/product/data/adblock",
+            "lowerdir=./data/adb", "upperdir=/data/adb/.", "lowerdir=/data/adb//m",
+            "lowerdir=/data/adb/../x", "lowerdir=/data/adb/", "upperdir=/data/adb:m",
+            "lowerdir=/data/adb::/vendor", "lowerdir=/data/adb:", "lowerdir=:/data/adb",
+            "lowerdir=/data/adb,lowerdir=/other", "upperdir=/data/adb,upperdir=/other",
+            "workdir=/data/adb,workdir", "lowerdir=/other\\:/data/adb",
+            "lowerdir=/other\\072/data/adb", "x=/other\\,upperdir=/data/adb",
+            "x=/other\\134,workdir=/data/adb", "x=/other\\054upperdir=/data/adb",
+            "upperdir=/data/adb/\\777", "upperdir=/data/adb/x\\", "upperdir=/data/adb/\\04",
+            "upperdir=/data/adb/" + "x".repeat(4096), "lowerdir=/data/adb/x junk",
+            "lowerdir=/data/adb/" + "文".repeat(1400),
+        )) assertEquals(Confidence.C, grade(value), value.take(80))
+    }
+
+    @Test fun ambiguousOverlayRetainsOriginalAlertAndIndependentNamedSource() {
+        for (point in listOf("/product", "/oem", "/product/app", "/oem/app", "/system")) {
+            for (source in listOf("overlay", "APatch")) {
+                val row = "5 1 0:3 / $point ro - overlay $source ro,lowerdir=/product/data/adblock"
+                val result = MountCollector(
+                    mountInfoReader = { listOf(viewRoot, row) }, filesystemsReader = { emptyList() },
+                    deviceModel = { "fixture" }, stDevPaths = emptyList(), statfsSampler = { longArrayOf() },
+                    overlaySources = mapOf("APatch" to "apatch"),
+                ).collect(input)
+                val hit = result.findings.single()
+                assertEquals(Confidence.C, hit.confidence)
+                assertTrue("upperdir" !in hit.raw)
+                assertEquals(if (source == "APatch") "apatch" else null, hit.framework)
+                assertEquals(if (source == "APatch") hit.ruleId else null, result.meta["root.0"])
+            }
+        }
     }
 
     @Test fun rootEligibilityIsPerMountEvenWhenIdsCollide() {
@@ -562,7 +734,8 @@ class FsProbeTest {
             pathEntries = if (known) listOf(module) else emptyList(),
             statfsSampler = { error("ART verification requires no extra filesystem sampling") },
         ).collect(input)
-        assertEquals(CollectorResult.Status.OK, result.status)
+        val partial = lines.any { MountInfoParser.parseLine(it) == null }
+        assertEquals(if (partial) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK, result.status)
         return result
     }
 
@@ -697,6 +870,61 @@ class FsProbeTest {
         val result = collector.collect(input)
         val f = result.findings.first { it.ruleId == "mount.too_clean" }
         assertEquals(Confidence.B, f.confidence)
+    }
+
+    @Test
+    fun c2_mountCountBoundaryAndIndependentFindingsOnPartialReads() {
+        val minimum = 260
+        val baseline = SignatureEntries.DeviceBaselineEntry("fixture", minimum)
+        val rows = List(minimum + 1) { i -> "${i + 10} 1 8:1 / /fixture/$i ro - ext4 fixture ro" }
+        fun collect(read: () -> List<String>) = MountCollector(
+            mountInfoReader = read, filesystemsReader = { emptyList() }, stDevPaths = emptyList(),
+            deviceModel = { baseline.model }, baselineLookup = { baseline },
+            mountChecks = SignatureEntries.MountChecks(devpts = true),
+        ).collect(input)
+        for (size in listOf(169, minimum - 1, minimum, minimum + 1)) {
+            val result = collect { rows.take(size) }
+            assertEquals(CollectorResult.Status.OK, result.status)
+            assertEquals(size.toString(), result.meta["mounts"])
+            val hits = result.findings.filter { it.ruleId == "mount.too_clean" }
+            assertEquals(if (size < minimum) 1 else 0, hits.size)
+        }
+        for (result in listOf(collect { emptyList() }, collect { throw java.io.IOException() })) {
+            assertEquals(CollectorResult.Status.BLOCKED, result.status)
+            assertTrue(result.findings.none { it.ruleId == "mount.too_clean" })
+        }
+        // A partial parse must not discard a separate, directly observed mount.
+        val independent = "400 1 8:1 / /fixture/module ro - tmpfs magisk ro"
+        for (valid in listOf(minimum - 1, 169, 1)) {
+            val result = collect { rows.take(valid - 1) + independent + List(minimum - valid) { "invalid" } }
+            assertEquals(valid.toString(), result.meta["mounts"])
+            assertEquals(1, result.findings.count { it.ruleId == "mount.source_magisk" })
+            assertTrue(result.findings.none { it.ruleId == "mount.too_clean" })
+            assertEquals(CollectorResult.Status.DEGRADED, result.status)
+        }
+    }
+
+    @Test fun c2_incompleteMountCountsCannotTriggerEvenWithoutViewChecks() {
+        val baseline = SignatureEntries.DeviceBaselineEntry("fixture", 260)
+        fun collect(rows: List<String>, filesystems: List<String> = emptyList()): CollectorResult {
+            var reads = 0
+            val result = MountCollector(
+                mountInfoReader = { reads++; rows }, filesystemsReader = { filesystems },
+                deviceModel = { baseline.model }, baselineLookup = { baseline }, stDevPaths = emptyList(),
+            ).collect(input)
+            assertEquals(1, reads)
+            assertTrue(result.findings.none { it.ruleId == "mount.too_clean" })
+            return result
+        }
+        for (rows in listOf(emptyList(), List(260) { "invalid" })) {
+            assertEquals(CollectorResult.Status.BLOCKED, collect(rows).status)
+        }
+        val partial = collect(plainMount + "bad row")
+        assertEquals(CollectorResult.Status.DEGRADED, partial.status)
+        assertTrue(partial.findings.isEmpty())
+        val independent = collect(listOf("invalid"), listOf("nodev\tsusfs"))
+        assertEquals(CollectorResult.Status.DEGRADED, independent.status)
+        assertEquals("fs.susfs", independent.findings.single().ruleId)
     }
 
     @Test

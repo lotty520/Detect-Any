@@ -137,6 +137,7 @@
     <string name="online_updates">在线更新</string>
     <string name="service_number">服务 %1$s</string>
     <string name="mount_source">挂载来源 %1$s</string>
+    <string name="title_overlay_mount">覆盖挂载</string>
     <string name="empty_export">请先扫描，再导出报告</string>
     <string name="select_grade">筛选</string>
     <string name="grade_total">全部 %1$d</string>

@@ -139,7 +139,7 @@ class SignatureStore(
                 Rejection.ALREADY_INCLUDED,
             )
         }
-        update.payload.validationError()?.let { return ApplyResult.Rejected(it, currentDb) }
+        update.payload.validationError(partial = update.baseVersion != null)?.let { return ApplyResult.Rejected(it, currentDb) }
         val merged: SignatureDb = if (update.baseVersion == null) {
             update.payload.copy(version = update.version)
         } else {
@@ -165,6 +165,7 @@ class SignatureStore(
         systemCas = mergeById(base.systemCas, delta.systemCas) { it.framework },
         overlaySources = base.overlaySources + delta.overlaySources,
         mountPair = delta.mountPair ?: base.mountPair,
+        mountPairAlternates = delta.mountPairAlternates.takeIf { it.items != null } ?: base.mountPairAlternates,
         mountChecks = delta.mountChecks ?: base.mountChecks,
         supercalls = base.supercalls + delta.supercalls.filter { d -> base.supercalls.none { it.family == d.family } },
         keyboxBlacklist = base.keyboxBlacklist + delta.keyboxBlacklist.filterNot { d -> base.keyboxBlacklist.any { it.serialHex == d.serialHex } },

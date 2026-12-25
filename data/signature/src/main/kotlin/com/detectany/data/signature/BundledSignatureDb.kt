@@ -31,14 +31,16 @@ object BundledSignatureDb {
         return baseline
     }
 
+    private fun SignatureDb.MountPair.entry() =
+        SignatureEntries.MountPair(source, framework, parentPoint, parentType, childPoint, childType)
+
     /** Build collector views with the applicable version filters. */
     fun toEntries(db: SignatureDb = this.db): SignatureEntries = SignatureEntries(
         mountChecks = db.mountChecks?.let {
             SignatureEntries.MountChecks(it.devpts, it.overlaySource)
         },
-        mountPair = db.mountPair?.let {
-            SignatureEntries.MountPair(it.source, it.framework, it.parentPoint, it.parentType, it.childPoint, it.childType)
-        },
+        mountPair = db.mountPair?.entry(),
+        mountPairAlternates = db.mountPairAlternates.items.orEmpty().map { it.entry() },
         paths = db.paths.map { SignatureEntries.PathEntry(it.id, it.path, it.framework, confidence(it.confidence), category(it.category)) },
         sockets = db.sockets.map { SignatureEntries.SocketEntry(it.id, it.name, it.framework, confidence(it.confidence), category(it.category)) },
         properties = db.properties.map { SignatureEntries.PropertyEntry(it.id, it.keyPrefix, it.framework, confidence(it.confidence), category(it.category), it.valueContains) },

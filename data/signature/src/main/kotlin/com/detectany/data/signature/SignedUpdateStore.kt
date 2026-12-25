@@ -133,6 +133,8 @@ class SignedUpdateStore(
 
     private fun writeChain(chain: List<SignedUpdate>) {
         val bytes = encodeChain(chain).toByteArray(Charsets.UTF_8)
+        // A chain that cannot be read at startup must never replace the last valid file.
+        if (bytes.size > maxFileBytes) return
         val dir = file.absoluteFile.parentFile
         if (dir != null && !dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return
         val tmp = File(dir, file.name + ".tmp")

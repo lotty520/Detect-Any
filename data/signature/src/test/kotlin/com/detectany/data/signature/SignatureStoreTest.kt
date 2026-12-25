@@ -10,6 +10,48 @@ import kotlin.test.assertTrue
 
 /** Verify schema conversion, signed updates, delta merges and rejection behavior. */
 class SignatureStoreTest {
+    @Test fun alternateRequiresCompatibleEffectivePrimaryAndStrictEncoding() {
+        val (pub, priv) = keyPair()
+        val store = SignatureStore(verifier = SignatureVerifier(pub))
+        val primary = requireNotNull(store.current().mountPair)
+        val alt = primary.copy(parentPoint = "/sbin", childPoint = "/sbin/pts")
+        fun payload(vararg pairs: SignatureDb.MountPair) = SignatureDb(store.current().version + 1,
+            mountPairAlternates = SignatureDb.AlternateLayouts(pairs.toList()))
+        fun apply(db: SignatureDb, full: Boolean = false) = store.apply(
+            SignedUpdate(db.version, if (full) null else store.current().version, db, sign(priv, db)),
+        )
+        for (bad in listOf(primary, alt.copy(source = "other"), alt.copy(framework = "other"),
+            alt.copy(parentType = "other"), alt.copy(childType = "other"), alt.copy(parentPoint = "/sbin/.."),
+            alt.copy(childPoint = "/sbin/other/pts"), alt.copy(parentPoint = primary.childPoint,
+                childPoint = primary.childPoint + "/pts"))) {
+            assertTrue(apply(payload(bad)) is ApplyResult.Rejected)
+        }
+        assertTrue(apply(payload(alt, alt)) is ApplyResult.Rejected)
+        assertTrue(apply(payload(alt), full = true) is ApplyResult.Rejected)
+        assertEquals(base, store.current().version)
+        val add = payload(alt)
+        val signed = SignedUpdate(add.version, base, add, sign(priv, add))
+        // An old decoder omitting the new field cannot verify the re-encoded payload.
+        assertTrue(store.apply(signed.copy(payload = SignatureDb(add.version))) is ApplyResult.Rejected)
+        assertTrue(apply(add) is ApplyResult.Applied)
+        val frozen = store.current()
+        assertTrue(apply(SignatureDb(base + 2, mountPair = alt)) is ApplyResult.Rejected)
+        assertTrue(store.current() === frozen)
+        val replacement = alt.copy(parentPoint = "/other", childPoint = "/other/pts")
+        assertTrue(apply(payload(replacement)) is ApplyResult.Applied)
+        assertEquals(listOf(replacement), store.current().mountPairAlternates.items)
+        assertEquals(listOf(alt), frozen.mountPairAlternates.items)
+        for (bad in listOf("null", "[null]", "true", "{}", "[1]")) {
+            kotlin.test.assertFailsWith<kotlinx.serialization.SerializationException> {
+                UpdateCodec.json.decodeFromString(SignatureDb.serializer(),
+                    """{"version":1,"mountPairAlternates":$bad}""")
+            }
+        }
+        assertTrue(apply(payload(), full = true) is ApplyResult.Applied)
+        assertEquals("""{"version":${base + 3},"mountPairAlternates":[]}""",
+            UpdateCodec.payloadBytes(store.current()).decodeToString())
+    }
+
     @Test fun mountChecksAreOptionalAndReplacedAtomically() {
         val (pub, priv) = keyPair()
         val store = SignatureStore(verifier = SignatureVerifier(pub))

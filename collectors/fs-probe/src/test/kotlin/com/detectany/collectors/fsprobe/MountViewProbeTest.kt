@@ -45,13 +45,29 @@ class MountViewProbeTest {
         fd: (String) -> Long? = ids::get,
         magic: Map<String, Long> = types,
         config: SignatureEntries.MountPair? = pair,
+        alternatives: List<SignatureEntries.MountPair> = emptyList(),
         tier: ScanTier = ScanTier.L2,
     ) = MountCollector(
         mountInfoReader = read, filesystemsReader = { emptyList() }, deviceModel = { "test" },
         overlaySources = mapOf("Provider" to "test"), stDevPaths = emptyList(),
         statfsSampler = { path -> magic[path]?.let { longArrayOf(0, 0, it, 0, 0) } ?: longArrayOf(1, 2, 0, 0, 0) },
-        mountChecks = checks, mountPair = config, views = MountViewProbe(metadata, fd, statistics),
+        mountChecks = checks, mountPair = config, alternateLayouts = alternatives, views = MountViewProbe(metadata, fd, statistics),
     ).collect(ScanInput(tier, 35, 35, null, null))
+
+    @Test fun compatibilityIsMemoryOnlyAndShapeIsNotRescored() {
+        val alt = pair.copy(parentPoint = "/sbin", childPoint = "/sbin/pts")
+        val rows = listOf(root) + primary.map { it.replace("/debug_ramdisk", "/sbin") }
+        val accessed = mutableListOf<String>()
+        val result = scan(rows = rows, alternatives = listOf(alt), metadata = {
+            accessed += it
+            nodes[it]
+        })
+        assertTrue(accessed.isNotEmpty() && accessed.none { it.startsWith("/sbin") })
+        assertEquals("match", result.meta["devptsShape"])
+        assertEquals("mount.native_pair", result.findings.single().ruleId)
+        assertEquals("mount.devpts_shape", scan(rows = rows).findings.single().ruleId)
+        assertEquals(scan(rows = primary), scan(rows = primary, alternatives = listOf(alt)))
+    }
 
     @Test fun corroborationDoesNotChangeEitherFindingOrAddPoints() {
         val rows = listOf(root, overlay) + primary

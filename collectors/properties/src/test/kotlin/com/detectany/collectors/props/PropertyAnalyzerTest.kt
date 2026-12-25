@@ -8,6 +8,20 @@ import kotlin.test.assertTrue
 /** Property values and storage metadata. */
 class PropertyAnalyzerTest {
 
+    @Test fun bootMismatchAndDenylistCanShareOneResidualProperty() {
+        // APR-FR-006. Two reported rules do not imply two independent sources.
+        val key = "ro.zygisk.denylists"
+        val residual = SignatureEntries.PropertyEntry("prop.zygisk_denylists", key, "zygisknext",
+            Confidence.B, Finding.Category.ROOT_USERSPACE)
+        fun rules(boot: String, vararg keys: String) = PropertyAnalyzer.analyze(
+            keys.associateWith { "fixture" } + ("ro.boot.verifiedbootstate" to boot), listOf(residual),
+        ).map { it.ruleId }.toSet()
+        assertEquals(setOf(residual.id, "prop.verified_boot_lie"), rules("green", key))
+        assertEquals(emptySet(), rules("green"))
+        assertEquals(setOf(residual.id), rules("orange", key))
+        assertEquals(setOf("prop.verified_boot_lie"), rules("green", "ro.zygisk.example"))
+    }
+
     @Test fun exactEligibilityStaysWithTheActualObservation() {
         val key = "ro.example.version"
         val entry = SignatureEntries.PropertyEntry("prop.example", key, null, Confidence.B, Finding.Category.ROOT_USERSPACE)

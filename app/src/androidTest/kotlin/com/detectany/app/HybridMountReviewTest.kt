@@ -74,31 +74,12 @@ class HybridMountReviewTest {
         }
     }
 
-    @Test
-    fun compareAppViews() {
+    // Historical standalone controls are not part of an APR scan or its evidence.
+    @Test fun compareStandaloneControls() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("hybridReview") == "1")
-        val context = inst.targetContext
-        assertEquals(context.applicationInfo.uid, Process.myUid())
+        assertEquals(inst.targetContext.applicationInfo.uid, Process.myUid())
         assertTrue(Process.myUid() != 0)
         val target = "/system/etc"
-        val lines = File("/proc/self/mountinfo").readLines()
-        val entries = MountInfoParser.parse(lines)
-        assertTrue(entries.isNotEmpty())
-        assertEquals(lines.size, entries.size)
-        val overlays = entries.filter { it.mountPoint == target && it.fstype == "overlay" }
-        val named = overlays.filter { it.source == "APatch" }
-        val backing = named.count { entry ->
-            entry.superOpts.any { option ->
-                option.startsWith("lowerdir=") && option.removePrefix("lowerdir=").split(':').any {
-                    it.endsWith("/reqable-magisk/system/etc")
-                }
-            }
-        }
-        val mounts = File("/proc/self/mounts").readLines()
-        assertTrue(mounts.isNotEmpty())
-        assertTrue(mounts.all { it.split(' ').size >= 6 })
-        val corroborating = mounts.count { it.startsWith("APatch $target overlay ") }
-        emit("rows=${entries.size} overlay=${overlays.size} source=${named.size} backing=$backing mounts=$corroborating")
         emit("statfs etc=${fsType(target)} system=${fsType("/system")} bin=${fsType("/system/bin")}")
 
         for ((label, path) in listOf(
@@ -112,11 +93,67 @@ class HybridMountReviewTest {
             val svc = stat(JniSyscallBackend.statSvc(path))
             emit("$label exists=${File(path).exists()} libc=$libc svc=$svc")
         }
+    }
 
-        // Inspect a single scan. Never repeat a behavior call to obtain a diagnostic.
+    @Test
+    fun compareAppViews() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("hybridReview") == "1")
+        val context = inst.targetContext
+        assertEquals(context.applicationInfo.uid, Process.myUid())
+        assertTrue(Process.myUid() != 0)
+        val target = "/system/etc"
         val args = InstrumentationRegistry.getArguments()
         val tier = if (args.getString("deepReview") == "1") ScanTier.L3 else ScanTier.L2
-        val report = ScanOrchestrator(context).scan(tier)
+        val capture = RootReview { File("/proc/self/mountinfo").readLines() }
+        val scanner = ScanOrchestrator(context, capture::readMounts)
+        val db = scanner.signatureSnapshot()
+        fun version() = ReviewVersion(tier, scanner.signatureSnapshot().version,
+            com.detectany.core.rules.BundledRuleSet.ruleSet.version)
+        val input = com.detectany.core.model.ScanInput(tier, android.os.Build.VERSION.SDK_INT,
+            context.applicationInfo.targetSdkVersion, null, null)
+        val enabled = args.getString("aprReview") == "1"
+        val (report, snapshot) = requireNotNull(capture.run(version().copy(db = db.version), ::version, {
+            if (enabled) observeDirectory(input, listOf(moduleFixture)) else DirectoryObservation(Visibility.OFF)
+        }) { scanner.scan(tier) })
+        val c2Result = report.collectorResults.singleOrNull { it.collector == CollectorId.C2_MOUNT }
+        val lines = snapshot.lines
+        if (enabled) {
+            val abi = if (Process.is64Bit()) android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull()
+                else android.os.Build.SUPPORTED_32_BIT_ABIS.firstOrNull()
+            val processAbi = abi?.takeIf { it in listOf("arm64-v8a", "armeabi-v7a") } ?: "unknown"
+            val usable = c2Result != null && c2Result.status != CollectorResult.Status.BLOCKED &&
+                !lines.isNullOrEmpty() && MountInfoParser.parse(lines).size == lines.size
+            emit("context abi=$processAbi launch=instrumented grant=unknown excluded=unknown")
+            if (!usable) {
+                emit("apr tier=$tier component=${snapshot.directory.state} layout=unknown")
+                return
+            }
+            val dir = snapshot.directory
+            emit("layout baseline=${snapshot.layout(false, db)} candidate=${snapshot.layout(true, db)} " +
+                "stability=${snapshot.stable ?: "unchecked"}")
+            emit("apr tier=$tier db=${snapshot.version.db} rules=${snapshot.version.rules} " +
+                "component=${dir.state} nativeDiff=${dir.nativeDiff} javaDiff=${dir.javaDiff}")
+        }
+        requireNotNull(lines)
+        val entries = MountInfoParser.parse(lines)
+        assertTrue(entries.isNotEmpty())
+        assertEquals(lines.size, entries.size)
+        val overlays = entries.filter { it.mountPoint == target && it.fstype == "overlay" }
+        val named = overlays.filter { it.source == "APatch" }
+        val backing = named.count { entry ->
+            entry.superOpts.any { option ->
+                option.startsWith("lowerdir=") && option.removePrefix("lowerdir=").split(':').any {
+                    it.endsWith("/reqable-magisk/system/etc")
+                }
+            }
+        }
+        // Standalone controls only. Never use a separate view to complete the frozen mount pair.
+        val mounts = File("/proc/self/mounts").readLines()
+        assertTrue(mounts.isNotEmpty())
+        assertTrue(mounts.all { it.split(' ').size >= 6 })
+        val corroborating = mounts.count { it.startsWith("APatch $target overlay ") }
+        emit("rows=${entries.size} overlay=${overlays.size} source=${named.size} backing=$backing mounts=$corroborating")
+
         val results = report.collectorResults
         fun row(id: CollectorId) = results.single { it.collector == id }.also {
             assertEquals(CollectorResult.Status.OK, it.status)
@@ -130,6 +167,14 @@ class HybridMountReviewTest {
         val root = model.rootCorrelation
         val refs = root?.evidenceIndices.orEmpty()
         val findings = report.findings
+        if (enabled && args.getString("rootReplay") == "1") {
+            val replays = replayRootEvidence(report, input, mountReplay = args.getString("mountReplay") == "1")
+            check(snapshot.version == version())
+            replays.forEach { r ->
+                emit("projection=${r.projection} score=${r.score} conclusive=${r.conclusive} " +
+                    "removed=${r.removed} root=${r.level} refs=${r.references} mount=${r.mount} hidden=${r.hidden}")
+            }
+        }
         val labels = refs.map { index ->
             val finding = findings[index]
             assertEquals(finding.ruleId, model.findings[index].ruleId)
@@ -200,6 +245,15 @@ class HybridMountReviewTest {
             assertEquals(0, viewCount)
         }
         val nativeCount = count(CollectorId.C2_MOUNT, nativeRule)
+        if (enabled) {
+            val baseline = snapshot.layout(false, db)
+            if (baseline != Layout.UNKNOWN) assertEquals(if (baseline == Layout.PRIMARY) 1 else 0, nativeCount)
+            assertTrue(report.findings.none { it.ruleId.contains(moduleFixture.id) })
+            assertTrue(!ReportExporter.export(report).contains(moduleFixture.path))
+            val moduleSeen = count(CollectorId.C1_PATH, "path.hybridmount.module_dir")
+            emit("roles module=$moduleSeen exactOverlay=${named.size} type=${c2.meta["systemEtcStatfs"] == "match"} " +
+                "fileProvider=$backing independentHost=unknown backend=unknown")
+        }
         emit("tier=$tier nativePair=$nativeCount score=${report.verdict.riskScore} conclusive=${report.verdict.conclusive}")
         args.getString("expectNativePair")?.let { expected ->
             assertEquals(expected.toInt(), nativeCount)

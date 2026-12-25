@@ -70,6 +70,22 @@ class SigdbToolTest {
 
     private fun envelope(file: File): SignedUpdate = UpdateCodec.json.decodeFromString(SignedUpdate.serializer(), file.readText())
 
+    @Test fun alternateLayoutsAreVerifiedAgainstTheDesktopChain() {
+        val f = fixture()
+        val pair = requireNotNull(BundledSignatureDb.db.mountPair)
+        val alt = pair.copy(parentPoint = "/sbin", childPoint = "/sbin/pts")
+        val encoded = UpdateCodec.json.encodeToString(com.detectany.data.signature.SignatureDb.MountPair.serializer(), alt)
+        fun write(n: Int, field: String) = sign(f, """{"version":${base + n},"mountPairAlternates":$field}""").first
+        assertTrue(write(1, "null") != SigdbTool.EXIT_OK)
+        assertEquals(SigdbTool.EXIT_OK, write(1, "[$encoded]"))
+        assertEquals(SigdbTool.EXIT_OK, sign(f, deltaJson(base + 2)).first)
+        assertEquals(SigdbTool.EXIT_OK, write(3, "[]"))
+        val chain = SigdbTool.loadChain(f.dbDir)
+        assertEquals(listOf(alt), chain.first().payload.mountPairAlternates.items)
+        assertNull(chain[1].payload.mountPairAlternates.items)
+        assertTrue(requireNotNull(chain.last().payload.mountPairAlternates.items).isEmpty())
+    }
+
     @Test fun signingRejectsInvalidSuPolicyBeforeWriting() {
         val f = fixture()
         val payload = """{"version":${base + 1},"paths":[{"id":"path.su.demo","path":"/fixture/su","confidence":"A","category":"ROOT_USERSPACE"}]}"""

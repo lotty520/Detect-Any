@@ -77,6 +77,9 @@ android {
         jvmTarget = "17"
     }
 
+    for (source in listOf("androidTest", "testDebug")) {
+        sourceSets.getByName(source).java.srcDir("src/review/kotlin")
+    }
     sourceSets.getByName("androidTest").java.srcDir("../core/runtime-identity/src/fixtures/kotlin")
     sourceSets.getByName("testDebug").java.srcDir("../core/runtime-identity/src/fixtures/kotlin")
 

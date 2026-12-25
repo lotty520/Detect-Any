@@ -12,6 +12,7 @@ data class SignatureEntries(
     val deviceBaselines: List<DeviceBaselineEntry> = emptyList(),
     val mountPair: MountPair? = null,
     val mountChecks: MountChecks? = null,
+    val mountPairAlternates: List<MountPair> = emptyList(),
 ) {
     data class MountChecks(val devpts: Boolean = false, val overlaySource: String? = null)
 

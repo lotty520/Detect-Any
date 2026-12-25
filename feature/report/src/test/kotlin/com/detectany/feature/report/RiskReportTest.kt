@@ -45,6 +45,107 @@ class RiskReportTest {
     private fun exportWithoutTiming(scan: DetectionEngine.ScanReport) =
         ReportExporter.export(scan.copy(elapsedMs = 0), nowMs = 42)
 
+    @Test fun correctedMountDoesNotShiftReferencesOntoAnotherFinding() {
+        val weak = overlay.copy(framework = null, raw = overlay.raw - "source" - "statfs")
+        val conflict = Finding("mount.fstype_cross.1", C2_MOUNT, Confidence.B, ROOT_KERNEL, null, "")
+        for (prefix in listOf(listOf(weak.copy(confidence = Confidence.B), conflict), listOf(weak))) {
+            val rows = prefix + overlay
+            val scan = report(c2.copy(findings = rows, meta = mapOf("root.${rows.lastIndex}" to overlay.ruleId)))
+            val ui = ReportPresenter.present(scan)
+            val out = ReportExporter.readRedacted(exportWithoutTiming(scan))
+            assertEquals(listOf(rows.lastIndex), ui.rootCorrelation?.evidenceIndices)
+            assertEquals("apatch", out.findings[rows.lastIndex].framework)
+            assertEquals(listOf(0, rows.lastIndex), ui.riskTypes.single { it.code == "R104" }.evidenceIndices)
+            assertEquals(prefix.size == 2, ui.riskTypes.any { it.code == "R101" })
+            assertEquals(ui.riskTypes, out.riskTypes)
+            assertEquals(scan.verdict.evidenceVector, out.evidenceVector)
+        }
+    }
+
+    @Test fun isolatedComponentAndInstallationDoNotAdmitAHost() {
+        val component = module.copy(ruleId = "component.kernelpatch.dir", framework = null,
+            raw = mapOf("path" to "/sys/module/kernelpatch"))
+        val isolated = c1.copy(findings = listOf(component), meta = c1.meta + ("root.0" to component.ruleId))
+        val app = CollectorResult(C5_APP_FINGERPRINT, CollectorResult.Status.OK,
+            listOf(Finding("app.apatch", C5_APP_FINGERPRINT, Confidence.B, ROOT_USERSPACE, "apatch", "")))
+        for (rows in listOf(listOf(isolated), listOf(app), listOf(app, isolated), listOf(isolated, c2))) {
+            val scan = report(*rows.toTypedArray())
+            assertTrue(hybrid.evaluate(scan)?.level in listOf(null, RootCorrelation.Level.SUSPECTED))
+            assertTrue(scan.verdict.frameworkScores.getOrDefault("apatch", 0) <= 5)
+            assertTrue(!scan.verdict.conclusive)
+        }
+        // Traditional boot or a different host does not require the module directory.
+        assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(report(kernel))?.level)
+        val other = behavior.copy(ruleId = "behavior.ksu_supercall", framework = "ksu")
+        val foreign = kernel.copy(findings = listOf(other))
+        assertTrue(admitted.evaluate(report(foreign, isolated))?.kernel.isNullOrEmpty())
+    }
+
+    @Test fun lowMountCountAndRejectedAttestationCannotReplaceThePropertyGroup() {
+        // APR-FR-006/010. Exercise the production policy and an isolated approved mount path.
+        val count = Finding("mount.too_clean", C2_MOUNT, Confidence.B, ANTI_DETECT_PRESENT, null, "",
+            mapOf("count" to "169", "baseline" to "260"))
+        val claim = Finding("attest.software_root_hardware_claim", C13_ATTESTATION, Confidence.C,
+            ATTESTATION_SPOOF, null, "")
+        val attestation = CollectorResult(C13_ATTESTATION, CollectorResult.Status.DEGRADED, listOf(claim))
+        assertEquals("R105", RiskType.of(count).name)
+        assertEquals("R106", RiskType.of(claim).name)
+        val countOnly = c2.copy(findings = listOf(count), meta = emptyMap())
+        assertEquals(null, hybrid.evaluate(report(countOnly, attestation).copy(tier = ScanTier.L3)))
+        val mounts = c2.copy(findings = listOf(overlay, count))
+        // APR-FR-006. Preserve independent anomalies even when the model has no count baseline.
+        val withCount = report(c1, mounts, props)
+        val withoutCount = report(c1, c2, props)
+        for (scan in listOf(withCount, withoutCount)) {
+            val root = requireNotNull(ReportPresenter.present(scan).rootCorrelation)
+            assertTrue(scan.verdict.conclusive)
+            assertEquals(RootCorrelation.Level.SUSPECTED, root.level)
+            assertEquals(listOf(module, overlay, property), root.evidenceIndices.map { scan.findings[it] })
+            assertTrue(root.concealment.isEmpty())
+        }
+        assertEquals(withCount.findings - count, withoutCount.findings)
+        // Without an independent A, the count can change the overall verdict but not the ROOT level.
+        val residual = props.copy(findings = listOf(property))
+        val single = report(residual)
+        val pair = report(residual, countOnly)
+        assertTrue(!single.verdict.conclusive && pair.verdict.conclusive)
+        assertEquals(ReportPresenter.present(single).rootCorrelation, ReportPresenter.present(pair).rootCorrelation)
+        for (propertyGroup in listOf(props, props.copy(findings = listOf(property)),
+            props.copy(findings = listOf(mismatch), meta = emptyMap()),
+            props.copy(findings = emptyList(), meta = emptyMap()))) {
+            val scan = report(c1, mounts, propertyGroup, attestation).copy(tier = ScanTier.L3)
+            val production = requireNotNull(ReportPresenter.present(scan).rootCorrelation)
+            assertEquals(RootCorrelation.Level.SUSPECTED, production.level)
+            assertTrue(production.concealment.isEmpty())
+            val isolated = requireNotNull(hybrid.evaluate(scan))
+            val complete = propertyGroup == props
+            assertEquals(if (complete) RootCorrelation.Level.ROOT_AND_HIDE else RootCorrelation.Level.CONFIRMED,
+                isolated.level)
+            assertEquals(if (complete) listOf(property, mismatch) else emptyList(),
+                isolated.concealment.map { scan.findings[it] })
+            for (root in listOf(production, isolated)) {
+                assertEquals(listOf(module, overlay), root.mount.map { scan.findings[it] })
+                assertTrue(root.evidenceIndices.none { scan.findings[it] in listOf(count, claim) })
+            }
+        }
+    }
+
+    @Test fun stripWholePropertyGroupBeforeAdmittingHiddenRoot() {
+        val full = report(props, kernel)
+        val stripped = report(props.copy(findings = emptyList(), meta = emptyMap()), kernel)
+        val withoutHide = RootPolicy(mapOf(token to emptySet()))
+        assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(stripped)?.level)
+        assertEquals(RootCorrelation.Level.ROOT_AND_HIDE, admitted.evaluate(full)?.level)
+        assertEquals(RootCorrelation.Level.CONFIRMED, withoutHide.evaluate(full)?.level)
+        assertEquals(RootCorrelation.Level.SUSPECTED, RootPolicy.production.evaluate(full)?.level)
+        val before = exportWithoutTiming(full)
+        for (row in listOf(props.copy(meta = mapOf("root.1" to property.ruleId)),
+            props.copy(findings = listOf(property, property)), props.copy(findings = listOf(mismatch)))) {
+            assertEquals(RootCorrelation.Level.CONFIRMED, admitted.evaluate(report(kernel, row))?.level)
+        }
+        assertEquals(before, exportWithoutTiming(full))
+    }
+
     @Test fun singleCertifiedKernelAndSeparateConcealmentHaveDistinctGates() {
         val direct = report(kernel)
         assertTrue(!direct.verdict.conclusive)
@@ -82,6 +183,38 @@ class RiskReportTest {
     private val c2 = CollectorResult(C2_MOUNT, CollectorResult.Status.OK, listOf(overlay),
         mapOf("root.0" to overlay.ruleId, "systemEtcStatfs" to "match"))
     private val hybrid = RootPolicy(emptyMap(), HybridMountApproval.ROOT_AND_ZYGISK)
+
+    @Test fun sharedPolicyDomainCannotStandInForAnAdmittedKernelResponse() {
+        // APR-FR-005/006. A shared domain is ambiguous even with a stale response marker.
+        val label = Finding("behavior.selinux_label.magisk", C8_BEHAVIOR, Confidence.B,
+            ROOT_KERNEL, "magisk", "fixture", mapOf("errno" to "1"))
+        for (meta in listOf(emptyMap(), kernel.meta)) {
+            val labels = kernel.copy(findings = listOf(label), meta = meta)
+            val alone = report(labels)
+            assertEquals(null, admitted.evaluate(alone))
+            assertEquals(null, ReportPresenter.present(alone).rootCorrelation)
+            val withProperties = report(labels, props)
+            val root = requireNotNull(admitted.evaluate(withProperties))
+            assertEquals(RootCorrelation.Level.SUSPECTED, root.level)
+            assertEquals(listOf(1), root.evidenceIndices)
+            assertTrue(root.kernel.isEmpty() && root.concealment.isEmpty())
+        }
+        val together = kernel.copy(findings = listOf(behavior, label))
+        val scan = report(together)
+        assertEquals(listOf(0), admitted.evaluate(scan)?.evidenceIndices)
+        assertEquals(RootPolicy.production.evaluate(report(kernel)), RootPolicy.production.evaluate(scan))
+    }
+
+    @Test fun fallbackMountSourceDoesNotConfirmHostOrEarnAPatchRuleBonus() {
+        // The APatch source string alone does not identify which host ran the mount module.
+        for (scan in listOf(report(c2), report(c1, c2), report(c2, c1))) {
+            val root = requireNotNull(ReportPresenter.present(scan).rootCorrelation)
+            assertEquals(RootCorrelation.Level.SUSPECTED, root.level)
+            assertTrue(!root.mountConfirmed && root.kernel.isEmpty() && root.concealment.isEmpty())
+            assertTrue(scan.verdict.frameworkScores.getOrDefault("apatch", 0) <= 5)
+            assertTrue(!scan.verdict.conclusive)
+        }
+    }
 
     @Test fun artOverrideAndSoftwareAttestationCannotConfirmOrImplyConcealment() {
         val point = "/apex/com.android.art/bin/dex2oat64"
@@ -147,6 +280,72 @@ class RiskReportTest {
             }
             assertEquals(null, hybrid.evaluate(report(row.copy(status = CollectorResult.Status.BLOCKED))))
             assertEquals(null, hybrid.evaluate(report(row.copy(findings = listOf(hit.copy(confidence = Confidence.B))))))
+        }
+    }
+
+    @Test fun testInstrumentationCanChangeTheDeviceVerdictWithoutAddingRootEvidence() {
+        // APR-FR-007/011. Compare the scoring inputs of the two launch modes in isolation.
+        val file = Finding("path.frida.server", C1_PATH, Confidence.B, INSTRUMENTATION, "frida", "")
+        val path = c1.copy(findings = listOf(file), meta = PathCoverage(1, 0, 1, 0).toMeta())
+        val native = overlay.copy(ruleId = "mount.native_pair", raw = mapOf(
+            "mountPoint" to "/work", "fstype" to "tmpfs", "source" to "APatch",
+        ))
+        val mount = c2.copy(findings = listOf(native), meta = mapOf("root.0" to native.ruleId))
+        val runner = Finding("automation.instrumented", C11_BEHAVIORAL, Confidence.B, AUTOMATION,
+            "instrumentation", "")
+        val normal = report(path, mount)
+        val testing = report(path, mount, CollectorResult(C11_BEHAVIORAL, CollectorResult.Status.OK, listOf(runner)))
+        assertEquals(20, normal.verdict.riskScore)
+        assertTrue(!normal.verdict.conclusive)
+        assertEquals(50, testing.verdict.riskScore)
+        assertTrue(testing.verdict.conclusive)
+        val root = requireNotNull(ReportPresenter.present(normal).rootCorrelation)
+        assertEquals(RootCorrelation.Level.SUSPECTED, root.level)
+        assertEquals(listOf(1), root.evidenceIndices)
+        assertEquals(root, ReportPresenter.present(testing).rootCorrelation)
+        assertEquals(null, ReportPresenter.present(report(path)).rootCorrelation)
+    }
+
+    @Test fun productionKeepsRootTracesWhenIndependentEvidenceDisappears() {
+        // APR-FR-005/006. Remove each of the six observations independently, including
+        // combinations not observed on a device. A boot mismatch alone is not a ROOT reference.
+        val su = Finding("path.su.system", C1_PATH, Confidence.C, ROOT_USERSPACE, null, "",
+            mapOf("path" to "/system/bin/su"))
+        val art = Finding("mount.art_compiler.example", C2_MOUNT, Confidence.C, HOOK, "example", "",
+            mapOf("mountPoint" to "/apex/com.android.art/bin/dex2oat64",
+                "evidence" to "module_art_compiler", "pathSignature" to "path.example"))
+        val observations = listOf(module, su, overlay, art, property, behavior)
+        for (mask in 0 until (1 shl observations.size)) {
+            val active = observations.filterIndexed { i, _ -> mask and (1 shl i) != 0 }
+            val rows = listOf(c1, c2, props, kernel).map { row ->
+                val selected = active.filter { it.collector == row.collector }
+                val meta = when (row.collector) {
+                    C1_PATH -> PathCoverage(selected.size, 2 - selected.size, 1, 0).toMeta()
+                    C2_MOUNT -> if (overlay in selected) mapOf("systemEtcStatfs" to "match") else emptyMap()
+                    C8_BEHAVIOR -> if (behavior in selected) kernel.meta - "root.0" else emptyMap()
+                    else -> emptyMap()
+                }.toMutableMap()
+                selected.forEachIndexed { i, finding ->
+                    if (finding != su) meta["root.$i"] = if (finding == behavior) token else finding.ruleId
+                }
+                row.copy(findings = if (row.collector == C3_PROPERTY) selected + mismatch else selected, meta = meta)
+            }
+            val scan = report(*rows.toTypedArray())
+            val presented = ReportPresenter.present(scan)
+            val root = presented.rootCorrelation
+            assertEquals((active + mismatch).map { it.ruleId }.sorted(), presented.findings.map { it.ruleId }.sorted())
+            assertTrue(scan.verdict.conclusive)
+            // ROOT-FR-009. An unpaired directory remains a finding, outside the ROOT summary.
+            val expected = if (overlay in active) active else active - module
+            if (expected.isEmpty()) {
+                assertEquals(null, root, "mask=$mask")
+                continue
+            }
+            val actual = requireNotNull(root) { "mask=$mask" }
+            assertEquals(RootCorrelation.Level.SUSPECTED, actual.level, "mask=$mask")
+            assertEquals(expected, actual.evidenceIndices.sorted().map { scan.findings[it] }, "mask=$mask")
+            assertEquals(module in active && overlay in active, actual.mount.isNotEmpty())
+            assertTrue(!actual.mountConfirmed && actual.kernel.isEmpty() && actual.concealment.isEmpty())
         }
     }
 

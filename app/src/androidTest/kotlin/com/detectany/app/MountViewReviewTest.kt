@@ -42,6 +42,19 @@ class MountViewReviewTest {
         inst.sendStatus(2, Bundle().apply { putString("mountReview", line) })
     }
 
+    @Test fun alternateLayoutReplay() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("aprReview") == "1")
+        val pair = requireNotNull(BundledSignatureDb.db.mountPair)
+        val lines = listOf("2 1 0:1 / /sbin rw - ${pair.parentType} ${pair.source} rw",
+            "3 2 0:2 / /sbin/pts rw - ${pair.childType} ${pair.source} rw")
+        val snapshot = ReviewSnapshot(ReviewVersion(ScanTier.L2, BundledSignatureDb.db.version,
+            com.detectany.core.rules.BundledRuleSet.ruleSet.version), lines, null, DirectoryObservation(Visibility.OFF))
+        assertEquals(Layout.ABSENT, snapshot.layout(false))
+        assertEquals(Layout.ALTERNATE, snapshot.layout(true))
+        assertEquals(Layout.UNKNOWN, snapshot.copy(lines = null).layout(true))
+        emit("syntheticLayoutReplay=verified")
+    }
+
     /** Controlled replay only. System state and the ordinary scan are never modified. */
     @Test fun missingDeclarationReplay() {
         val profile = InstrumentationRegistry.getArguments().getString("mountReplay")

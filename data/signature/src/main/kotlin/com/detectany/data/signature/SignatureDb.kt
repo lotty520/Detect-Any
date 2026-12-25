@@ -1,6 +1,10 @@
 package com.detectany.data.signature
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 /**
  * Versioned signature data allows updates independently of app releases.
@@ -21,7 +25,20 @@ data class SignatureDb(
     val overlaySources: Map<String, String> = emptyMap(),
     val mountPair: MountPair? = null,
     val mountChecks: MountChecks? = null,
+    val mountPairAlternates: AlternateLayouts = AlternateLayouts(),
 ) {
+    // A missing field inherits on delta. [] must round-trip, and JSON null is invalid.
+    @Serializable(with = LayoutCodec::class)
+    data class AlternateLayouts(val items: List<MountPair>? = null)
+
+    object LayoutCodec : KSerializer<AlternateLayouts> {
+        private val list = ListSerializer(MountPair.serializer())
+        override val descriptor = list.descriptor
+        override fun deserialize(decoder: Decoder) = AlternateLayouts(list.deserialize(decoder))
+        override fun serialize(encoder: Encoder, value: AlternateLayouts) =
+            list.serialize(encoder, requireNotNull(value.items))
+    }
+
     @Serializable
     data class MountChecks(val devpts: Boolean = false, val overlaySource: String? = null)
 
@@ -139,10 +156,12 @@ data class SignatureDb(
 }
 
 /** Validate both the unmerged input (before duplicate IDs disappear) and the effective snapshot. */
-internal fun SignatureDb.validationError(): String? {
+internal fun SignatureDb.validationError(partial: Boolean = false): String? {
     val token = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}")
     mountChecks?.overlaySource?.let { if (!token.matches(it)) return "invalid overlay check source" }
-    mountPair?.let { pair ->
+    val alternates = mountPairAlternates.items.orEmpty()
+    if (alternates.size > 1) return "too many alternate layouts"
+    for (pair in listOfNotNull(mountPair) + alternates) {
         if (!listOf(pair.source, pair.framework, pair.parentType, pair.childType).all(token::matches)) {
             return "invalid mount pair identifier"
         }
@@ -151,6 +170,19 @@ internal fun SignatureDb.validationError(): String? {
             pair.childPoint.substringBeforeLast('/', "") != pair.parentPoint ||
             !token.matches(pair.childPoint.substringAfterLast('/'))
         ) return "invalid mount pair path"
+    }
+    alternates.singleOrNull()?.let { alt ->
+        val main = mountPair
+        if (main == null) {
+            if (!partial) return "missing primary mount pair"
+        } else {
+            if (alt.source != main.source || alt.framework != main.framework ||
+                alt.parentType != main.parentType || alt.childType != main.childType
+            ) return "incompatible alternate layout"
+            if (alt.parentPoint == main.parentPoint || alt.parentPoint.startsWith(main.parentPoint + "/") ||
+                main.parentPoint.startsWith(alt.parentPoint + "/")
+            ) return "overlapping mount pairs"
+        }
     }
     val ids = HashSet<String>()
     val targets = HashSet<String>()

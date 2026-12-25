@@ -140,6 +140,7 @@ class MountCollector(
     private val mountPair: SignatureEntries.MountPair? = null,
     private val mountChecks: SignatureEntries.MountChecks? = null,
     private val views: MountViewProbe = MountViewProbe(),
+    private val alternateLayouts: List<SignatureEntries.MountPair> = emptyList(),
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C2_MOUNT
@@ -170,7 +171,7 @@ class MountCollector(
         val lines = readMountView(mountInfoReader)?.takeIf { it.isNotEmpty() || checks == null }
         val entries = MountInfoParser.parse(lines.orEmpty())
         // A skipped row could hide a stacked mount. Keep independent observations.
-        val completeSnapshot = lines != null && entries.size == lines.size
+        val completeSnapshot = !lines.isNullOrEmpty() && entries.size == lines.size
         val stDevs = if (lines == null) emptyMap() else stDevPaths.mapNotNull { p -> statSampler(p)?.let { p to it } }.toMap()
         val baseline = if (lines == null) null else baselineLookup(deviceModel())
         val effectiveAnalyzer = baseline?.let {
@@ -192,8 +193,8 @@ class MountCollector(
             rootMeta["root.${findings.size}"] = finding.ruleId
             findings.add(finding)
         }
-        val primary = if (completeSnapshot) mountPair?.findIn(entries) else null
-        if (primary != null) trace(primary)
+        val selected = mountPair?.selectLayout(entries, completeSnapshot, alternateLayouts)
+        if (selected != null) trace(selected)
         val source = checks?.overlaySource
         val provider = source?.let(overlaySources::get)?.takeIf { it.isNotBlank() }
         val stats by lazy { views.statistics() }
@@ -204,7 +205,7 @@ class MountCollector(
             if (views.matches(stats, mountPair.source, mountPair.parentPoint, mountPair.parentType) &&
                 views.matches(stats, mountPair.source, mountPair.childPoint, mountPair.childType)
             ) rootMeta["nativeStats"] = "match"
-            if (primary == null && (lines == null || completeSnapshot) &&
+            if (selected == null && (lines == null || completeSnapshot) &&
                 entries.none { it.mountPoint == mountPair.parentPoint || it.mountPoint == mountPair.childPoint }
             ) {
                 trace(Finding(
@@ -231,8 +232,8 @@ class MountCollector(
 
         // Compare filesystem types against mount declarations.
         val tmpfsCount = entries.count { it.fstype == "tmpfs" }
-        for (e in entries) {
-            if (e.mountPoint !in FS_CROSS_SAMPLE_POINTS) continue
+        val partitions = if (completeSnapshot) visiblePartitions(entries) else emptyList()
+        for (e in partitions) {
             val expectedMagic = FSTYPE_MAGIC[e.fstype] ?: continue
             val actual = filesystemType(e.mountPoint) ?: continue
             if (actual != expectedMagic) {
@@ -255,8 +256,8 @@ class MountCollector(
         CollectorResult(
             collector = id,
             status = when {
-                lines != null -> CollectorResult.Status.OK
-                findings.isNotEmpty() -> CollectorResult.Status.DEGRADED
+                completeSnapshot -> CollectorResult.Status.OK
+                entries.isNotEmpty() || findings.isNotEmpty() -> CollectorResult.Status.DEGRADED
                 else -> CollectorResult.Status.BLOCKED
             },
             findings = findings,
@@ -281,7 +282,7 @@ class MountCollector(
 
     private fun filesystemType(path: String): Long? = try {
         val result = statfsSampler(path)
-        if (result.size == 5 && result[0] == 0L) result[2] else null
+        if (result.size == 5 && result[0] == 0L && result[1] == 0L) result[2] else null
     } catch (_: LinkageError) {
         null
     } catch (_: RuntimeException) {
@@ -311,6 +312,55 @@ internal const val SYSTEM_ETC = "/system/etc"
 
 /** Sample filesystem type codes from Linux magic.h. */
 private val FS_CROSS_SAMPLE_POINTS = setOf("/", "/data", "/system", "/vendor", "/product")
+
+/**
+ * MFP-FR-001. All sampled partitions are immediate children of / in the path tree.
+ * A stack is a chain of mount IDs at one path. Only the top root can expose children.
+ * Require every row at the target to be accounted for, including any hidden branches.
+ */
+internal fun visiblePartitions(entries: List<MountEntry>): List<MountEntry> {
+    val ids = entries.groupingBy { it.mountId }.eachCount()
+    val points = entries.filter { it.mountPoint in FS_CROSS_SAMPLE_POINTS }.groupBy { it.mountPoint }
+    val roots = points["/"] ?: return emptyList()
+    val base = roots.singleOrNull { it.parentId == it.mountId || it.parentId !in ids }
+        ?: return emptyList()
+    if (base.parentId < 0) return emptyList()
+
+    fun unique(row: MountEntry) = row.mountId > 0 && ids[row.mountId] == 1
+    if (!unique(base)) return emptyList()
+    val rootChildren = roots.filterNot { it === base }.associateBy { it.parentId }
+    var root = base
+    repeat(roots.size - 1) {
+        root = rootChildren[root.mountId]?.takeIf(::unique) ?: return emptyList()
+    }
+    val rootIds = roots.mapTo(mutableSetOf()) { it.mountId }
+
+    fun visibleChild(rows: List<MountEntry>): MountEntry? {
+        if (!rows.all(::unique)) return null
+        val children = rows.groupBy { it.parentId }
+        // Count reachable rows. Missing parents, self-links and detached cycles leave a gap.
+        val queue = java.util.ArrayDeque<MountEntry>()
+        rows.filterTo(queue) { it.parentId in rootIds }
+        var reachable = 0
+        while (queue.isNotEmpty()) {
+            reachable++
+            children[queue.removeFirst().mountId]?.let(queue::addAll)
+        }
+        if (reachable != rows.size) return null
+        var top = children[root.mountId]?.singleOrNull() ?: return null
+        while (true) {
+            val next = children[top.mountId] ?: return top
+            top = next.singleOrNull() ?: return null
+        }
+    }
+
+    val visible = mutableSetOf(root.mountId)
+    for ((point, rows) in points) {
+        if (point != "/") visibleChild(rows)?.let { visible.add(it.mountId) }
+    }
+    // Preserve the original order of independent findings and their report indices.
+    return entries.filter { it.mountId in visible }
+}
 
 private val FSTYPE_MAGIC = mapOf(
     "ext4" to 0xEF53L,

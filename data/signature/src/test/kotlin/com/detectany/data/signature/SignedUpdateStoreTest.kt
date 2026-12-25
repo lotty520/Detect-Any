@@ -99,6 +99,41 @@ class SignedUpdateStoreTest {
         assertFalse(File(dir, "signature/update.json.tmp").exists(), "Atomic writes should leave no temporary files")
     }
 
+    @Test fun alternateLayoutsReplayOnlyCompleteDependencies() {
+        val k = key()
+        val disk = store()
+        val primary = requireNotNull(BundledSignatureDb.db.mountPair)
+        val alternate = primary.copy(parentPoint = "/sbin", childPoint = "/sbin/pts")
+        fun envelope(n: Int, items: List<SignatureDb.MountPair>? = null, full: Boolean = false): String {
+            val db = SignatureDb(base + n, mountPairAlternates = SignatureDb.AlternateLayouts(items))
+            return signed(k, SignedUpdate(db.version, if (full) null else db.version - 1, db, ""))
+        }
+        fun restart(n: Int, count: Int) {
+            val fresh = SignatureStore(verifier = SignatureVerifier(k.pubB64))
+            disk.load(fresh)
+            assertEquals(base + n, fresh.current().version)
+            assertEquals(count, LocalAppLists.EMPTY.collectorEntries(fresh.current()).mountPairAlternates.size)
+        }
+        disk.save(envelope(1, listOf(alternate)))
+        restart(1, 1)
+        disk.save(envelope(2))
+        restart(2, 1)
+        store(maxFileBytes = file().length().toInt()).save(envelope(3, emptyList()))
+        restart(2, 1)
+        // A process stopped before rename can leave a partial temporary file.
+        File(file().parentFile, file().name + ".tmp").writeText("[")
+        restart(2, 1)
+        disk.save(envelope(3, listOf(primary)))
+        disk.save(envelope(4))
+        restart(2, 1)
+        disk.save(envelope(3, emptyList()))
+        restart(3, 0)
+        disk.save(envelope(4, listOf(alternate)))
+        restart(4, 1)
+        disk.save(envelope(6, full = true))
+        restart(6, 0)
+    }
+
     @Test fun suSnapshotsReplayReplaceAndClearAtomically() {
         val k = key()
         fun fresh() = SignatureStore(verifier = SignatureVerifier(k.pubB64))

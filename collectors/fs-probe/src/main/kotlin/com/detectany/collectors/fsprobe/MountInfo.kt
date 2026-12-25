@@ -33,7 +33,7 @@ object MountInfoParser {
         val tail = line.substring(dash + 3).trim()
         val headFields = head.split(Regex("\\s+"))
         if (headFields.size < 6) return null
-        val tailFields = tail.split(Regex("\\s+"))
+        val tailFields = tail.split(Regex("\\s+"), limit = 3)
         if (tailFields.size < 3) return null
         val ids = headFields[0].toLongOrNull() ?: return null
         val pid = headFields[1].toLongOrNull() ?: return null
@@ -51,7 +51,9 @@ object MountInfoParser {
             mountOpts = headFields[5].split(","),
             fstype = tailFields[0],
             source = unescape(tailFields[1]),
-            superOpts = tailFields[2].split(","),
+            superOpts = if (tailFields[0] == "overlay" && '\\' in tailFields[2]) {
+                tailFields[2].split(optionSeparator)
+            } else tailFields[2].split(","),
         )
     }
 
@@ -127,24 +129,61 @@ private fun MountEntry.isStockSystemOverlay(): Boolean {
     return superOpts == listOf("ro", "seclabel", "lowerdir=$layers")
 }
 
-/** Match only unambiguous, canonical writable-layer options for root classification. */
-internal fun MountEntry.hasModuleLayer(): Boolean {
-    val seen = mutableSetOf<String>()
-    var found = false
-    for (option in superOpts) {
-        val key = option.substringBefore('=')
-        if (key != "upperdir" && key != "workdir") continue
-        val path = option.substringAfter('=', "")
-        if (!seen.add(key) || !path.startsWith('/') || '\\' in path ||
-            path.drop(1).split('/').any { it.isEmpty() || it == "." || it == ".." }
-        ) return false
-        if (path == "/data/adb" || path.startsWith("/data/adb/")) found = true
+// Split before interpreting escapes. A mountinfo-encoded backslash before a delimiter
+// is ambiguous, so never promote the following text to a separate option or layer.
+private val optionSeparator = Regex("""(?<!\\)(?<!\\134),""")
+private val layerSeparator = Regex("""(?<!\\)(?<!\\134):""")
+private val literalEscape = Regex("""\\(?:040|054|072|[:,])""")
+private const val PATH_MAX = 4096
+
+private fun canonicalLayer(path: String): Boolean {
+    if (!path.startsWith('/') || path.length >= PATH_MAX || path.any { it <= ' ' }) return false
+    if (path.length >= PATH_MAX / 3 && path.toByteArray().size >= PATH_MAX) return false
+    // Recognized escaped literals cannot introduce a slash, dot or module prefix.
+    val normalized = if ('\\' in path) literalEscape.replace(path, "_") else path
+    if (normalized.any { it == '\\' || it == ':' || it == ',' }) return false
+    return normalized == "/" || normalized.drop(1).split('/').none { it.isEmpty() || it == "." || it == ".." }
+}
+
+private enum class ModuleEvidence { NONE, BACKING, WRITABLE }
+
+/** MFP-FR-002. Grade each key independently. ROOT still requires strict writable options. */
+private fun MountEntry.moduleEvidence(): ModuleEvidence {
+    var backing = false
+    var writable = false
+    var strict = true
+    for (key in listOf("lowerdir", "upperdir", "workdir")) {
+        val options = superOpts.filter { it.substringBefore('=') == key }
+        if (options.isEmpty()) continue
+        val value = options.singleOrNull()?.substringAfter('=', "").orEmpty()
+        val lower = key == "lowerdir"
+        val paths = if (lower) value.split(layerSeparator) else listOf(value)
+        val valid = paths.all(::canonicalLayer)
+        if (!lower && (!valid || value == "/" || '\\' in value)) strict = false
+        if (valid && paths.any { it == "/data/adb" || it.startsWith("/data/adb/") }) {
+            backing = true
+            if (!lower) writable = true
+        }
     }
-    return found
+    return when {
+        writable && strict -> ModuleEvidence.WRITABLE
+        backing -> ModuleEvidence.BACKING
+        else -> ModuleEvidence.NONE
+    }
+}
+
+/** APR-FR-002. Pure selection on the complete parsed table. No metadata reads for alternates. */
+fun SignatureEntries.MountPair.selectLayout(
+    entries: List<MountEntry>,
+    complete: Boolean,
+    alternates: List<SignatureEntries.MountPair> = emptyList(),
+): Finding? {
+    if (!complete) return null
+    return findIn(entries) ?: alternates.singleOrNull()?.findIn(entries)
 }
 
 /** ROOT-FR-010. A mount and its direct child are one observation in one namespace. */
-internal fun SignatureEntries.MountPair.findIn(entries: List<MountEntry>): Finding? {
+private fun SignatureEntries.MountPair.findIn(entries: List<MountEntry>): Finding? {
     val parent = entries.singleOrNull { it.mountPoint == parentPoint } ?: return null
     val child = entries.singleOrNull { it.mountPoint == childPoint } ?: return null
     if (parent.source != source || child.source != source ||
@@ -238,13 +277,16 @@ class MountAnalyzer(
         // Stock vendor partitions may legitimately use overlayfs. Inspect the backing directories.
         entries.filter { it.fstype == "overlay" }.forEach { e ->
             val provider = overlaySources[e.source]?.takeIf { it.isNotBlank() }
-            val moduleOverlay = e.superOpts.any { it.contains("/data/adb") }
-            val oemStock = provider == null && !moduleOverlay && (
+            // Preserve previously reported lookalikes even on OEM partitions, at C only.
+            val trace = e.superOpts.any { it.contains("/data/adb") }
+            val oemStock = provider == null && !trace && (
                 e.mountPoint == "/product" || e.mountPoint.startsWith("/product/") ||
                     e.mountPoint == "/oem" || e.mountPoint.startsWith("/oem/") ||
                     e.isStockSystemOverlay()
                 )
             if (oemStock) return@forEach
+            val module = if (trace) e.moduleEvidence() else ModuleEvidence.NONE
+            val moduleOverlay = module != ModuleEvidence.NONE
             val evidence = buildMap {
                 put("fstype", e.fstype)
                 put("mountPoint", e.mountPoint)
@@ -256,7 +298,8 @@ class MountAnalyzer(
                 collector = CollectorId.C2_MOUNT,
                 confidence = if (moduleOverlay) Confidence.B else Confidence.C,
                 category = Finding.Category.ROOT_USERSPACE,
-                framework = provider ?: inferFramework(e),
+                // A shared module directory does not identify the mount host.
+                framework = provider ?: "magisk".takeIf { e.hasMagiskSource() },
                 detail = buildString {
                     append("Overlay mount at ${e.mountPoint}")
                     if (provider != null) append(" with source ${e.source}")
@@ -264,7 +307,7 @@ class MountAnalyzer(
                 },
                 raw = evidence,
             ))
-            if (provider != null || (moduleOverlay && e.hasModuleLayer())) onRootMount(lastIndex, last())
+            if (provider != null || module == ModuleEvidence.WRITABLE) onRootMount(lastIndex, last())
         }
 
         // Residual mount paths provide weak evidence.
@@ -297,8 +340,8 @@ class MountAnalyzer(
             )
         }
 
-        // Compare mount count with a conservative per-model lower bound.
-        baselineMountCount?.let { base ->
+        // Skipped rows invalidate the count, not independent observations on valid rows.
+        baselineMountCount?.takeIf { completeSnapshot && entries.isNotEmpty() }?.let { base ->
             if (entries.size < base) {
                 add(
                     Finding(
@@ -338,11 +381,6 @@ class MountAnalyzer(
     // A module's directory name can contain the name of an unrelated mount provider.
     private fun MountEntry.hasMagiskSource() = source.equals("magisk", ignoreCase = true)
 
-    private fun inferFramework(e: MountEntry): String? = when {
-        e.hasMagiskSource() -> "magisk"
-        e.mountPoint.contains("/adb/modules", true) -> "ksu"
-        else -> null
-    }
 }
 
 /** Bundled path signatures. */

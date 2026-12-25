@@ -32,7 +32,8 @@ class SystemCaProbeTest {
     }
 
     private fun scan(
-        mounts: () -> List<String> = { emptyList() },
+        // Readable mount table without a CA overlay. An empty table is a coverage failure.
+        mounts: () -> List<String> = { listOf("2 1 8:1 / / ro - ext4 fixture ro") },
         store: () -> KeyStore = { store(1) },
         match: ((X500Principal) -> String?)? = { "example" },
     ) = MountCollector(
@@ -69,6 +70,13 @@ class SystemCaProbeTest {
     }
 
     @Test fun restrictedSourcesRetainIndependentEvidence() {
+        for (rows in listOf(emptyList(), listOf("unparseable"))) {
+            val caOnly = scan({ rows })
+            assertEquals(Status.DEGRADED, caOnly.status)
+            assertEquals("complete", caOnly.meta["systemCa"])
+            assertEquals("system_ca.example", caOnly.findings.single().ruleId)
+            assertEquals(Status.BLOCKED, scan({ rows }, { store(0) }).status)
+        }
         val denied = scan({ throw SecurityException() })
         assertEquals(Status.DEGRADED, denied.status)
         assertEquals("system_ca.example", denied.findings.single().ruleId)

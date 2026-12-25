@@ -29,7 +29,11 @@ import java.io.File
 /**
  * Wire collectors from a single signature snapshot.
  */
-class ScanOrchestrator(context: Context) {
+class ScanOrchestrator internal constructor(
+    context: Context,
+    private val mountInfoReader: () -> List<String>,
+) {
+    constructor(context: Context) : this(context, { File("/proc/self/mountinfo").readLines() })
 
     internal companion object {
         // Define the expected set independently of registration so missing collectors affect
@@ -230,13 +234,16 @@ class ScanOrchestrator(context: Context) {
         }.start()
     }
 
+    internal fun signatureSnapshot() = signatureStore.current()
+
     private fun buildCollectors(): List<Collector> {
-        val db = signatureStore.current()
+        val db = signatureSnapshot()
         val entries = localLists.collectorEntries(db)
         val caProfiles = db.systemCas.takeIf { it.isNotEmpty() }?.let { SystemCaProfiles(it)::match }
         return listOf(
             PathProbeCollector(paths = entries.paths),
             MountCollector(
+                mountInfoReader = mountInfoReader,
                 fsEntries = entries.filesystems,
                 pathEntries = entries.paths,
                 overlaySources = db.overlaySources,
