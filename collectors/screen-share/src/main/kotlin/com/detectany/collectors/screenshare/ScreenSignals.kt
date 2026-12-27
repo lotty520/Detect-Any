@@ -8,78 +8,44 @@ import com.detectany.core.model.CollectorId.C12_SCREEN_SHARE
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
-import java.io.IOException
+import com.detectany.core.nativeplatform.views.screen.ScreenTable
 import java.io.InputStream
 
-internal enum class Access { COMPLETE, UNKNOWN, TRUNCATED, UNAVAILABLE, INSUFFICIENT, NOT_CONFIGURED }
-
-internal data class Endpoints(val access: Access, val count: Int = 0)
+internal typealias Access = com.detectany.core.nativeplatform.views.screen.Access
+internal typealias Endpoints = com.detectany.core.nativeplatform.views.screen.Endpoints
+internal typealias ServiceState = com.detectany.core.nativeplatform.views.screen.ServiceState
+internal fun serviceState(pkg: String, settings: String?) = com.detectany.core.nativeplatform.views.screen.serviceStates(listOf(pkg), settings).single()
 
 internal object ScreenEndpoints {
-    const val BYTES = 256 * 1024
-    const val LINES = 2048
-    const val LINE = 2048
-    private val columns = Regex("\\s+")
-    private val socket = Regex("@scrcpy_[^\\s\\u0000]+")
+    const val BYTES = ScreenTable.BYTES
+    const val LINES = ScreenTable.LINES
+    const val LINE = ScreenTable.LINE
 
     fun read(api: Int, target: Int, open: () -> InputStream): Endpoints {
         val cap = ProbeCap.status(Probe.PROC_NET_UNIX, PlatformEnv(api, target, null))
-        if (cap.capability != ProbeCapability.ALLOWED) return Endpoints(Access.UNAVAILABLE)
-        return try {
-            open().buffered().use { stream ->
-                val row = StringBuilder()
-                var lines = 0
-                var hits = 0
-                var bytes = 0
-                while (true) {
-                    val char = stream.read()
-                    if (char < 0 && row.isEmpty()) break
-                    if ((char >= 0 && ++bytes > BYTES) || lines >= LINES) return Endpoints(Access.TRUNCATED)
-                    if (char < 0 || char == 10) {
-                        val fields = row.toString().trimStart().split(columns, limit = 8)
-                        if (fields.size == 8 && fields[0].endsWith(':') && fields[6].toLongOrNull() != null &&
-                            socket.matches(fields[7])) hits++
-                        lines++
-                        row.clear()
-                    } else {
-                        if (row.length >= LINE) return Endpoints(Access.TRUNCATED)
-                        row.append(char.toChar())
-                    }
-                }
-                if (lines == 0) Endpoints(Access.UNKNOWN) else Endpoints(Access.COMPLETE, hits)
-            }
-        } catch (_: IOException) {
-            Endpoints(Access.UNAVAILABLE)
-        } catch (_: SecurityException) {
-            Endpoints(Access.UNAVAILABLE)
-        }
+        return ScreenTable.read(cap.capability == ProbeCapability.ALLOWED, "scrcpy", open)
     }
-}
-
-internal enum class ServiceState { ENABLED, NOT_LISTED, UNKNOWN }
-
-internal fun serviceState(pkg: String, settings: String?): ServiceState {
-    if (settings.isNullOrBlank()) return ServiceState.UNKNOWN
-    var malformed = false
-    val component = Regex("""([a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*)/\.?[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*""")
-    for (entry in settings.splitToSequence(':')) {
-        val match = component.matchEntire(entry)
-        if (match == null) malformed = true
-        else if (match.groupValues[1] == pkg) return ServiceState.ENABLED
-    }
-    return if (malformed) ServiceState.UNKNOWN else ServiceState.NOT_LISTED
 }
 
 internal fun remoteApps(
     packages: Map<String, String>,
     installed: (String) -> Boolean,
     services: () -> String?,
+): List<Finding> = remoteApps(packages, installed, services, null)
+
+internal fun remoteApps(
+    packages: Map<String, String>,
+    installed: (String) -> Boolean,
+    services: () -> String?,
+    facts: ScreenObservation?,
 ): List<Finding> {
     val matches = packages.filterKeys { pkg -> runCatching { installed(pkg) }.getOrDefault(false) }
     if (matches.isEmpty()) return emptyList()
     val settings = runCatching(services).getOrNull()
-    return matches.map { (pkg, alias) ->
-        val state = serviceState(pkg, settings)
+    val states = com.detectany.core.nativeplatform.views.screen.serviceStates(matches.keys.toList(), settings)
+    return matches.entries.mapIndexed { index, (_, alias) ->
+        val state = states[index]
+        facts?.remote(alias, state)
         Finding(
             "screenshare.remote_desktop.$alias", C12_SCREEN_SHARE,
             if (state == ServiceState.ENABLED) Confidence.B else Confidence.C,
@@ -90,7 +56,7 @@ internal fun remoteApps(
 }
 
 /** Sample each channel once. Only a complete channel contributes direct evidence. */
-internal class ScreenSignals {
+internal class ScreenSignals(private val facts: ScreenObservation? = null) {
     private val meta = linkedMapOf<String, String>()
     private val findings = mutableListOf<Finding>()
 
@@ -145,9 +111,12 @@ internal class ScreenSignals {
         return if (observed) CollectorResult.Status.OK else CollectorResult.Status.BLOCKED
     }
 
-    fun result(displayEvents: Map<String, String> = emptyMap()) = CollectorResult(
-        collector = C12_SCREEN_SHARE,
-        status = status(),
-        findings = findings.toList(), meta = meta + displayEvents,
-    )
+    fun result(displayEvents: Map<String, String> = emptyMap()): CollectorResult {
+        facts?.capture(meta, displayEvents)
+        return CollectorResult(
+            collector = C12_SCREEN_SHARE,
+            status = status(),
+            findings = findings.toList(), meta = meta + displayEvents,
+        )
+    }
 }

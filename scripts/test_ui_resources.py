@@ -3,7 +3,7 @@ import re
 import unittest
 import xml.etree.ElementTree as ET
 
-from check_public_docs import ROOT, SIMPLIFIED_CHINESE, _translation
+from check_public_docs import ROOT, SDK_SIMPLIFIED_CHINESE, SIMPLIFIED_CHINESE, _translation
 
 
 class UiResourcesTest(unittest.TestCase):
@@ -22,11 +22,14 @@ class UiResourcesTest(unittest.TestCase):
         value = "\u626b\u63cf"
         line = f'<string name="tab_scan">{value}</string>'
         self.assertTrue(_translation(SIMPLIFIED_CHINESE, line))
+        self.assertTrue(_translation(SDK_SIMPLIFIED_CHINESE, line))
+        self.assertFalse(_translation("app/src/sdkScan/res/values/strings.xml", line))
         self.assertTrue(_translation(SIMPLIFIED_CHINESE, f'<item quantity="other">{value}</item>'))
         for path in ["app/src/main/res/values/strings.xml", "README.md", "src/View.kt"]:
             self.assertFalse(_translation(path, line))
         for invalid in [f"<!-- {value} -->", f'<string name="{value}">Scan</string>', line + f"<!-- {value} -->"]:
             self.assertFalse(_translation(SIMPLIFIED_CHINESE, invalid))
+            self.assertFalse(_translation(SDK_SIMPLIFIED_CHINESE, invalid))
 
     def test_locale_has_matching_keys_and_format_arguments(self):
         def catalog(file):
@@ -45,6 +48,10 @@ class UiResourcesTest(unittest.TestCase):
 
         original = catalog("app/src/main/res/values/strings.xml")
         self.assertEqual(original, catalog(SIMPLIFIED_CHINESE))
+        sdk = catalog("app/src/sdkScan/res/values/strings.xml")
+        self.assertEqual(sdk, catalog(SDK_SIMPLIFIED_CHINESE))
+        for key in sdk:
+            self.assertEqual(original[key], sdk[key], key)
         risk_source = ROOT / "feature/report/src/main/kotlin/com/detectany/feature/report/RiskReport.kt"
         codes = re.findall(r'^    (R\d+)\("', risk_source.read_text(), re.M)
         self.assertTrue(codes)

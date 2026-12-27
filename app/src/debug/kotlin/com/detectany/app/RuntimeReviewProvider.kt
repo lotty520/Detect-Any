@@ -15,6 +15,8 @@ import kotlin.concurrent.thread
 class RuntimeReviewProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         val app = context?.applicationContext as? DetectAnyApp ?: return false
+        // A pending legacy review must not run a second L2 scan in the SDK build.
+        if (app.collectionController != null) return true
         val marker = File(app.filesDir, "runtime-review.once")
         if (!marker.isFile || !marker.delete()) return true
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {

@@ -11,6 +11,9 @@
     <string name="scan_subtitle">检查设备是否存在 Root 权限、代码注入或其他系统改动。</string>
     <string name="tier_l1">L1 快速</string>
     <string name="tier_l2">L2 全面</string>
+    <string name="collected_only">%1$s 已采集 · 未评估风险</string>
+    <string name="collection_desc">离线试点使用公开 v26 配置，部分信号受限。数据不上传，不评分，不生成报告。</string>
+    <string name="collection_stats">有数据的块 %1$d/%2$d · %3$d 字节\n采集耗时 %4$d 毫秒</string>
     <string name="tier_l3">L3 深度</string>
     <string name="tier_l1_desc">检查文件路径与系统属性。</string>
     <string name="tier_l2_desc">12 个采集器 · 特征库 v%1$d</string>

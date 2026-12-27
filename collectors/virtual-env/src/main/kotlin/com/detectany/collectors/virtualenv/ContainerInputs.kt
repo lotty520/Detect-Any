@@ -34,9 +34,12 @@ internal class ContainerInputs(
     val parent: Reading<String>,
 ) {
     // Keep the production decision independent of all candidate observations.
-    fun baseline(): List<Finding> = buildList {
+    fun baseline(facts: VirtualObservation? = null): List<Finding> = buildList {
         val missing = ContainerMatching.packageMissing(packages.value, self)
         val mismatch = ContainerMatching.cgroupUidMismatch(cgroup.value.orEmpty(), uid)
+        facts?.missing = missing.takeUnless { packages.value.isNullOrEmpty() }
+        facts?.mismatch = mismatch.takeIf { cgroup.value != null }
+        facts?.path = parent.value?.let { ContainerMatching.pathMismatch(it, self) }
         if (missing || mismatch) {
             add(Finding(
                 "virtual.uid_mismatch", CollectorId.C10_VIRTUAL_ENV, Confidence.C,

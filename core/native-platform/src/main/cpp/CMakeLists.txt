@@ -10,7 +10,15 @@ add_library(detectany_native SHARED
         probes.cpp
         guard.cpp)
 
+if (DA_ONLINE)
+    target_compile_definitions(detectany_native PRIVATE DA_ONLINE=1)
+endif ()
+
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    if (DA_PILOT)
+        target_compile_definitions(detectany_native PRIVATE DA_PILOT=1)
+        target_sources(detectany_native PRIVATE ../../debug/cpp/path_codec.c ../../debug/cpp/smaps_count.c)
+    endif ()
     target_sources(detectany_native PRIVATE ../../debug/cpp/linker_coverage.cpp ../../debug/cpp/identity.cpp)
     target_link_libraries(detectany_native dl)
 endif ()

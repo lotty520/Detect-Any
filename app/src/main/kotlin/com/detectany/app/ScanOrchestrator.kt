@@ -31,8 +31,12 @@ import java.io.File
  */
 class ScanOrchestrator internal constructor(
     context: Context,
+    private val observe: ((Collector) -> Collector)?,
     private val mountInfoReader: () -> List<String>,
 ) {
+    internal constructor(context: Context, mountInfoReader: () -> List<String>) :
+        this(context, null, mountInfoReader)
+
     constructor(context: Context) : this(context, { File("/proc/self/mountinfo").readLines() })
 
     internal companion object {
@@ -241,7 +245,7 @@ class ScanOrchestrator internal constructor(
         val entries = localLists.collectorEntries(db)
         val caProfiles = db.systemCas.takeIf { it.isNotEmpty() }?.let { SystemCaProfiles(it)::match }
         return listOf(
-            PathProbeCollector(paths = entries.paths),
+            PathProbeCollector(paths = entries.paths).let { observe?.invoke(it) ?: it },
             MountCollector(
                 mountInfoReader = mountInfoReader,
                 fsEntries = entries.filesystems,
@@ -251,28 +255,38 @@ class ScanOrchestrator internal constructor(
                 mountChecks = entries.mountChecks,
                 baselineLookup = { model -> entries.deviceBaselines.firstOrNull { it.model == model } },
                 caMatcher = caProfiles,
-            ),
-            PropertyCollector(signatureEntries = entries.properties),
-            EndpointCollector(entries = entries.sockets),
-            AppFingerprintCollector.fromContext(appContext, entries.apps),
+            ).let { observe?.invoke(it) ?: it },
+            PropertyCollector(signatureEntries = entries.properties).let { observe?.invoke(it) ?: it },
+            EndpointCollector(entries = entries.sockets).let { observe?.invoke(it) ?: it },
+            AppFingerprintCollector.fromContext(appContext, entries.apps).let { observe?.invoke(it) ?: it },
             MemoryMapCollector(installation = {
                 appContext.applicationInfo.let { it.sourceDir to it.splitSourceDirs }
-            }),
-            CodeIntegrityCollector(ownLib = { CodeIntegrityCollector.locateOwnLib(appContext) }),
-            BehaviorCollector(BundledSignatureDb.toSupercallSpecs(db)),
-            com.detectany.collectors.instrumentprobe.InstrumentProbeCollector(),
-            com.detectany.collectors.virtualenv.VirtualEnvCollector(appContext),
+            }).let { observe?.invoke(it) ?: it },
+            CodeIntegrityCollector(ownLib = { CodeIntegrityCollector.locateOwnLib(appContext) })
+                .let { observe?.invoke(it) ?: it },
+            BehaviorCollector(BundledSignatureDb.toSupercallSpecs(db)).let { observe?.invoke(it) ?: it },
+            com.detectany.collectors.instrumentprobe.InstrumentProbeCollector().let { observe?.invoke(it) ?: it },
+            com.detectany.collectors.virtualenv.VirtualEnvCollector(appContext).let { observe?.invoke(it) ?: it },
             com.detectany.collectors.behaviorcheck.BehaviorCheckCollector(
                 appContext,
                 AccessibilityPolicy(localLists.automationPackages, localLists.componentMarkers, localLists.accessibilityAllowlist),
-            ),
-            com.detectany.collectors.screenshare.ScreenShareCollector(appContext, localLists.remoteDesktop),
+            ).let { observe?.invoke(it) ?: it },
+            com.detectany.collectors.screenshare.ScreenShareCollector(appContext, localLists.remoteDesktop)
+                .let { observe?.invoke(it) ?: it },
         )
     }
 
     val selfGuardConfigured: Boolean get() = selfGuard.integrityConfigured
 
-    fun scan(tier: ScanTier): DetectionEngine.ScanReport {
+    internal class ScanTimings {
+        var inspection: SelfGuardService.Inspection? = null
+        val tasks = DetectionEngine.Timings()
+        var guardNs = 0L
+    }
+
+    fun scan(tier: ScanTier): DetectionEngine.ScanReport = scan(tier, null)
+
+    internal fun scan(tier: ScanTier, timings: ScanTimings?): DetectionEngine.ScanReport {
         val input = ScanInput(
             tier = tier,
             apiLevel = android.os.Build.VERSION.SDK_INT,
@@ -281,8 +295,13 @@ class ScanOrchestrator internal constructor(
             abi = android.os.Build.SUPPORTED_ABIS.firstOrNull(),
         )
         // Include self-protection findings in the verdict.
+        val start = if (timings != null) System.nanoTime() else 0L
         val inspection = selfGuard.inspectWithStatus()
-        return engine.scan(input, tier, extraFindings = inspection.findings)
+        if (timings != null) {
+            timings.guardNs = System.nanoTime() - start
+            timings.inspection = inspection.takeIf { observe != null && tier == ScanTier.L2 }
+        }
+        return engine.scan(input, tier, inspection.findings, timings?.tasks)
             .copy(traceReadable = inspection.traceReadable)
     }
 }

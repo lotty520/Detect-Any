@@ -1,0 +1,42 @@
+scope L1 signatures=26 rules=4 lists=empty
+database bc76f2af06fad8eae7a2f8932391f093a2a9b9ef71ec93f849a03b24df4fa239
+C1.target path.frida.server
+C1.target path.frida.hkuda
+C1.target path.frida.florida
+C1.target path.frida.gadget
+C3.target ro.boot.verifiedbootstate
+C3.target ro.dalvik.vm.native.bridge
+C3.target ro.zygisk.denylists
+C3.target ro.magisk.version
+C3.target kcmdline.loaded
+C3.target ro.build.fingerprint
+C3.target ro.bootimage.build.fingerprint
+C3.target ro.build.version.incremental
+C3.target ro.vendor.build.version.incremental
+C3.target ro.build.tags
+C3.target ro.bootimage.build.tags
+C3.target ro.product.model
+C3.target ro.vendor.product.model
+C3.target ro.product.device
+C3.target ro.vendor.product.device
+C3.target ro.product.brand
+C3.target ro.vendor.product.brand
+C3.pair prop.build_pair.fingerprint
+C3.pair prop.build_pair.incremental
+C3.pair prop.build_pair.tags
+C3.pair prop.build_pair.model
+C3.pair prop.build_pair.device
+C3.pair prop.build_pair.brand
+C3.recheck ro.boot.verifiedbootstate
+C1.branch present absent denied failed thrown
+C1.branch native-match native-fields native-existence native-errno native-incomparable
+C1.branch java-match java-size java-confirmed java-unstable java-denied java-skipped
+C1.branch all-resolved partial all-denied all-failed mixed-blocked
+C3.branch exact-hit missing empty contains-hit contains-miss
+C3.branch same different fallback-left fallback-right fallback-both empty-side unavailable-side
+C3.branch boot-green boot-other boot-null boot-empty residue-present residue-absent
+C3.branch tags-test tags-release
+compare paths-same-errno=0 paths-different-errno=50 blocked-failures=0,1,4
+compare tags-release=0 tags-test=4 boot-green=50 boot-orange=10 boot-empty=10 boot-null=50
+revision c3-unknown=limited-or-unavailable c3-truncated=no-dependent-evidence
+revision unplanned=no-credit duplicate=no-credit c13-error=no-credit c13-null=no-credit

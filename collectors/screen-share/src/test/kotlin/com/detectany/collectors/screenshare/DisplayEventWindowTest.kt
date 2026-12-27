@@ -1,6 +1,7 @@
 package com.detectany.collectors.screenshare
 
-import com.detectany.collectors.screenshare.DisplayEventWindow.Kind
+import com.detectany.core.nativeplatform.views.screen.DisplayEventWindow
+import com.detectany.core.nativeplatform.views.screen.DisplayEventWindow.Kind
 import com.detectany.core.model.CollectorResult
 import kotlin.test.Test
 import kotlin.test.assertEquals

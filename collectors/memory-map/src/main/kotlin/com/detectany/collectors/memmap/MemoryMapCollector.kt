@@ -9,6 +9,7 @@ import com.detectany.core.model.ScanInput
 import com.detectany.core.nativeplatform.ProbeJni
 import com.detectany.core.model.ScanTier
 import com.detectany.data.signature.hostingEvidence
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * C6 compares memory maps, file descriptors and loader observations.
@@ -24,7 +25,26 @@ class MemoryMapCollector(
 
     override val id: CollectorId = CollectorId.C6_MEMORY_MAP
 
-    override fun collect(input: ScanInput): CollectorResult = try {
+    fun observeOnce() = Observed()
+
+    inner class Observed internal constructor() : Collector {
+        override val id = this@MemoryMapCollector.id
+        private val started = AtomicBoolean()
+        @Volatile var observation: MemoryObservation? = null
+            private set
+
+        override fun collect(input: ScanInput): CollectorResult {
+            if (!started.compareAndSet(false, true)) return CollectorResult(id, CollectorResult.Status.BLOCKED)
+            val capture = if (input.tier == ScanTier.L2) MemoryCapture() else null
+            val result = collectRound(input, capture)
+            observation = capture?.completed
+            return result
+        }
+    }
+
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null)
+
+    private fun collectRound(input: ScanInput, capture: MemoryCapture?): CollectorResult = try {
         // Capture the loader list before maps. Libraries loaded between reads can then appear only
         // in maps, avoiding false missing-library findings.
         val session = CodeSourceSession.token(input.tier)
@@ -39,9 +59,11 @@ class MemoryMapCollector(
         }
         val smaps = if (mapsSuspicious) MapsParser.parseSmapsPrivateDirty(smapsReader()) else emptyMap()
         val visibility = rwxProbe()
-        val findings = MemoryMapAnalyzer.analyze(maps, smaps, fdNames(), solistSnapshot, visibility)
+        val findings = MemoryMapAnalyzer.analyzeRound(maps, smaps, fdNames(), solistSnapshot, visibility, capture)
         val review = if (visibility >= 0 && input.tier != ScanTier.L1 && installation != null)
-            reviewSources(installation, maps, solistSnapshot, findings) else null
+            reviewSources(installation, maps, solistSnapshot, findings, capture) else null
+        val execAnon = maps.count { it.executable && it.path == null }
+        capture?.finish(visibility, maps.size, execAnon, mapsSuspicious, solistSnapshot.size)
         CollectorResult(
             collector = id,
             status = if (visibility < 0) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
@@ -49,89 +71,21 @@ class MemoryMapCollector(
             meta = mapOf(
                 "rwxVisibility" to visibility.toString(),
                 "mappings" to maps.size.toString(),
-                "execAnon" to maps.count { it.executable && it.path == null }.toString(),
+                "execAnon" to execAnon.toString(),
             ) + CodeSourceSession.inspect(session, review),
         )
     } catch (e: Throwable) {
+        capture?.failed()
         CollectorResult(collector = id, status = CollectorResult.Status.BLOCKED, meta = mapOf("error" to (e.message ?: e.javaClass.simpleName)))
     }
 }
 
-/** Parse memory mappings. */
-data class MapEntry(val start: Long, val end: Long, val perms: String, val path: String?) {
-    val executable: Boolean get() = perms.contains("x")
-    val writable: Boolean get() = perms.contains("w")
-}
-
-object MapsParser {
-    // Match da_maps::kFields. Offsets address the source bytes, never UTF-16 indices.
-    private const val STRIDE = 5
-
-    internal fun checked(lines: List<String>): List<MapEntry> {
-        val maps = parse(lines)
-        check(maps.isNotEmpty() && maps.size == lines.size && maps.all { it.start < it.end }) {
-            "invalid maps snapshot"
-        }
-        return maps
-    }
-
-    /** C6 only. A failed fast path reuses the same snapshot, never a second proc read. */
-    fun parseSnapshot(bytes: ByteArray): List<MapEntry> {
-        val fields = try {
-            ProbeJni.parseMaps(bytes)
-        } catch (_: UnsatisfiedLinkError) {
-            null
-        }
-        return decodeSnapshot(bytes, fields)
-    }
-
-    internal fun decodeSnapshot(bytes: ByteArray, fields: LongArray?): List<MapEntry> {
-        if (fields == null) return checked(bytes.inputStream().bufferedReader().use { it.readLines() })
-        check(fields.isNotEmpty() && fields.size % STRIDE == 0) { "invalid maps layout" }
-        return List(fields.size / STRIDE) { i ->
-            val offset = i * STRIDE
-            val permissionsAt = fields[offset + 2].toInt()
-            val start = fields[offset + 3].toInt()
-            val size = fields[offset + 4].toInt()
-            if (permissionsAt == -1) {
-                return@List parse(listOf(String(bytes, start, size, Charsets.UTF_8))).single()
-            }
-            val perms = String(bytes, permissionsAt, 4, Charsets.US_ASCII)
-            val path = if (size == 0) null else String(bytes, start, size, Charsets.UTF_8)
-            MapEntry(fields[offset], fields[offset + 1], perms, path)
-        }
-    }
-
-    fun parse(lines: List<String>): List<MapEntry> = lines.mapNotNull { line ->
-        val addr = line.substringBefore(' ').trim()
-        if (!addr.contains('-')) return@mapNotNull null
-        val s = addr.substringBefore('-').toLongOrNull(16) ?: return@mapNotNull null
-        val e = addr.substringAfter('-').toLongOrNull(16) ?: return@mapNotNull null
-        val perms = line.split(Regex("\\s+")).getOrNull(1) ?: return@mapNotNull null
-        val path = line.trim().split(Regex("\\s+")).lastOrNull { it.startsWith("/") }
-        MapEntry(s, e, perms, path)
-    }
-
-    /** Index private dirty memory in KB by mapping start. */
-    fun parseSmapsPrivateDirty(lines: List<String>): Map<Long, Long> {
-        val out = mutableMapOf<Long, Long>()
-        var current: Long? = null
-        for (line in lines) {
-            val addr = line.substringBefore(' ').trim()
-            if (addr.contains('-')) {
-                current = addr.substringBefore('-').toLongOrNull(16)
-            } else if (line.startsWith("Private_Dirty:")) {
-                val kb = line.split(Regex("\\s+")).getOrNull(1)?.toLongOrNull()
-                val c = current
-                if (c != null && kb != null) out[c] = kb
-            }
-        }
-        return out
-    }
-}
+typealias MapEntry = com.detectany.core.nativeplatform.views.MapEntry
+typealias MapsParser = com.detectany.core.nativeplatform.views.MapsParser
 
 /** Analyze snapshots without Android dependencies. */
 object MemoryMapAnalyzer {
+    private val knownFragments = listOf("lspd", "riru", "XposedBridge.jar", "libzygisk", "edxp")
 
     fun analyze(
         maps: List<MapEntry>,
@@ -139,39 +93,47 @@ object MemoryMapAnalyzer {
         fdNames: List<String>,
         solist: List<String>,
         rwxProbeResult: Int,
+    ): List<Finding> = analyzeRound(maps, privateDirty, fdNames, solist, rwxProbeResult, null)
+
+    internal fun analyzeRound(
+        maps: List<MapEntry>, privateDirty: Map<Long, Long>, fdNames: List<String>,
+        solist: List<String>, rwxProbeResult: Int, capture: MemoryCapture?,
     ): List<Finding> = buildList {
         // Inspect anonymous and memory-backed labels.
-        maps.filter { m ->
-            val p = m.path ?: return@filter false
-            p.contains("memfd:") && (p.contains("zygisk") || p.contains("lsposed") || p.contains("jit-cache-zygisk"))
-        }.forEach { m ->
+        maps.forEachIndexed { index, m ->
+            val p = m.path ?: return@forEachIndexed
+            if (!p.contains("memfd:") || !(p.contains("zygisk") || p.contains("lsposed") ||
+                    p.contains("jit-cache-zygisk"))) return@forEachIndexed
+            val secondary = p.contains("lsposed")
+            capture?.label(index, backing = if (secondary) 2 else 1)
             add(
                 Finding(
                     ruleId = "mem.injected_memfd",
                     collector = CollectorId.C6_MEMORY_MAP,
                     confidence = Confidence.B,
                     category = Finding.Category.ZYGISK,
-                    framework = if (m.path!!.contains("lsposed")) "lsposed" else "zygisknext",
+                    framework = if (secondary) "lsposed" else "zygisknext",
                     detail = "memfd mapping: ${m.path}",
-                    raw = mapOf("path" to m.path!!),
+                    raw = mapOf("path" to p),
                 ),
             )
         }
 
         // Match known path fragments.
-        maps.filter { m ->
-            val p = m.path ?: return@filter false
-            listOf("lspd", "riru", "XposedBridge.jar", "libzygisk", "edxp").any { p.contains(it, ignoreCase = true) }
-        }.forEach { m ->
+        maps.forEachIndexed { index, m ->
+            val p = m.path ?: return@forEachIndexed
+            if (knownFragments.none { p.contains(it, ignoreCase = true) }) return@forEachIndexed
+            val specific = p.contains("lspd", true)
+            capture?.label(index, fragment = if (specific) 2 else 1)
             add(
                 Finding(
                     ruleId = "mem.known_path",
                     collector = CollectorId.C6_MEMORY_MAP,
                     confidence = Confidence.C,
                     category = Finding.Category.HOOK,
-                    framework = if (m.path!!.contains("lspd", true)) "lsposed" else null,
+                    framework = if (specific) "lsposed" else null,
                     detail = "Suspicious mapping path: ${m.path}",
-                    raw = mapOf("path" to m.path!!),
+                    raw = mapOf("path" to p),
                 ),
             )
         }
@@ -180,6 +142,7 @@ object MemoryMapAnalyzer {
         privateDirty.forEach { (start, kb) ->
             val entry = maps.firstOrNull { it.start == start }
             if (entry?.path?.contains("libart") == true && kb > 0 && entry.executable) {
+                if (capture != null) capture.dirty++
                 add(
                     Finding(
                         ruleId = "mem.libart_cow",
@@ -196,6 +159,7 @@ object MemoryMapAnalyzer {
 
         // Resolve descriptor links for related paths.
         fdNames.filter { it.startsWith("/data/adb") }.forEach { fd ->
+            if (capture != null) capture.descriptors++
             add(
                 Finding(
                     ruleId = "mem.fd_data_adb",
@@ -216,6 +180,7 @@ object MemoryMapAnalyzer {
             if (name == "[anon-linker]") continue
             val covered = maps.any { m -> bias >= m.start && bias < m.end }
             if (!covered && name.isNotBlank()) {
+                if (capture != null) capture.uncovered++
                 add(
                     Finding(
                         ruleId = "mem.hidden_mapping",

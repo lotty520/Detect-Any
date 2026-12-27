@@ -1,9 +1,9 @@
-package com.detectany.collectors.screenshare
+package com.detectany.core.nativeplatform.views.screen
 
 import java.util.ArrayDeque
 
 /** One foreground registration. Retains neither display identities nor screen contents. */
-internal class DisplayEventWindow(private val now: () -> Long) {
+class DisplayEventWindow(private val now: () -> Long) {
     enum class Kind { ADDED, REMOVED, CHANGED }
     private data class Event(val time: Long, val kind: Kind)
 

@@ -1,0 +1,19 @@
+enum Visibility VISIBILITY_UNSPECIFIED FAILED UNAVAILABLE INVISIBLE VISIBLE
+enum Role ROLE_UNSPECIFIED ANCHOR ENGINE BRIDGE
+Label 1 backing uint32 ! 1 0 2 observation
+Label 2 fragment uint32 ! 1 0 2 observation
+Source 1 role Role ! 1 1 3 observation
+Source 2 root uint32 ! 1 0 1024 observation
+MemorySample 1 version uint32 ! 1 1 1 binding
+MemorySample 2 visibility Visibility ! 1 1 4 coverage
+MemorySample 3 mappings uint32 ! 1 0 16384 observation
+MemorySample 4 exec_anon uint32 ! 1 0 16384 observation
+MemorySample 5 smaps_read bool ! 1 0 1 coverage
+MemorySample 6 loaders uint32 ! 1 0 1024 observation
+MemorySample 7 dirty uint32 ! 1 0 64 observation
+MemorySample 8 descriptors uint32 ! 1 0 64 observation
+MemorySample 9 uncovered uint32 ! 1 0 64 observation
+MemorySample 10 labels Label * 64 1 4 observation
+MemorySample 11 reviewed bool ! 1 0 1 coverage
+MemorySample 12 target uint32 ! 1 0 1 observation
+MemorySample 13 sources Source * 64 1 5 observation

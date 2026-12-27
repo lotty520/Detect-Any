@@ -9,6 +9,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.detectany.collectors.screenshare.DisplayEventMonitor
 import com.detectany.collectors.screenshare.ScreenShareCollector
+import com.detectany.core.nativeplatform.views.screen.DisplayHistory
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.ScanTier
 import org.junit.Assert.*
@@ -34,7 +35,7 @@ class DisplayEventMonitorTest {
 
     // Only our own SDK object is inspected, to model an already queued callback after teardown.
     private fun currentListener(): DisplayManager.DisplayListener {
-        val owner = DisplayEventMonitor::class.java.getDeclaredField("owner")
+        val owner = DisplayHistory::class.java.getDeclaredField("owner")
             .apply { isAccessible = true }.get(null)
         return owner.javaClass.getDeclaredField("registration")
             .apply { isAccessible = true }.get(owner) as DisplayManager.DisplayListener

@@ -22,6 +22,17 @@ dependencyResolutionManagement {
 
 rootProject.name = "Detect-Any"
 
+val pilot = providers.gradleProperty("DA_PILOT").orNull == "true"
+val online = providers.gradleProperty("DA_ONLINE").orNull == "true"
+require(!online || !pilot) { "Build the online and pilot distributions separately" }
+if (pilot || online) includeBuild("protocol")
+if (online) include(":online-sdk")
+if (pilot) {
+    include(":collector-sdk")
+    include(":shark-transport")
+    include(":pilot-collector")
+}
+
 // Application and library modules.
 include(":app")
 

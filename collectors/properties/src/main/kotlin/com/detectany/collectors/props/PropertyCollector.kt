@@ -5,6 +5,7 @@ import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
+import com.detectany.core.model.ObservedRound
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.SignatureEntries
 import com.detectany.core.nativeplatform.SystemPropertiesBridge
@@ -12,22 +13,37 @@ import com.detectany.core.nativeplatform.SystemPropertiesBridge
 /**
  * C3 examines property values, consistency and storage gaps.
  */
-class PropertyCollector(
+class PropertyCollector @JvmOverloads constructor(
     private val props: () -> Map<String, String> = { SystemPropertiesBridge().list() },
     private val areaScanner: () -> List<PropertyAreaFile> = { scanPropertyArea() },
     private val signatureEntries: List<SignatureEntries.PropertyEntry> = defaultPropertyEntries(),
+    private val directReader: ((String) -> String?)? = null,
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C3_PROPERTY
 
     /** Inject direct reads in host tests. */
     private fun nativePropGet(key: String): String? =
-        runCatching { com.detectany.core.nativeplatform.PropJni.propGet(key) }.getOrNull()
+        runCatching {
+            if (directReader != null) directReader.invoke(key)
+            else com.detectany.core.nativeplatform.PropJni.propGet(key)
+        }.getOrNull()
 
     /** Inputs for property storage checks. */
     data class PropertyAreaFile(val name: String, val size: Long, val readable: Boolean, val ownerUid: Int?)
 
-    override fun collect(input: ScanInput): CollectorResult = try {
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null)
+
+    fun observeFull(expected: List<SignatureEntries.PropertyEntry>): ObservedRound<FullPropertyObservation> {
+        require(expected == signatureEntries && expected.size <= 64)
+        return ObservedRound(this) { input ->
+            val facts = FullPropertyObservation()
+            val result = collectRound(input, facts)
+            result to facts.takeIf { result.status == CollectorResult.Status.OK && it.areas.size <= 64 }
+        }
+    }
+
+    private fun collectRound(input: ScanInput, facts: FullPropertyObservation?): CollectorResult = try {
         // Use targeted reads for L1 and full enumeration at higher tiers.
         val map = if (input.tier == com.detectany.core.model.ScanTier.L1) {
             l1DirectReadMap()
@@ -37,9 +53,9 @@ class PropertyCollector(
         val areaFindings = if (input.tier == com.detectany.core.model.ScanTier.L1) {
             emptyList()
         } else {
-            PropertyAnalyzer.analyzeArea(areaScanner())
+            PropertyAnalyzer.analyzeArea(areaScanner(), facts)
         }
-        val propertyFindings = PropertyAnalyzer.analyze(map, signatureEntries, directRead = ::nativePropGet)
+        val propertyFindings = PropertyAnalyzer.analyzeRound(map, signatureEntries, ::nativePropGet, facts)
         val findings = propertyFindings + areaFindings
         val exactKeys = signatureEntries.groupBy { it.id }.mapValues { it.value.singleOrNull()?.keyPrefix }
         val meta = mutableMapOf("count" to map.size.toString())
@@ -59,17 +75,19 @@ class PropertyCollector(
 
     /** Include exact signature keys and boot state keys. */
     private fun l1DirectReadMap(): Map<String, String> = buildMap {
-        val directKeys = mutableSetOf("ro.boot.verifiedbootstate")
-        signatureEntries.forEach { e ->
-            if (!e.keyPrefix.startsWith("init.svc.")) directKeys.add(e.keyPrefix)
-        }
-        PropertyAnalyzer.PIF_PAIRS.forEach { (_, main, mirror) ->
-            directKeys.add(main); directKeys.add(mirror)
-        }
-        directKeys.forEach { k -> nativePropGet(k)?.let { put(k, it) } }
+        quickKeys(signatureEntries).forEach { k -> nativePropGet(k)?.let { put(k, it) } }
     }
 
     companion object {
+        fun quickKeys(entries: List<SignatureEntries.PropertyEntry>): Set<String> = buildSet {
+            add("ro.boot.verifiedbootstate")
+            entries.forEach { if (!it.keyPrefix.startsWith("init.svc.")) add(it.keyPrefix) }
+            PropertyAnalyzer.PIF_PAIRS.forEach { (_, main, mirror) ->
+                add(main)
+                add(mirror)
+            }
+        }
+
         /** Native metadata describing property storage. */
         internal fun scanPropertyArea(): List<PropertyAreaFile> {
             val dir = java.io.File("/dev/__properties__")
@@ -110,6 +128,13 @@ object PropertyAnalyzer {
         map: Map<String, String>,
         entries: List<SignatureEntries.PropertyEntry>,
         directRead: (String) -> String? = { null },
+    ): List<Finding> = analyzeRound(map, entries, directRead, null)
+
+    internal fun analyzeRound(
+        map: Map<String, String>,
+        entries: List<SignatureEntries.PropertyEntry>,
+        directRead: (String) -> String?,
+        facts: FullPropertyObservation?,
     ): List<Finding> = buildList {
         for (entry in entries) {
             // Apply prefix and value conditions together.
@@ -119,6 +144,7 @@ object PropertyAnalyzer {
                 it.key.startsWith(entry.keyPrefix) &&
                     (valueCond == null || it.value.contains(valueCond))
             }
+            facts?.predicates?.add(hit != null)
             // For residual keys the value may be immaterial.
             if (hit == null && entry.keyPrefix.startsWith("ro.") && valueCond == null) {
                 // Exact read-only property matches.
@@ -158,6 +184,11 @@ object PropertyAnalyzer {
             // Some vendors omit keys from enumeration. Try the direct reader.
             val main = map[mainKey] ?: directRead(mainKey)
             val mirror = map[mirrorKey] ?: directRead(mirrorKey)
+            facts?.pairs?.add(when {
+                main.isNullOrEmpty() || mirror.isNullOrEmpty() -> 0
+                main == mirror -> 1
+                else -> 2
+            })
             if (!main.isNullOrEmpty() && !mirror.isNullOrEmpty() && main != mirror) {
                 add(
                     Finding(
@@ -175,9 +206,13 @@ object PropertyAnalyzer {
 
         // Boot properties can be missing from the snapshot.
         val vbs = directRead("ro.boot.verifiedbootstate") ?: map["ro.boot.verifiedbootstate"]
+        facts?.boot = when (vbs) { null -> 0; "green" -> 1; else -> 2 }
+        facts?.debug = map["ro.debuggable"] == "1"
+        facts?.testKeys = map["ro.build.tags"]?.contains("test-keys") == true
         if (vbs == "green") {
             val zygiskResidual = map.keys.any { it.startsWith("ro.zygisk.") }
             val magiskResidual = map.keys.any { it.startsWith("ro.magisk.") || it.startsWith("init.svc.magisk") }
+            facts?.residue = zygiskResidual || magiskResidual
             if (zygiskResidual || magiskResidual) {
                 add(
                     Finding(
@@ -225,8 +260,13 @@ object PropertyAnalyzer {
     /**
      * Ignore inaccessible storage when checking for empty property areas.
      */
-    fun analyzeArea(files: List<PropertyCollector.PropertyAreaFile>): List<Finding> = buildList {
+    fun analyzeArea(files: List<PropertyCollector.PropertyAreaFile>): List<Finding> = analyzeArea(files, null)
+
+    internal fun analyzeArea(
+        files: List<PropertyCollector.PropertyAreaFile>, facts: FullPropertyObservation?,
+    ): List<Finding> = buildList {
         files.filter { !it.readable || it.size == 0L }.forEach { f ->
+            facts?.area(f)
             add(
                 Finding(
                     ruleId = "prop.area_anomaly.${f.name.hashCode().toUInt()}",

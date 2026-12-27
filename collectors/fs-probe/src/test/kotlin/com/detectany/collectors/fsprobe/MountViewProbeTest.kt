@@ -54,6 +54,45 @@ class MountViewProbeTest {
         mountChecks = checks, mountPair = config, alternateLayouts = alternatives, views = MountViewProbe(metadata, fd, statistics),
     ).collect(ScanInput(tier, 35, 35, null, null))
 
+    @Test fun layoutCaptureReusesOriginalReadsAndRejectsOverflow() {
+        val checks = native.copy(overlaySource = pair.source)
+        val providers = mapOf(pair.source to pair.framework)
+        val plan = SignatureEntries(filesystems = defaultFsEntries(), mountPair = pair, mountChecks = checks)
+        val calls = mutableListOf<String>()
+        val input = ScanInput(ScanTier.L2, 35, 35, null, null)
+        fun source(rows: List<String>) = MountCollector(
+            mountInfoReader = { calls.add("view"); rows }, filesystemsReader = { calls.add("fs"); emptyList() },
+            deviceModel = { "test" }, stDevPaths = emptyList(), mountPair = pair, mountChecks = checks,
+            overlaySources = providers, statfsSampler = { path ->
+                calls.add("type:$path")
+                longArrayOf(0, 0, types.getValue(path), 0, 0)
+            },
+            views = MountViewProbe({ calls.add("node:$it"); nodes[it] }, { calls.add("id:$it"); ids[it] },
+                { calls.add("stats"); stats }),
+        )
+        for (rows in listOf(listOf(root, overlay) + primary, listOf(root), primary + "invalid",
+            List(64) { overlay }, List(65) { overlay })) {
+            calls.clear()
+            val original = source(rows).collect(input)
+            val trace = calls.toList()
+            calls.clear()
+            val observer = source(rows).observeLayout(plan, null, emptyList(), providers)
+            assertEquals(original, observer.collect(input))
+            assertEquals(trace, calls)
+            if (rows.size > 64) {
+                assertNull(observer.layout)
+                assertTrue(observer.relations != null)
+            } else {
+                val layout = checkNotNull(observer.layout)
+                assertEquals(rows.count { it == overlay }, layout.overlays.size)
+                assertEquals(rows.containsAll(primary) && "invalid" !in rows, layout.pair)
+                assertTrue(layout.shapeConfirmed)
+                assertEquals(rows.size < 64 && "invalid" !in rows, layout.overlayConfirmed)
+                assertEquals(overlay in rows, layout.etcDeclared)
+            }
+        }
+    }
+
     @Test fun compatibilityIsMemoryOnlyAndShapeIsNotRescored() {
         val alt = pair.copy(parentPoint = "/sbin", childPoint = "/sbin/pts")
         val rows = listOf(root) + primary.map { it.replace("/debug_ramdisk", "/sbin") }

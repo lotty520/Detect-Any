@@ -1,7 +1,6 @@
 package com.detectany.app
 
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
@@ -53,7 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
-class MainActivity : ComponentActivity() {
+class MainActivity : CollectionActivity() {
 
     /** Remove the recording callback on stop and retain observed state in the monitor. */
     private var screenRecordingHandle: AutoCloseable? = null
@@ -62,10 +61,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Keep content clear of system bars on older OEM skins.
         this.enableEdgeToEdge()
-        // Reuse the application instance across activity recreation.
-        val orchestrator = (application as? DetectAnyApp)?.scanOrchestrator ?: ScanOrchestrator(applicationContext)
+        val app = application as DetectAnyApp
+        val collection = app.collectionController
         // Only debug builds accept a scan trigger without UI input.
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.DEBUG && collection == null) {
+            val orchestrator = app.scanOrchestrator
             androidx.core.content.ContextCompat.registerReceiver(
                 this,
                 object : android.content.BroadcastReceiver() {
@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
             }
             DetectAnyTheme {
                 Surface {
-                    AppShell(remember { ScanController(orchestrator) }, language) { selected ->
+                    AppShell(collection ?: remember { ScanController(app.scanOrchestrator) }, language) { selected ->
                         language = selected
                         preferences.edit().putString("language", selected.tag).apply()
                     }
@@ -201,7 +201,7 @@ private fun MainTabs(controller: ScanController, language: AppLanguage, onLangua
                         },
                         icon = {
                             if (tab.route == "evidence" && controller.hasFindings) {
-                                BadgedBox(badge = { Badge { Text("${controller.reportModel?.findings?.size ?: 0}") } }) {
+                                BadgedBox(badge = { Badge { Text("${controller.reports.model?.findings?.size ?: 0}") } }) {
                                     TabIcon(tab, selected)
                                 }
                             } else {

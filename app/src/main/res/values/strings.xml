@@ -11,6 +11,9 @@
     <string name="scan_subtitle">Check this device for root access, code injection and other system changes.</string>
     <string name="tier_l1">L1 Quick</string>
     <string name="tier_l2">L2 Full</string>
+    <string name="collected_only">%1$s collected · Risk not evaluated</string>
+    <string name="collection_stats">Blocks with data %1$d/%2$d · %3$d B\nCollection time %4$d ms</string>
+    <string name="collection_desc">Offline trial · Public v26 inputs. Some signals are unavailable. No upload, assessment or report.</string>
     <string name="tier_l3">L3 Deep</string>
     <string name="tier_l1_desc">Checks file paths and system properties.</string>
     <string name="tier_l2_desc">12 collectors · Signature database v%1$d</string>

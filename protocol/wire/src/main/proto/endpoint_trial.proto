@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package detectany.protocol.endpointtrial;
+option java_package = "com.detectany.protocol.endpointtrial";
+option java_multiple_files = true;
+
+// Offline only. Target order is bound by the host, never supplied by a peer.
+enum UnixTable {
+  TABLE_UNSPECIFIED = 0;
+  RESTRICTED = 1;
+  READ_FAILED = 2;
+  READ = 3;
+}
+
+enum UnixRelation {
+  RELATION_UNSPECIFIED = 0;
+  NONE = 1;
+  EXACT = 2;
+  ABSTRACT = 3;
+  SUFFIX = 4;
+}
+
+enum FileState {
+  FILE_UNSPECIFIED = 0;
+  PRESENT = 1;
+  ABSENT = 2;
+  INACCESSIBLE = 3;
+}
+
+message EndpointSample {
+  optional uint32 version = 1;
+  optional uint32 profile = 2;
+  optional UnixTable table = 3;
+  repeated UnixRelation relations = 4;
+  repeated FileState files = 5;
+}

@@ -36,6 +36,24 @@ class DetectionEngineTest {
 
     private val input = ScanInput(ScanTier.L2, 35, 35, "6.1.75", "arm64-v8a")
 
+    @Test fun timingsArePerScanAndIncludeBlockedCollectors() {
+        val id = CollectorId.C3_PROPERTY
+        val engine = engine(FixedCollector(id, CollectorResult(id, CollectorResult.Status.OK)),
+            ThrowingCollector(CollectorId.C1_PATH))
+        try {
+            val timings = DetectionEngine.Timings()
+            val measured = engine.scan(input, ScanTier.L2, emptyList(), timings)
+            val unmeasured = engine.scan(input)
+            assertEquals(2, timings.completed)
+            assertTrue(timings.maxQueueNs >= 0 && timings.maxExecutionNs >= 0)
+            assertEquals(unmeasured.coverage.state, measured.coverage.state)
+            assertEquals(unmeasured.degradedCollectors, measured.degradedCollectors)
+            assertEquals(unmeasured.verdict, measured.verdict)
+        } finally {
+            engine.shutdown()
+        }
+    }
+
     @Test
     fun platformExceptionRequiresValidPartialCountsAndNoFailures() {
         val id = CollectorId.C1_PATH

@@ -128,7 +128,10 @@ class InstrumentProbeDbusTest {
     fun dbusStyleAuthReplyIsReportedOnceAsConfidenceB() {
         // Retain coverage for direct authentication.
         FakeServer("REJECTED EXTERNAL DBUS_COOKIE_SHA1\r\n".toByteArray()).use { fake ->
-            val result = collector(fake.port).collect(input)
+            val round = collector(fake.port).observeOnce()
+            val result = round.collect(input)
+            assertEquals(InstrumentObservation.Transport.DIRECT, round.observation?.transport)
+            assertEquals("frida.dbus.port${fake.port}", round.observation?.localEndpointRule())
             assertEquals(CollectorResult.Status.OK, result.status)
             val hit = dbusFindings(result).single()
             assertEquals("frida.dbus.port${fake.port}", hit.ruleId)
@@ -145,7 +148,9 @@ class InstrumentProbeDbusTest {
     fun modernFridaControlEndpointIsReportedOnceAsConfidenceB() {
         // Exercise the two-stage response.
         FakeSoupEndpoint().use { fake ->
-            val result = collector(fake.port, 150).collect(input)
+            val round = collector(fake.port, 150).observeOnce()
+            val result = round.collect(input)
+            assertEquals(InstrumentObservation.Transport.UPGRADED, round.observation?.transport)
             assertEquals(CollectorResult.Status.OK, result.status)
             val hit = dbusFindings(result).single()
             assertEquals("frida.dbus.port${fake.port}", hit.ruleId)

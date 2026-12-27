@@ -2,6 +2,7 @@ package com.detectany.collectors.endpoints
 
 import com.detectany.compat.platform.Probe
 import com.detectany.compat.platform.ProbeCap
+import com.detectany.compat.platform.ProbeCapability
 import com.detectany.compat.platform.PlatformEnv
 import com.detectany.compat.platform.KernelVersion
 import com.detectany.core.model.Collector
@@ -10,54 +11,89 @@ import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
+import com.detectany.core.model.ScanTier
 import com.detectany.core.model.SignatureEntries
 import com.detectany.core.nativeplatform.JniSyscallBackend
-import com.detectany.core.nativeplatform.SyscallJni
+import com.detectany.core.nativeplatform.PathState
 import com.detectany.core.nativeplatform.TriplePathExecutor
-import com.detectany.core.nativeplatform.parseStatArray
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * C4 inspects visible local endpoints subject to platform restrictions.
  */
-class EndpointCollector(
+class EndpointCollector @JvmOverloads constructor(
     private val unixReader: () -> List<String> = { java.io.File("/proc/net/unix").readLines() },
     private val executor: TriplePathExecutor = TriplePathExecutor(JniSyscallBackend),
-    private val entries: List<SignatureEntries.SocketEntry> = defaultSocketEntries(),
+    entries: List<SignatureEntries.SocketEntry> = defaultSocketEntries(),
+    private val fileState: (String) -> PathState = { JniSyscallBackend.statSvc(it).state },
 ) : Collector {
 
+    private val entries = entries.toList()
     override val id: CollectorId = CollectorId.C4_ENDPOINT
 
-    override fun collect(input: ScanInput): CollectorResult {
+    enum class Table { RESTRICTED, READ_FAILED, READ }
+    enum class Relation { NONE, EXACT, ABSTRACT, SUFFIX }
+    class Observation internal constructor(
+        val table: Table, val relations: List<Relation>, val files: List<PathState>,
+    )
+
+    fun observeOnce(expected: List<SignatureEntries.SocketEntry>): Observed {
+        require(entries == expected && entries.size in 1..32)
+        return Observed()
+    }
+
+    inner class Observed internal constructor() : Collector {
+        override val id = this@EndpointCollector.id
+        private val started = AtomicBoolean()
+        @Volatile var observation: Observation? = null
+            private set
+
+        override fun collect(input: ScanInput): CollectorResult {
+            if (!started.compareAndSet(false, true)) return CollectorResult(id, CollectorResult.Status.BLOCKED)
+            return collectRound(input) { observation = it }
+        }
+    }
+
+    override fun collect(input: ScanInput) = collectRound(input, null)
+
+    private fun collectRound(input: ScanInput, observe: ((Observation) -> Unit)?): CollectorResult {
         val env = PlatformEnv(input.apiLevel, input.targetSdk, input.kernelRelease?.let(KernelVersion::parse))
         val cap = ProbeCap.status(Probe.PROC_NET_UNIX, env)
         val findings = mutableListOf<Finding>()
-        var status = CollectorResult.Status.OK
+        val relations = if (observe != null) mutableListOf<Relation>() else null
+        val files = if (observe != null) mutableListOf<PathState>() else null
 
-        if (cap.capability == com.detectany.compat.platform.ProbeCapability.ALLOWED) {
+        val table = if (cap.capability == ProbeCapability.ALLOWED) {
             try {
-                findings += EndpointAnalyzer.analyzeUnix(unixReader(), entries)
+                findings += EndpointAnalyzer.analyzeUnix(unixReader(), entries, relations)
+                Table.READ
             } catch (e: Throwable) {
-                status = CollectorResult.Status.DEGRADED
+                relations?.clear()
+                Table.READ_FAILED
             }
         } else {
-            // Expose reduced coverage when access is restricted.
-            status = CollectorResult.Status.DEGRADED
+            Table.RESTRICTED
         }
 
         // Filesystem sockets remain observable independently of proc access.
         val fsEntries = entries.filter { it.name.startsWith("/") }
         for (entry in fsEntries) {
-            try {
-                if (parseStatArray(SyscallJni.statSvc(entry.name)).exists) {
-                    findings.add(entry.toFinding())
-                }
+            val state = try {
+                fileState(entry.name)
             } catch (_: Throwable) {
+                PathState.INACCESSIBLE
             }
+            files?.add(state)
+            if (state == PathState.PRESENT) findings.add(entry.toFinding())
         }
 
+        if (relations != null && files != null && input.tier == ScanTier.L2) {
+            observe?.invoke(Observation(table, Collections.unmodifiableList(relations), Collections.unmodifiableList(files)))
+        }
         return CollectorResult(
             collector = id,
-            status = status,
+            status = if (table == Table.READ) CollectorResult.Status.OK else CollectorResult.Status.DEGRADED,
             findings = findings,
             meta = mapOf("unixGate" to cap.capability.name, "fsProbed" to fsEntries.size.toString()),
         )
@@ -84,15 +120,29 @@ object EndpointAnalyzer {
         .filter { it.size >= 8 }
         .map { it[7] }
 
-    fun analyzeUnix(lines: List<String>, entries: List<SignatureEntries.SocketEntry>): List<Finding> {
+    fun analyzeUnix(lines: List<String>, entries: List<SignatureEntries.SocketEntry>): List<Finding> =
+        analyzeUnix(lines, entries, null)
+
+    internal fun analyzeUnix(
+        lines: List<String>, entries: List<SignatureEntries.SocketEntry>,
+        relations: MutableList<EndpointCollector.Relation>?,
+    ): List<Finding> {
         val paths = parsePaths(lines).toSet()
         return buildList {
             for (entry in entries) {
-                val hit = paths.firstOrNull { p ->
-                    // Abstract names start with @ and filesystem paths with a slash.
-                    p == entry.name || p == "@${entry.name}" || p.endsWith("/${entry.name}") ||
-                        (entry.name.startsWith("/") && p == entry.name)
+                val abstractName = "@${entry.name}"
+                val suffix = "/${entry.name}"
+                var relation = EndpointCollector.Relation.NONE
+                val hit = paths.firstOrNull { path ->
+                    relation = when {
+                        path == entry.name -> EndpointCollector.Relation.EXACT
+                        path == abstractName -> EndpointCollector.Relation.ABSTRACT
+                        path.endsWith(suffix) -> EndpointCollector.Relation.SUFFIX
+                        else -> EndpointCollector.Relation.NONE
+                    }
+                    relation != EndpointCollector.Relation.NONE
                 }
+                relations?.add(relation)
                 if (hit != null) {
                     add(
                         Finding(

@@ -1,11 +1,13 @@
 package com.detectany.collectors.behaviorcheck
 
 import android.content.Context
+import com.detectany.core.nativeplatform.views.DeviceViews
 import com.detectany.core.model.Collector
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
+import com.detectany.core.model.ObservedRound
 import com.detectany.core.model.ScanInput
 
 /**
@@ -18,16 +20,32 @@ class BehaviorCheckCollector(
 
     override val id: CollectorId = CollectorId.C11_BEHAVIORAL
 
-    override fun collect(input: ScanInput): CollectorResult = try {
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null)
+
+    fun observeOnce() = ObservedRound(this) { input ->
+        val facts = PostureObservation()
+        val result = collectRound(input, facts)
+        result to facts.takeUnless { result.status == CollectorResult.Status.BLOCKED }
+    }
+
+    private fun collectRound(input: ScanInput, facts: PostureObservation?): CollectorResult = try {
         val findings = mutableListOf<Finding>()
         val network = networkEvidence(context)
+        facts?.apply {
+            vpn = network.vpnActive
+            alwaysOn = network.alwaysOn
+            sources = network.sources.map { it.name }.toSet()
+            incomplete = network.incomplete
+        }
         findings += network.findings()
-        val accessibility = AccessibilityEvidence.read(context, accessibilityPolicy)
+        val accessibility = AccessibilityEvidence.read(context, accessibilityPolicy, facts)
+        facts?.settingsUnavailable = accessibility.settingsUnavailable
         findings += accessibility.findings
-        findings += checkInstrumentationPosture()
-        findings += checkSimStatus()
-        findings += checkBatteryIntegrity()
-        findings += checkGeoConsistency()
+        findings += checkInstrumentationPosture(facts)
+        val summary = PostureSummary()
+        findings += checkSimStatus(facts, summary)
+        findings += checkBatteryIntegrity(facts, summary)
+        findings += checkGeoConsistency(facts)
         CollectorResult(
             collector = id,
             status = if (network.incomplete || accessibility.settingsUnavailable) CollectorResult.Status.DEGRADED else CollectorResult.Status.OK,
@@ -36,8 +54,8 @@ class BehaviorCheckCollector(
                 "accessibilitySettings" to if (accessibility.settingsUnavailable) "unavailable" else "read",
                 "vpn" to (network.vpnActive?.toString() ?: "unknown"),
                 "proxySources" to network.sources.joinToString(",") { it.name },
-                "simState" to (lastSimStates.joinToString(",")).ifEmpty { "n/a" },
-                "battery" to (lastBatterySummary ?: "n/a"),
+                "simState" to summary.sim,
+                "battery" to summary.battery,
             ),
         )
     } catch (e: Throwable) {
@@ -47,12 +65,15 @@ class BehaviorCheckCollector(
     // Thread names, argv0 and the instrumentation instance provide separate observations. Reflection
     // failure alone supplies no evidence.
 
-    private fun checkInstrumentationPosture(): List<Finding> = buildList {
+    private fun checkInstrumentationPosture(facts: PostureObservation?): List<Finding> = buildList {
         val argv0 = readSelfArgv0()
         val instrThread = readSelfThreadComms().firstOrNull { AutomationMatching.isInstrumentationThread(it) }
         val argvHit = argv0.startsWith("instr:", true)
-        val instrClass = readInstrumentationClass()
+        val instrClass = DeviceViews.readInstrumentationClass()
 
+        facts?.instrumentationThread = instrThread != null
+        facts?.argv = argvHit
+        facts?.customClass = instrClass != null
         if (instrThread == null && !argvHit && instrClass == null) return@buildList
         add(
             Finding(
@@ -81,52 +102,35 @@ class BehaviorCheckCollector(
     private fun readSelfThreadComms(): List<String> =
         com.detectany.core.nativeplatform.ProcSelfReads.threadComms()
 
-    private fun readInstrumentationClass(): String? = runCatching {
-        val at = Class.forName("android.app.ActivityThread").getMethod("currentActivityThread").invoke(null)
-            ?: return@runCatching null
-        val field = at.javaClass.getDeclaredField("mInstrumentation")
-        field.isAccessible = true
-        (field.get(at) as? android.app.Instrumentation)?.javaClass?.name
-    }.getOrNull()?.takeIf { it != "android.app.Instrumentation" } // The base class is normal on a cold start.
-
     // Treat SIM observations as weak and select the modem count API by platform version.
 
-    private var lastSimStates: List<String> = emptyList()
+    internal class PostureSummary {
+        var sim = "n/a"
+        var battery = "n/a"
+    }
 
     /** Framework SIM state for a fully loaded card. */
-    private val SIM_STATE_LOADED_VAL = 10
+    private val SIM_STATE_LOADED_VAL = DeviceViews.LOADED
 
-    private fun checkSimStatus(): List<Finding> = buildList {
-        val tm = runCatching { context.getSystemService(android.telephony.TelephonyManager::class.java) }.getOrNull()
-            ?: return@buildList
-        // Skip devices without telephony.
-        val hasTelephony = runCatching {
-            context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY)
-        }.getOrDefault(false)
-        if (!hasTelephony) return@buildList
+    private fun checkSimStatus(facts: PostureObservation?, summary: PostureSummary): List<Finding> = buildList {
+        val sim = DeviceViews.sim(context)
+        facts?.telephony = sim.available
+        val states = sim.states
+        val modemCount = states.size
+        if (modemCount == 0) return@buildList
+        facts?.modems = modemCount
+        facts?.loaded = sim.loaded
+        facts?.absent = sim.absent
+        summary.sim = states.joinToString(",") { simStateName(it) }
 
-        val modemCount = runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= 30) tm.activeModemCount else @Suppress("DEPRECATION") tm.phoneCount
-        }.getOrDefault(0)
-        if (modemCount <= 0) return@buildList
-
-        val states = (0 until modemCount).map { slot ->
-            // Gate the slot-specific API by Android version.
-            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                runCatching { tm.getSimState(slot) }.getOrDefault(android.telephony.TelephonyManager.SIM_STATE_UNKNOWN)
-            } else {
-                android.telephony.TelephonyManager.SIM_STATE_UNKNOWN
-            }
-        }
-        lastSimStates = states.map { simStateName(it) }
-
-        // A loaded SIM should have operator information.
-        val loaded = states.any { it == SIM_STATE_LOADED_VAL }
-        if (loaded) {
-            val simIso = runCatching { tm.simCountryIso }.getOrNull().orEmpty()
-            val simOp = runCatching { tm.simOperator }.getOrNull().orEmpty()
-            val netIso = runCatching { tm.networkCountryIso }.getOrNull().orEmpty()
-            if (simIso.isBlank() && simOp.isBlank() && netIso.isBlank()) {
+        if (sim.loaded > 0) {
+            val simIso = sim.simIso
+            val netIso = sim.networkIso
+            facts?.simBlank = simIso.isBlank()
+            facts?.operatorBlank = sim.operatorBlank
+            facts?.networkBlank = netIso.isBlank()
+            facts?.countriesDiffer = sim.differ
+            if (simIso.isBlank() && sim.operatorBlank && netIso.isBlank()) {
                 add(
                     Finding(
                         ruleId = "sim.loaded_but_blank",
@@ -135,10 +139,10 @@ class BehaviorCheckCollector(
                         category = Finding.Category.SIM_ANOMALY,
                         framework = null,
                         detail = "SIM state LOADED but operator/country all blank — contradictory (software-faked SIM or virtual modem)",
-                        raw = mapOf("modems" to modemCount.toString(), "states" to lastSimStates.joinToString(",")),
+                        raw = mapOf("modems" to modemCount.toString(), "states" to summary.sim),
                     ),
                 )
-            } else if (simIso.isNotBlank() && netIso.isNotBlank() && simIso != netIso) {
+            } else if (sim.differ) {
                 // Roaming may explain this discrepancy.
                 add(
                     Finding(
@@ -173,20 +177,15 @@ class BehaviorCheckCollector(
 
     // Compare the time zone region with the SIM and locale.
 
-    private fun checkGeoConsistency(): List<Finding> {
-        val tm = runCatching { context.getSystemService(android.telephony.TelephonyManager::class.java) }.getOrNull()
-            ?: return emptyList()
-        val simIso = runCatching { tm.simCountryIso }.getOrNull()?.uppercase().orEmpty()
-        if (simIso.isBlank()) return emptyList()
-
-        val tzId = java.util.TimeZone.getDefault().id
-        val tzRegion = runCatching { android.icu.util.TimeZone.getRegion(tzId) }.getOrNull()?.uppercase().orEmpty()
-        if (tzRegion.isBlank() || tzRegion == "001") return emptyList() // Region 001 represents zones such as UTC.
-        if (tzRegion == simIso) return emptyList() // Agreement provides no signal.
-
-        // Use the locale country as another observation.
-        val localeCountry = java.util.Locale.getDefault().country.uppercase()
-        return if (localeCountry.isNotEmpty() && localeCountry != simIso) {
+    private fun checkGeoConsistency(facts: PostureObservation?): List<Finding> {
+        val region = DeviceViews.region(context) ?: return emptyList()
+        facts?.zoneDiffers = region.differs
+        facts?.localeDiffers = region.localeDiffers
+        val simIso = region.sim
+        val tzRegion = region.zone
+        val tzId = region.id
+        val localeCountry = region.locale
+        return if (region.localeDiffers == true) {
             listOf(
                 Finding(
                     ruleId = "geo.tz_sim_mismatch",
@@ -217,21 +216,20 @@ class BehaviorCheckCollector(
 
     // Compare framework battery readings with kernel power supplies.
 
-    private var lastBatterySummary: String? = null
+    private fun checkBatteryIntegrity(facts: PostureObservation?, summary: PostureSummary): List<Finding> = buildList {
+        val battery = DeviceViews.battery(context) ?: return@buildList
+        val present = battery.present
+        val level = battery.level
+        val voltage = battery.voltage
+        val temp = battery.temp
+        val status = battery.status
+        summary.battery = "present=$present level=$level v=$voltage t=$temp status=$status"
 
-    private fun checkBatteryIntegrity(): List<Finding> = buildList {
-        val intent = runCatching {
-            context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull() ?: return@buildList
-
-        val present = runCatching { intent.getBooleanExtra(android.os.BatteryManager.EXTRA_PRESENT, true) }.getOrDefault(true)
-        val level = runCatching { intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) }.getOrDefault(-1)
-        val voltage = runCatching { intent.getIntExtra(android.os.BatteryManager.EXTRA_VOLTAGE, -1) }.getOrDefault(-1) // mV
-        val temp = runCatching { intent.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, -1) }.getOrDefault(-1) // 0.1°C
-        val status = runCatching { intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) }.getOrDefault(-1)
-        lastBatterySummary = "present=$present level=$level v=$voltage t=$temp status=$status"
-
+        facts?.present = present
         if (!present) return@buildList
+        facts?.level = level.takeIf { it >= 0 }
+        facts?.zeroVoltage = voltage == 0
+        facts?.zeroTemperature = temp == 0
 
         // A reported charge level without voltage suggests inconsistent data.
         if (level > 5 && voltage == 0) {
@@ -264,23 +262,19 @@ class BehaviorCheckCollector(
         }
 
         // A framework battery with no kernel supply is a cross-layer discrepancy.
-        val psDir = java.io.File("/sys/class/power_supply")
-        if (psDir.isDirectory) {
-            val supplies = runCatching { psDir.list()?.toList() }.getOrNull()
-            if (supplies != null && supplies.isEmpty()) {
-                add(
-                    Finding(
-                        ruleId = "battery.framework_only",
-                        collector = id,
-                        confidence = Confidence.C,
-                        category = Finding.Category.VIRTUAL_ENV,
-                        framework = null,
-                        detail = "Framework reports battery (level=$level%) but /sys/class/power_supply empty — no kernel power supplies (cloud-phone/container cross-layer contradiction)",
-                        raw = mapOf("level" to level.toString(), "powerSupplies" to "0"),
-                    ),
-                )
-            }
+        facts?.emptySupply = battery.emptySupply
+        if (battery.emptySupply == true) {
+            add(
+                Finding(
+                    ruleId = "battery.framework_only",
+                    collector = id,
+                    confidence = Confidence.C,
+                    category = Finding.Category.VIRTUAL_ENV,
+                    framework = null,
+                    detail = "Framework reports battery (level=$level%) but /sys/class/power_supply empty — no kernel power supplies (cloud-phone/container cross-layer contradiction)",
+                    raw = mapOf("level" to level.toString(), "powerSupplies" to "0"),
+                ),
+            )
         }
-        // Unreadable directories provide no evidence.
     }
 }

@@ -1,0 +1,144 @@
+# v1 wire ledger. One enum row per numeric domain in ascending order from zero.
+enum SessionStatus SESSIONSTATUS_UNSPECIFIED GRANTED SESSION_REJECTED SESSION_BUSY SESSION_EXPIRED SESSION_INCOMPATIBLE SESSION_CONFLICT
+enum EvaluationStatus EVALUATIONSTATUS_UNSPECIFIED EVALUATED EVALUATION_PARTIAL PROCESSING UNAVAILABLE BUSY EVALUATION_TIMEOUT REJECTED INVALID CONFLICT UNSUPPORTED_VERSION EXPIRED CANCELLED
+enum Rating RATING_UNSPECIFIED LOW MEDIUM HIGH
+enum CoverageState COVERAGESTATE_UNSPECIFIED COMPLETE LIMITED INCOMPLETE
+enum VerificationState VERIFICATIONSTATE_UNSPECIFIED NOT_REQUIRED UNVERIFIED PARTLY_VERIFIED VERIFIED
+enum Reason REASON_UNSPECIFIED NONE RESTRICTED ACCESS_DENIED READ_FAILURE DEADLINE UNCONFIGURED PLATFORM_LIMIT NOT_SUPPORTED MISSING_ITEM INVALID_ITEM PLAN_MISMATCH AUTHORIZATION CHALLENGE_EXPIRED RETRY_LATER INVALID_REQUEST INCOMPATIBLE DUPLICATE UNCALIBRATED PROOF_REQUIRED DEPENDENCY_MISSING NO_USABLE_READINGS
+enum ExecutionStatus EXECUTIONSTATUS_UNSPECIFIED OK PARTIAL UNSUPPORTED PERMISSION_DENIED TIMEOUT FAILED NOT_CONFIGURED
+enum Progress PROGRESS_UNSPECIFIED NOT_STARTED IN_PROGRESS_AT_STOP FINISHED UNKNOWN
+enum Reading READING_UNSPECIFIED PRESENT ABSENT EMPTY NO_VALUE DENIED READ_UNSUPPORTED READ_FAILED NOT_READ INACCESSIBLE
+enum FileKind FILEKIND_UNSPECIFIED REGULAR DIRECTORY OTHER
+enum Delta DELTA_UNSPECIFIED MATCH EXISTENCE_MISMATCH STAT_FIELD_MISMATCH ERRNO_MISMATCH SIZE_MISMATCH NOT_COMPARABLE NOT_OBSERVED
+enum Source SOURCE_UNSPECIFIED DIRECT DERIVED
+enum KeyMatch KEYMATCH_UNSPECIFIED EXACT PREFIX NO_MATCH MATCH_UNKNOWN
+enum PredicateResult PREDICATERESULT_UNSPECIFIED SATISFIED UNSATISFIED PREDICATE_UNKNOWN NOT_APPLICABLE
+enum Relation RELATION_UNSPECIFIED SAME DIFFERENT INCOMPARABLE
+enum BootState BOOTSTATE_UNSPECIFIED GREEN OTHER_BOOT BOOT_UNKNOWN
+enum Phase PHASE_UNSPECIFIED INITIAL PAIR_FALLBACK DIRECT_RECHECK PREDICATE PAIR_RELATION
+enum Completeness COMPLETENESS_UNSPECIFIED FULL TRUNCATED UNKNOWN_COMPLETENESS INAPPLICABLE
+enum FallbackReason FALLBACKREASON_UNSPECIFIED MISSING_INITIAL
+# Message field_number field_name type cardinality count_limit min max purpose
+SessionRequest 1 major uint32 ! 1 1 2147483647 binding
+SessionRequest 2 minor uint32 ! 1 0 65535 binding
+SessionRequest 3 request_id bytes ! 1 16 16 binding
+SessionRequest 4 platform PlatformContext ! 1 1 16384 binding
+SessionRequest 5 scenario_id uint32 ! 1 1 2147483647 binding
+SessionResponse 1 major uint32 ! 1 1 2147483647 binding
+SessionResponse 2 minor uint32 ! 1 0 65535 binding
+SessionResponse 3 request_id bytes ! 1 16 16 binding
+SessionResponse 4 status SessionStatus ! 1 1 6 binding
+SessionResponse 5 grant SessionGrant ? 1 1 16384 binding
+SessionResponse 6 error ErrorDetail ? 1 1 16384 binding
+SessionGrant 1 session_id bytes ! 1 16 16 binding
+SessionGrant 2 scan_id bytes ! 1 16 16 binding
+SessionGrant 3 challenge bytes ! 1 32 32 binding
+SessionGrant 4 issued_at_ms uint64 ! 1 1 9007199254740991 binding
+SessionGrant 5 expires_at_ms uint64 ! 1 1 9007199254740991 binding
+SessionGrant 6 deadline_ms uint32 ! 1 1 60000 binding
+SessionGrant 7 plan PlanRef ! 1 1 16384 binding
+SessionGrant 8 items PlanItem * 32 1 16384 binding
+PlanItem 1 item_id uint32 ! 1 1 2147483647 binding
+PlanItem 2 capability_id uint32 ! 1 1 2147483647 binding
+PlanItem 3 collector_id uint32 ! 1 1 2147483647 binding
+PlanItem 4 implementation_version uint32 ! 1 1 2147483647 binding
+PlanItem 5 schema_id uint32 ! 1 1 2147483647 binding
+PlanItem 6 schema_version uint32 ! 1 1 2147483647 binding
+PlanItem 7 target_set_id uint32 ! 1 1 2147483647 binding
+PlanItem 8 required bool ! 1 0 1 binding
+PlanItem 9 source_role uint32 ! 1 1 2147483647 binding
+PlanItem 10 budget_id uint32 ! 1 1 2147483647 binding
+PlanItem 11 window_id uint32 ! 1 1 2147483647 binding
+EvaluationRequest 1 major uint32 ! 1 1 2147483647 binding
+EvaluationRequest 2 minor uint32 ! 1 0 65535 binding
+EvaluationRequest 3 request_id bytes ! 1 16 16 binding
+EvaluationRequest 4 session_id bytes ! 1 16 16 binding
+EvaluationRequest 5 challenge bytes ! 1 32 32 binding
+EvaluationRequest 6 envelope bytes ! 1 1 16384 binding
+EvaluationResponse 1 major uint32 ! 1 1 2147483647 public
+EvaluationResponse 2 minor uint32 ! 1 0 65535 public
+EvaluationResponse 3 request_id bytes ! 1 16 16 public
+EvaluationResponse 4 status EvaluationStatus ! 1 1 12 public
+EvaluationResponse 5 scan_id bytes ? 1 16 16 public
+EvaluationResponse 6 plan PlanRef ? 1 1 16384 public
+EvaluationResponse 7 output_version uint32 ? 1 1 2147483647 public
+EvaluationResponse 8 risk RiskSummary ? 1 1 16384 public
+EvaluationResponse 9 coverage CoverageSummary ? 1 1 16384 public
+EvaluationResponse 10 verification VerificationSummary ? 1 1 16384 public
+EvaluationResponse 11 error ErrorDetail ? 1 1 16384 public
+RiskSummary 1 score uint32 ! 1 0 100 public
+RiskSummary 2 conclusive bool ! 1 0 1 public
+RiskSummary 3 rating Rating ? 1 1 3 public
+RiskSummary 4 risk_codes uint32 * 16 1 65535 public
+CoverageSummary 1 state CoverageState ! 1 1 3 public
+CoverageSummary 2 required_total uint32 ! 1 1 32 public
+CoverageSummary 3 required_ok uint32 ! 1 0 256 public
+CoverageSummary 4 required_limited uint32 ! 1 0 256 public
+CoverageSummary 5 required_incomplete uint32 ! 1 0 256 public
+CoverageSummary 6 optional_gaps uint32 ! 1 0 256 public
+CoverageSummary 7 reasons Reason * 16 1 21 public
+VerificationSummary 1 state VerificationState ! 1 1 4 public
+VerificationSummary 2 scopes uint32 * 8 1 65535 public
+ErrorDetail 1 reason Reason ! 1 1 21 public
+ErrorDetail 2 retryable bool ! 1 0 1 public
+ErrorDetail 3 retry_after_ms uint32 ? 1 1 60000 public
+CollectionEnvelope 1 major uint32 ! 1 1 2147483647 observation
+CollectionEnvelope 2 minor uint32 ! 1 0 65535 observation
+CollectionEnvelope 3 scan_id bytes ! 1 16 16 observation
+CollectionEnvelope 4 platform PlatformContext ! 1 1 16384 observation
+CollectionEnvelope 5 plan PlanRef ! 1 1 16384 observation
+CollectionEnvelope 6 blocks ObservationBlock * 32 1 6144 observation
+PlatformContext 1 os_id uint32 ! 1 1 2147483647 binding
+PlatformContext 2 runtime_id uint32 ! 1 1 2147483647 binding
+PlatformContext 3 sdk_build uint32 ! 1 1 2147483647 binding
+PlanRef 1 plan_id uint32 ! 1 1 2147483647 binding
+PlanRef 2 plan_version uint32 ! 1 1 2147483647 binding
+PlanRef 3 config_version uint32 ! 1 1 2147483647 binding
+PlanRef 4 registry_version uint32 ! 1 1 2147483647 binding
+ObservationBlock 1 item_id uint32 ! 1 1 2147483647 observation
+ObservationBlock 2 collector_id uint32 ! 1 1 2147483647 observation
+ObservationBlock 3 implementation_version uint32 ! 1 1 2147483647 observation
+ObservationBlock 4 capability_id uint32 ! 1 1 2147483647 observation
+ObservationBlock 5 schema_id uint32 ! 1 1 2147483647 observation
+ObservationBlock 6 schema_version uint32 ! 1 1 2147483647 observation
+ObservationBlock 7 status ExecutionStatus ! 1 1 7 observation
+ObservationBlock 8 reason Reason ! 1 1 21 observation
+ObservationBlock 9 payload bytes ? 1 1 4096 observation
+ObservationBlock 10 coverage ItemCoverage ! 1 1 16384 observation
+ItemCoverage 1 progress Progress ! 1 1 4 coverage
+ItemCoverage 2 planned uint32 ! 1 1 256 coverage
+ItemCoverage 3 attempted uint32 ? 1 0 256 coverage
+ItemCoverage 4 resolved uint32 ? 1 0 256 coverage
+ItemCoverage 5 paths PathCounts ? 1 1 16384 coverage
+PathCounts 1 present uint32 ! 1 0 256 coverage
+PathCounts 2 absent uint32 ! 1 0 256 coverage
+PathCounts 3 inaccessible uint32 ! 1 0 256 coverage
+PathCounts 4 failed uint32 ! 1 0 256 coverage
+PathBatch 1 rows PathRow * 64 1 128 observation
+PathRow 1 observation_id uint32 ! 1 1 2147483647 observation
+PathRow 2 target_id uint32 ! 1 1 2147483647 observation
+PathRow 3 direct Reading ! 1 1 9 observation
+PathRow 4 libc Reading ! 1 1 9 observation
+PathRow 5 java Reading ! 1 1 9 observation
+PathRow 6 kind FileKind ? 1 1 3 observation
+PathRow 7 executable bool ? 1 0 1 observation
+PathRow 8 native_delta Delta ! 1 1 7 observation
+PathRow 9 java_delta Delta ! 1 1 7 observation
+PathRow 10 existence_confirmation Reading ! 1 1 9 observation
+PropertyBatch 1 rows PropertyRow * 64 1 512 observation
+PropertyRow 1 observation_id uint32 ! 1 1 2147483647 observation
+PropertyRow 2 target_id uint32 ! 1 1 2147483647 observation
+PropertyRow 3 source Source ! 1 1 2 observation
+PropertyRow 4 state Reading ! 1 1 9 observation
+PropertyRow 5 match KeyMatch ? 1 1 4 observation
+PropertyRow 6 predicate_result PredicateResult ? 1 1 4 observation
+PropertyRow 7 relation Relation ? 1 1 3 observation
+PropertyRow 8 boot_state BootState ? 1 1 3 observation
+PropertyRow 9 sample_phase Phase ! 1 1 5 observation
+PropertyRow 10 predicate_id uint32 ? 1 1 2147483647 observation
+PropertyRow 11 relation_refs ObservationRef * 2 1 48 observation
+PropertyRow 12 completeness Completeness ? 1 1 4 observation
+PropertyRow 13 fallback_reason FallbackReason ? 1 1 1 observation
+ObservationRef 1 scan_id bytes ! 1 16 16 observation
+ObservationRef 2 item_id uint32 ! 1 1 2147483647 observation
+ObservationRef 3 observation_id uint32 ! 1 1 2147483647 observation

@@ -22,7 +22,7 @@ bool da_svc_nr_allowed(long nr);
 unsigned long da_elf_export_value(const char *path, const char *symbol);
 unsigned long da_maps_base(const char *path);
 int da_prop_list(std::vector<std::string> *out);
-int da_prop_get(const char *key, char *buf, size_t buf_size, int *truncated);
+int da_prop_get(const char *key, char *buf, size_t buf_size, int *metadata);
 
 // Shared syscall and ELF entry points.
 long da_svc_statfs(const char *path, unsigned long *f_type, unsigned long *bsize, unsigned long *blocks);
@@ -365,13 +365,41 @@ extern "C" JNIEXPORT jobjectArray JNICALL DA_PKG(PropJni_propList)(JNIEnv *env, 
     return arr;
 }
 
-extern "C" JNIEXPORT jstring JNICALL DA_PKG(PropJni_propGet)(JNIEnv *env, jobject, jstring jkey) {
+static jstring read_property(JNIEnv *env, jstring jkey, jintArray meta) {
+    if (!jkey || (meta && env->GetArrayLength(meta) != 3)) return nullptr;
     const char *key = env->GetStringUTFChars(jkey, nullptr);
+    if (!key) return nullptr;
     char value[PROP_VALUE_MAX];
-    int truncated = 0;
-    const int rc = da_prop_get(key, value, sizeof(value), &truncated);
+    int info[3]{};
+    const int rc = da_prop_get(key, value, sizeof(value), meta ? info : nullptr);
     env->ReleaseStringUTFChars(jkey, key);
     if (rc != 0) return nullptr;
-    // Kotlin treats values filling the legacy 91-byte payload as potentially truncated.
+    if (meta) {
+        env->SetIntArrayRegion(meta, 0, 3, info);
+        if (env->ExceptionCheck()) return nullptr;
+    }
     return env->NewStringUTF(value);
 }
+
+extern "C" JNIEXPORT jstring JNICALL DA_PKG(PropJni_propGet)(JNIEnv *env, jobject, jstring key) {
+    return read_property(env, key, nullptr);
+}
+
+#if defined(DA_PILOT) || defined(DA_ONLINE)
+extern "C" JNIEXPORT jstring JNICALL DA_PKG(ObservedProperty_read)(JNIEnv *env, jobject, jstring key, jintArray meta) {
+    return read_property(env, key, meta);
+}
+
+#endif
+
+#ifdef DA_PILOT
+int da_prop_fixture(size_t length, char *buf, size_t size, int *metadata);
+extern "C" JNIEXPORT jintArray JNICALL DA_PKG(ObservedProperty_fixture)(JNIEnv *env, jobject, jint length) {
+    int info[3]{};
+    char buf[PROP_VALUE_MAX];
+    if (da_prop_fixture(length, buf, sizeof(buf), info) != 0) return nullptr;
+    jintArray result = env->NewIntArray(3);
+    if (result) env->SetIntArrayRegion(result, 0, 3, info);
+    return result;
+}
+#endif

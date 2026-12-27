@@ -18,16 +18,18 @@ class ScreenLifecycleTest {
     // Inspect our own unminified test build only. No platform fields or release diagnostics.
     @Test fun inputSubscriptionsReleasedAfterRecreation() {
         val runner = InstrumentationRegistry.getInstrumentation()
-        val observation = Class.forName("com.detectany.collectors.screenshare.PointerObservation")
+        val view = InputEventMonitor::class.java.getDeclaredField("view").apply { isAccessible = true }.get(null)
+        val pointer = view.javaClass.getDeclaredField("pointer").apply { isAccessible = true }.get(view)
+        val observation = pointer.javaClass
         val subscription = observation.getDeclaredField("listener").apply { isAccessible = true }
         val owners = observation.getDeclaredField("owners").apply { isAccessible = true }
-        val window = observation.getDeclaredField("window").apply { isAccessible = true }.get(null)
+        val window = observation.getDeclaredField("window").apply { isAccessible = true }.get(pointer)
         val queue = window.javaClass.getDeclaredField("events").apply { isAccessible = true }
         val listeners = mutableListOf<WeakReference<Any>>()
         fun verifyStopped() {
             runner.runOnMainSync {
-                assertNull(subscription.get(null))
-                assertTrue((owners.get(null) as Map<*, *>).isEmpty())
+                assertNull(subscription.get(pointer))
+                assertTrue((owners.get(pointer) as Map<*, *>).isEmpty())
                 assertTrue((queue.get(window) as Collection<*>).isEmpty())
             }
         }
@@ -36,8 +38,8 @@ class ScreenLifecycleTest {
             repeat(11) { round ->
                 if (round > 0) scenario.recreate()
                 scenario.onActivity { page ->
-                    assertEquals(setOf(page), (owners.get(null) as Map<*, *>).keys)
-                    listeners.add(WeakReference(checkNotNull(subscription.get(null))))
+                    assertEquals(setOf(page), (owners.get(pointer) as Map<*, *>).keys)
+                    listeners.add(WeakReference(checkNotNull(subscription.get(pointer))))
                 }
             }
         }

@@ -38,6 +38,19 @@ class FsProbeTest {
 
     private val input = com.detectany.core.model.ScanInput(ScanTier.L2, 35, 35, "6.1.75", "arm64-v8a")
 
+    @Test fun fullPathsRetainPermissionAndFileKindOnce() {
+        val targets = listOf(su, su.copy(path = "/other"))
+        val executable = ok.copy(mode = 0x8040)
+        val denied = StatOutcome.Errno(13)
+        val backend = FixedBackend(su.path to (executable to executable), "/other" to (denied to denied))
+        val source = PathProbeCollector(targets, TriplePathExecutor(backend, backend::statSvc))
+        val observed = source.observeFull(targets)
+        assertEquals(su.id, observed.collect(input).findings.single().ruleId)
+        assertEquals(listOf(4, 1), observed.observation)
+        assertEquals(CollectorResult.Status.BLOCKED, observed.collect(input).status)
+        kotlin.test.assertFailsWith<IllegalArgumentException> { source.observeFull(targets.reversed()) }
+    }
+
     @Test
     fun deniedDirectoryIsNotMissingOrHooked() {
         val entry = defaultPathEntries().first().copy(path = "/data/adb")
@@ -587,7 +600,7 @@ class FsProbeTest {
             "x=/other\\134,workdir=/data/adb", "x=/other\\054upperdir=/data/adb",
             "upperdir=/data/adb/\\777", "upperdir=/data/adb/x\\", "upperdir=/data/adb/\\04",
             "upperdir=/data/adb/" + "x".repeat(4096), "lowerdir=/data/adb/x junk",
-            "lowerdir=/data/adb/" + "文".repeat(1400),
+            "lowerdir=/data/adb/" + "\u6587".repeat(1400), // Three UTF-8 bytes per character.
         )) assertEquals(Confidence.C, grade(value), value.take(80))
     }
 

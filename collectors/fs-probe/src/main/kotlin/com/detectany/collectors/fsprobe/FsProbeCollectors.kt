@@ -1,10 +1,12 @@
 package com.detectany.collectors.fsprobe
 
+import com.detectany.collectors.fsprobe.MountObservation.Registration
 import com.detectany.core.model.Collector
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
+import com.detectany.core.model.ObservedRound
 import com.detectany.core.model.PathCoverage
 import com.detectany.core.model.ScanInput
 import com.detectany.core.model.ScanTier
@@ -15,6 +17,9 @@ import com.detectany.core.nativeplatform.PathState
 import com.detectany.core.nativeplatform.StatOutcome
 import com.detectany.core.nativeplatform.SyscallJni
 import com.detectany.core.nativeplatform.TriplePathExecutor
+import com.detectany.core.nativeplatform.views.filesystemMagic
+import com.detectany.core.nativeplatform.views.readMountView
+import com.detectany.core.nativeplatform.views.OVERLAY_MAGIC
 import java.security.KeyStore
 
 /**
@@ -27,7 +32,18 @@ class PathProbeCollector(
 
     override val id: CollectorId = CollectorId.C1_PATH
 
-    override fun collect(input: ScanInput): CollectorResult {
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null)
+
+    fun observeFull(expected: List<SignatureEntries.PathEntry>): ObservedRound<List<Int>> {
+        require(paths == expected)
+        return ObservedRound(this) { input ->
+            val rows = ArrayList<Int>(minOf(paths.size, 256))
+            val result = collectRound(input, rows.takeIf { paths.size <= 256 })
+            result to rows.takeIf { it.size == paths.size }?.toList()
+        }
+    }
+
+    private fun collectRound(input: ScanInput, rows: MutableList<Int>?): CollectorResult {
         // Limit quick scans to the configured subset to reduce repeated calls.
         val effective = if (input.tier == com.detectany.core.model.ScanTier.L1) {
             paths.filter { it.confidence != com.detectany.core.model.Confidence.C }
@@ -41,8 +57,25 @@ class PathProbeCollector(
             val diff = try {
                 executor.probe(entry.path)
             } catch (_: Throwable) {
+                rows?.add(0)
                 failed++
                 continue
+            }
+            if (rows != null) {
+                // Compact, closed relation codes. Never copy a path, errno or raw mode.
+                val mode = (diff.svc as? StatOutcome.Ok)?.mode ?: 0L
+                val state = when (diff.svc.state) {
+                    PathState.INACCESSIBLE -> if ((diff.svc as? StatOutcome.Errno)?.permissionDenied == true) 1 else 0
+                    PathState.ABSENT -> 2
+                    PathState.PRESENT -> when {
+                        mode and 0xf000L == 0x4000L -> 3
+                        mode and 0xf000L == 0x8000L && mode and 0x49L != 0L -> 4
+                        else -> 5
+                    }
+                }
+                val native = if (state >= 2 && diff.svcVsLibc != null) 8 else 0
+                val java = if (state >= 2 && diff.javaVsNative != null) 16 else 0
+                rows.add(state or native or java)
             }
             when (diff.svc.state) {
                 PathState.PRESENT -> present++
@@ -122,7 +155,7 @@ class PathProbeCollector(
 class MountCollector(
     private val mountInfoReader: () -> List<String> = { java.io.File("/proc/self/mountinfo").readLines() },
     private val filesystemsReader: () -> List<String> = { java.io.File("/proc/filesystems").readLines() },
-    private val fsEntries: List<SignatureEntries.FilesystemEntry> = defaultFsEntries(),
+    fsEntries: List<SignatureEntries.FilesystemEntry> = defaultFsEntries(),
     // Apply a model baseline only when available.
     private val baselineLookup: (String) -> SignatureEntries.DeviceBaselineEntry? = { null },
     private val analyzer: MountAnalyzer = MountAnalyzer(),
@@ -144,16 +177,72 @@ class MountCollector(
 ) : Collector {
 
     override val id: CollectorId = CollectorId.C2_MOUNT
+    private val fsEntries = fsEntries.toList()
 
-    override fun collect(input: ScanInput): CollectorResult {
-        val mounts = collectMounts(mountChecks.takeUnless { input.tier == ScanTier.L1 })
+    /** Bind the one local registration slot before wrapping a single scan. */
+    fun observeOnce(expected: SignatureEntries.FilesystemEntry?): Observed {
+        require(if (expected == null) fsEntries.isEmpty() else fsEntries.singleOrNull() == expected)
+        return Observed(null)
+    }
+
+    fun observeRelations(
+        expected: SignatureEntries.FilesystemEntry,
+        baseline: SignatureEntries.DeviceBaselineEntry?,
+        profiles: List<String>,
+    ): Observed {
+        require(fsEntries.singleOrNull() == expected)
+        return Observed(MountCapture(baseline, profiles))
+    }
+
+    fun observeLayout(
+        expected: SignatureEntries, baseline: SignatureEntries.DeviceBaselineEntry?,
+        profiles: List<String>, providers: Map<String, String>,
+    ): Observed {
+        val targets = LayoutCapture.compilerTargets(expected.paths)
+        require(expected.filesystems.size == 1 && fsEntries == expected.filesystems)
+        require(targets.size <= 16 && targets.distinctBy { it.path }.size == targets.size &&
+            LayoutCapture.compilerTargets(pathEntries) == targets)
+        require(mountPair != null && mountPair == expected.mountPair && mountChecks == expected.mountChecks &&
+            alternateLayouts.isEmpty() && expected.mountPairAlternates.isEmpty())
+        require(providers.size == 1 && providers == overlaySources && providers[mountChecks?.overlaySource] == mountPair.framework)
+        return Observed(MountCapture(baseline, profiles, LayoutCapture(targets)))
+    }
+
+    inner class Observed internal constructor(private val capture: MountCapture?) : Collector {
+        override val id = this@MountCollector.id
+        private val started = java.util.concurrent.atomic.AtomicBoolean()
+        @Volatile var observation: MountObservation? = null
+            private set
+        @Volatile var relations: MountRelations? = null
+            private set
+        @Volatile var layout: LayoutCapture? = null
+            private set
+
+        override fun collect(input: ScanInput): CollectorResult {
+            if (!started.compareAndSet(false, true)) return CollectorResult(id, CollectorResult.Status.BLOCKED)
+            var sample: MountObservation? = null
+            val result = collectRound(input, capture) { sample = it }
+            if (sample != null) relations = capture?.finish()
+            if (relations != null && input.tier == ScanTier.L2) layout = capture?.layout?.completed()
+            observation = sample
+            return result
+        }
+    }
+
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null, null)
+
+    private fun collectRound(
+        input: ScanInput, capture: MountCapture?, observe: ((MountObservation) -> Unit)?,
+    ): CollectorResult {
+        val mounts = collectMounts(mountChecks.takeUnless { input.tier == ScanTier.L1 }, capture, observe)
         val matcher = caMatcher ?: return mounts
         val cas = try {
             scanSystemCas(caStore(), matcher)
         } catch (_: Exception) {
             // A restricted trust store must not discard the independent mount observations.
-            SystemCaScan(emptyList(), complete = false)
+            SystemCaScan(emptySet(), complete = false)
         }
+        capture?.certificates(cas)
         val status = when {
             mounts.status == CollectorResult.Status.OK && cas.complete -> CollectorResult.Status.OK
             mounts.status == CollectorResult.Status.BLOCKED && !cas.complete && cas.findings.isEmpty() ->
@@ -167,20 +256,25 @@ class MountCollector(
         )
     }
 
-    private fun collectMounts(checks: SignatureEntries.MountChecks?): CollectorResult = try {
-        val lines = readMountView(mountInfoReader)?.takeIf { it.isNotEmpty() || checks == null }
+    private fun collectMounts(
+        checks: SignatureEntries.MountChecks?, capture: MountCapture?, observe: ((MountObservation) -> Unit)?,
+    ): CollectorResult = try {
+        val initial = readMountView(mountInfoReader)
+        val lines = initial?.takeIf { it.isNotEmpty() || checks == null }
         val entries = MountInfoParser.parse(lines.orEmpty())
         // A skipped row could hide a stacked mount. Keep independent observations.
         val completeSnapshot = !lines.isNullOrEmpty() && entries.size == lines.size
         val stDevs = if (lines == null) emptyMap() else stDevPaths.mapNotNull { p -> statSampler(p)?.let { p to it } }.toMap()
         val baseline = if (lines == null) null else baselineLookup(deviceModel())
+        if (lines != null) capture?.devices(baseline, stDevs)
         val effectiveAnalyzer = baseline?.let {
             MountAnalyzer(baselineMountCount = it.mountCountMin, expectedStDev = it.stDev)
         } ?: analyzer
         val etcCheck = if (completeSnapshot) systemEtcStatfs(entries) else "unavailable"
         val rootMeta = mutableMapOf<String, String>()
-        val findings = effectiveAnalyzer.analyze(
-            entries, stDevs, pathEntries, overlaySources, completeSnapshot = completeSnapshot,
+        val layout = capture?.layout
+        val findings = effectiveAnalyzer.analyzeCaptured(
+            entries, stDevs, pathEntries, overlaySources, completeSnapshot, layout,
         ) { index, finding ->
             rootMeta["root.$index"] = finding.ruleId
         }.mapTo(mutableListOf()) {
@@ -193,8 +287,15 @@ class MountCollector(
             rootMeta["root.${findings.size}"] = finding.ruleId
             findings.add(finding)
         }
-        val selected = mountPair?.selectLayout(entries, completeSnapshot, alternateLayouts)
-        if (selected != null) trace(selected)
+        val selected = mountPair?.matchingLayout(entries, completeSnapshot, alternateLayouts)
+        if (layout != null && mountPair != null) {
+            layout.pair = selected != null
+            layout.layoutPoint = entries.any {
+                it.mountPoint == mountPair.parentPoint || it.mountPoint == mountPair.childPoint
+            }
+            layout.etcDeclared = entries.any { it.mountPoint == SYSTEM_ETC }
+        }
+        if (selected != null) trace(selected.layoutFinding())
         val source = checks?.overlaySource
         val provider = source?.let(overlaySources::get)?.takeIf { it.isNotBlank() }
         val stats by lazy { views.statistics() }
@@ -202,6 +303,7 @@ class MountCollector(
             views.nativeShape(mountPair, ::filesystemType)
         ) {
             rootMeta["devptsShape"] = "match"
+            layout?.shapeConfirmed = true
             if (views.matches(stats, mountPair.source, mountPair.parentPoint, mountPair.parentType) &&
                 views.matches(stats, mountPair.source, mountPair.childPoint, mountPair.childType)
             ) rootMeta["nativeStats"] = "match"
@@ -222,6 +324,7 @@ class MountCollector(
             val verified = if (declared) etcCheck == "match" else filesystemType(SYSTEM_ETC) == OVERLAY_MAGIC
             if (verified && views.overlayView(entries, source) { lines == mountInfoReader() }) {
                 rootMeta["overlayView"] = "match"
+                layout?.overlayConfirmed = true
                 if (!declared) trace(Finding(
                     "mount.overlay_view", id, Confidence.C, Finding.Category.ROOT_USERSPACE, provider,
                     "Mount statistics and open files identify a system overlay.",
@@ -234,8 +337,10 @@ class MountCollector(
         val tmpfsCount = entries.count { it.fstype == "tmpfs" }
         val partitions = if (completeSnapshot) visiblePartitions(entries) else emptyList()
         for (e in partitions) {
-            val expectedMagic = FSTYPE_MAGIC[e.fstype] ?: continue
-            val actual = filesystemType(e.mountPoint) ?: continue
+            val expectedMagic = filesystemMagic(e.fstype)
+            val actual = if (expectedMagic == null) null else filesystemType(e.mountPoint)
+            capture?.partition(e.mountPoint, expectedMagic, actual)
+            if (actual == null) continue
             if (actual != expectedMagic) {
                 findings.add(
                     Finding(
@@ -252,7 +357,8 @@ class MountCollector(
         }
 
         // Filesystem registration may be visible independently of mounts.
-        if (lines != null) findings += checkRegisteredFilesystems()
+        val registration = if (lines == null) Registration.SKIPPED else checkRegisteredFilesystems(findings)
+        observe?.invoke(MountObservation.from(initial?.size, entries.size, registration))
         CollectorResult(
             collector = id,
             status = when {
@@ -275,7 +381,7 @@ class MountCollector(
     // Corroborate the local mount without feeding the partition-level susfs rule.
     private fun systemEtcStatfs(entries: List<MountEntry>): String {
         val entry = entries.singleOrNull { it.mountPoint == SYSTEM_ETC } ?: return "unavailable"
-        val expected = FSTYPE_MAGIC[entry.fstype] ?: return "unavailable"
+        val expected = filesystemMagic(entry.fstype) ?: return "unavailable"
         val actual = filesystemType(SYSTEM_ETC) ?: return "unavailable"
         return if (actual == expected) "match" else "mismatch"
     }
@@ -290,11 +396,13 @@ class MountCollector(
     }
 
     /** Compare the final field with an exact filesystem name. */
-    private fun checkRegisteredFilesystems(): List<Finding> {
-        if (fsEntries.isEmpty()) return emptyList()
-        val lines = runCatching { filesystemsReader() }.getOrNull() ?: return emptyList()
+    private fun checkRegisteredFilesystems(findings: MutableList<Finding>): Registration {
+        if (fsEntries.isEmpty()) return Registration.UNCONFIGURED
+        val lines = runCatching { filesystemsReader() }.getOrNull() ?: return Registration.UNAVAILABLE
         val registered = lines.mapNotNull { it.substringAfterLast('\t').trim().ifEmpty { null } }.toSet()
-        return fsEntries.filter { it.fsName in registered }.map { entry ->
+        if (registered.isEmpty()) return Registration.EMPTY
+        val matches = fsEntries.filter { it.fsName in registered }
+        matches.mapTo(findings) { entry ->
             Finding(
                 ruleId = entry.id,
                 collector = id,
@@ -305,69 +413,10 @@ class MountCollector(
                 raw = mapOf("fsName" to entry.fsName),
             )
         }
+        return if (matches.isEmpty()) Registration.ABSENT else Registration.PRESENT
     }
 }
 
-internal const val SYSTEM_ETC = "/system/etc"
-
-/** Sample filesystem type codes from Linux magic.h. */
-private val FS_CROSS_SAMPLE_POINTS = setOf("/", "/data", "/system", "/vendor", "/product")
-
-/**
- * MFP-FR-001. All sampled partitions are immediate children of / in the path tree.
- * A stack is a chain of mount IDs at one path. Only the top root can expose children.
- * Require every row at the target to be accounted for, including any hidden branches.
- */
-internal fun visiblePartitions(entries: List<MountEntry>): List<MountEntry> {
-    val ids = entries.groupingBy { it.mountId }.eachCount()
-    val points = entries.filter { it.mountPoint in FS_CROSS_SAMPLE_POINTS }.groupBy { it.mountPoint }
-    val roots = points["/"] ?: return emptyList()
-    val base = roots.singleOrNull { it.parentId == it.mountId || it.parentId !in ids }
-        ?: return emptyList()
-    if (base.parentId < 0) return emptyList()
-
-    fun unique(row: MountEntry) = row.mountId > 0 && ids[row.mountId] == 1
-    if (!unique(base)) return emptyList()
-    val rootChildren = roots.filterNot { it === base }.associateBy { it.parentId }
-    var root = base
-    repeat(roots.size - 1) {
-        root = rootChildren[root.mountId]?.takeIf(::unique) ?: return emptyList()
-    }
-    val rootIds = roots.mapTo(mutableSetOf()) { it.mountId }
-
-    fun visibleChild(rows: List<MountEntry>): MountEntry? {
-        if (!rows.all(::unique)) return null
-        val children = rows.groupBy { it.parentId }
-        // Count reachable rows. Missing parents, self-links and detached cycles leave a gap.
-        val queue = java.util.ArrayDeque<MountEntry>()
-        rows.filterTo(queue) { it.parentId in rootIds }
-        var reachable = 0
-        while (queue.isNotEmpty()) {
-            reachable++
-            children[queue.removeFirst().mountId]?.let(queue::addAll)
-        }
-        if (reachable != rows.size) return null
-        var top = children[root.mountId]?.singleOrNull() ?: return null
-        while (true) {
-            val next = children[top.mountId] ?: return top
-            top = next.singleOrNull() ?: return null
-        }
-    }
-
-    val visible = mutableSetOf(root.mountId)
-    for ((point, rows) in points) {
-        if (point != "/") visibleChild(rows)?.let { visible.add(it.mountId) }
-    }
-    // Preserve the original order of independent findings and their report indices.
-    return entries.filter { it.mountId in visible }
-}
-
-private val FSTYPE_MAGIC = mapOf(
-    "ext4" to 0xEF53L,
-    "f2fs" to 0xF2F52010L,
-    "erofs" to 0xE0F5E1E2L,
-    "tmpfs" to TMPFS_MAGIC,
-    "overlay" to OVERLAY_MAGIC,
-    "vfat" to 0x4D44L,
-    "fuse" to 0x65735546L,
-)
+internal const val SYSTEM_ETC = com.detectany.core.nativeplatform.views.SYSTEM_ETC
+internal val FS_CROSS_SAMPLE_POINTS get() = com.detectany.core.nativeplatform.views.FS_CROSS_SAMPLE_POINTS
+internal fun visiblePartitions(entries: List<MountEntry>) = com.detectany.core.nativeplatform.views.visiblePartitions(entries)

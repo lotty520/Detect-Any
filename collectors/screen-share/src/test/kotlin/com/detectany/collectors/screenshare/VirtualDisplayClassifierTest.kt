@@ -1,9 +1,9 @@
 package com.detectany.collectors.screenshare
 
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Frame
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Panel
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Route
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Video
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Frame
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Panel
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Route
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Video
 import kotlin.test.*
 
 class VirtualDisplayClassifierTest {
@@ -62,7 +62,7 @@ class VirtualDisplayClassifierTest {
     @Test fun remainingEnumerationBounds() {
         for (delta in -1..1) {
             assertEquals(delta > 0, VirtualDisplayClassifier.routeLimitExceeded(64 + delta))
-            assertEquals(delta > 0, PointerObservation.deviceLimitExceeded(128 + delta))
+            assertEquals(delta > 0, com.detectany.core.nativeplatform.views.screen.PointerView.deviceLimitExceeded(128 + delta))
         }
     }
 

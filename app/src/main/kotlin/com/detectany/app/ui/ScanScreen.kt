@@ -38,13 +38,22 @@ import com.detectany.feature.report.ReportModel
 import com.detectany.feature.report.ScanComparison
 
 @Composable
+internal fun ScanController.emptyTitle(default: Int): String = when {
+    scanning -> stringResource(R.string.scanning_status)
+    failed -> stringResource(R.string.scan_failed)
+    receipt != null -> stringResource(R.string.collected_only, checkNotNull(resultTier).name)
+    else -> stringResource(default)
+}
+
+@Composable
 fun ScanScreen(
     controller: ScanController,
     onOpenEvidence: (String?) -> Unit,
     onOpenCapabilities: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val report = controller.reportModel
+    val report = controller.reports.model
+    val receipt = controller.receipt
     var tier by rememberSaveable { mutableStateOf(ScanTier.L2) }
     val scroll = rememberScrollState()
     LaunchedEffect(controller.scanning, report) { scroll.scrollTo(0) }
@@ -55,19 +64,25 @@ fun ScanScreen(
         if (report == null) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                RadarGraphic(controller.scanning)
-                Text(stringResource(controller.emptyTitle(R.string.empty_title)), textAlign = TextAlign.Center,
+                if (receipt == null) RadarGraphic(controller.scanning)
+                Text(controller.emptyTitle(R.string.empty_title), textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.headlineMedium)
                 if (controller.scanning) {
-                    Text(tierLabel(tier), style = MaterialTheme.typography.titleMedium)
+                    Text(tierLabel(controller.resultTier ?: tier), style = MaterialTheme.typography.titleMedium)
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                 } else {
-                    Text(stringResource(R.string.scan_subtitle), textAlign = TextAlign.Center,
-                        modifier = Modifier.widthIn(max = 310.dp), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (receipt != null) {
+                        Text(stringResource(R.string.collection_stats, receipt.payloads, receipt.planned,
+                            receipt.bytes, receipt.collectUs / 1_000), Modifier.testTag("collection_stats_${controller.resultTier}"),
+                            textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyLarge)
+                    } else if (!controller.collectionOnly(tier)) {
+                        Text(stringResource(R.string.scan_subtitle), textAlign = TextAlign.Center,
+                            modifier = Modifier.widthIn(max = 310.dp), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Spacer(Modifier.height(12.dp))
                     TierChooser(tier) { tier = it }
-                    Text(tierDescription(tier, controller.signatureDbVersion), textAlign = TextAlign.Center,
+                    Text(tierDescription(tier, controller), textAlign = TextAlign.Center,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(6.dp))
                     StartButton(Modifier.fillMaxWidth()) { controller.runScan(tier) }
@@ -89,7 +104,7 @@ fun ScanScreen(
                             DropdownMenuItem(text = {
                                 Column {
                                     Text(tierLabel(mode), style = MaterialTheme.typography.titleSmall)
-                                    Text(tierDescription(mode, controller.signatureDbVersion), style = MaterialTheme.typography.bodySmall)
+                                    Text(tierDescription(mode, controller), style = MaterialTheme.typography.bodySmall)
                                 }
                             }, onClick = { tier = mode; open = false })
                         }
@@ -97,7 +112,10 @@ fun ScanScreen(
                 }
                 StartButton(Modifier.weight(1.25f)) { controller.runScan(tier) }
             }
-            ScanNotes(report, controller.lastDelta)
+            if (controller.collectionOnly(tier)) {
+                Text(tierDescription(tier, controller), style = MaterialTheme.typography.bodyMedium)
+            }
+            ScanNotes(report, controller.reports.comparison)
             if (report.findings.isNotEmpty()) {
                 SectionHeader(stringResource(R.string.risk_types, report.riskTypes.size)) {
                     TextButton(onClick = { onOpenEvidence(null) }) {
@@ -169,7 +187,7 @@ private fun TierChooser(selected: ScanTier, choose: (ScanTier) -> Unit) {
         .padding(5.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         ScanTier.entries.forEach { tier ->
             val active = tier == selected
-            Box(Modifier.weight(1f).background(if (active) colors.primary.copy(alpha = .12f) else colors.surface,
+            Box(Modifier.weight(1f).testTag("tier_${tier.name}").background(if (active) colors.primary.copy(alpha = .12f) else colors.surface,
                     MaterialTheme.shapes.medium)
                 .selectable(active, role = Role.RadioButton) { choose(tier) }.heightIn(min = 50.dp).padding(6.dp),
                 contentAlignment = Alignment.Center) {
@@ -197,12 +215,13 @@ private fun tierLabel(tier: ScanTier) = stringResource(when (tier) {
     ScanTier.L3 -> R.string.tier_l3
 })
 
-/** L2 shows the active signature version. */
+/** Offline plans use fixed public tables and do not initialize the local engine. */
 @Composable
-private fun tierDescription(tier: ScanTier, dbVersion: Int): String = when (tier) {
-    ScanTier.L1 -> stringResource(R.string.tier_l1_desc)
-    ScanTier.L2 -> stringResource(R.string.tier_l2_desc, dbVersion)
-    ScanTier.L3 -> stringResource(R.string.tier_l3_desc)
+private fun tierDescription(tier: ScanTier, controller: ScanController): String = when {
+    controller.collectionOnly(tier) -> stringResource(R.string.collection_desc)
+    tier == ScanTier.L1 -> stringResource(R.string.tier_l1_desc)
+    tier == ScanTier.L2 -> stringResource(R.string.tier_l2_desc, controller.signatureDbVersion)
+    else -> stringResource(R.string.tier_l3_desc)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

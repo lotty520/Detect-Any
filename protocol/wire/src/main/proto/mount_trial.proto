@@ -1,0 +1,104 @@
+syntax = "proto3";
+
+package detectany.protocol.mounttrial;
+option java_package = "com.detectany.protocol.mounttrial";
+option java_multiple_files = true;
+
+// Offline comparison only. No v1 envelope or registry entry.
+enum MountView {
+  VIEW_UNSPECIFIED = 0;
+  VIEW_UNAVAILABLE = 1;
+  VIEW_EMPTY = 2;
+  VIEW_PARTIAL = 3;
+  VIEW_COMPLETE = 4;
+  VIEW_OVER_LIMIT = 5;
+}
+
+enum Registration {
+  REGISTRATION_UNSPECIFIED = 0;
+  SKIPPED = 1;
+  UNCONFIGURED = 2;
+  UNAVAILABLE = 3;
+  EMPTY = 4;
+  PRESENT = 5;
+  ABSENT = 6;
+}
+
+message MountSample {
+  optional uint32 version = 1;
+  optional MountView view = 2;
+  optional uint32 count = 3;
+  optional Registration registration = 4;
+}
+
+enum Comparison {
+  COMPARISON_UNSPECIFIED = 0;
+  SAME = 1;
+  DIFFERENT = 2;
+  READ_UNAVAILABLE = 3;
+  UNSUPPORTED = 4;
+}
+
+enum CaState {
+  CA_UNSPECIFIED = 0;
+  CA_UNCONFIGURED = 1;
+  CA_INCOMPLETE = 2;
+  CA_COMPLETE = 3;
+}
+
+message PartitionCheck {
+  optional uint32 slot = 1;
+  optional Comparison relation = 2;
+}
+
+// Separate extended trial. Each position is scoped to an approved local table.
+message MountRound {
+  optional uint32 version = 1;
+  optional MountSample sample = 2;
+  repeated Comparison devices = 3;
+  repeated PartitionCheck partitions = 4;
+  optional CaState ca_state = 5;
+  repeated uint32 ca_slots = 6;
+}
+
+enum OverlaySource {
+  SOURCE_UNSPECIFIED = 0;
+  OTHER = 1;
+  REGISTERED = 2;
+  LEGACY = 3;
+}
+
+enum LayerShape {
+  LAYERS_UNSPECIFIED = 0;
+  NONE = 1;
+  TRACE = 2;
+  BACKING = 3;
+  WRITABLE = 4;
+}
+
+message OverlayFact {
+  optional OverlaySource source = 1;
+  optional LayerShape layers = 2;
+  optional bool stock_shape = 3;
+}
+
+message CompilerFact {
+  optional uint32 slot = 1; // Zero means no approved directory match.
+  optional bool corroborated = 2;
+}
+
+// Local comparison only. A false confirmation is not proof of absence.
+message MountLayout {
+  optional uint32 version = 1;
+  optional MountRound round = 2;
+  repeated OverlayFact overlays = 3;
+  repeated CompilerFact compilers = 4;
+  optional bool ca_directory = 5;
+  optional uint32 source_count = 6;
+  optional uint32 debug_count = 7;
+  optional bool pair = 8;
+  optional bool layout_point = 9;
+  optional bool shape_confirmed = 10;
+  optional bool etc_declared = 11;
+  optional bool overlay_confirmed = 12;
+}

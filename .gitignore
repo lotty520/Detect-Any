@@ -7,6 +7,9 @@ build/
 local.properties
 /local/
 
+# Independent backend checkout
+/shark/
+
 # Log/OS Files
 *.log
 .DS_Store

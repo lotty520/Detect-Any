@@ -104,4 +104,27 @@ class SystemCaProbeTest {
         assertEquals(Status.DEGRADED, result.status)
         assertEquals(listOf("first", "second"), result.findings.map { it.framework })
     }
+
+    @Test fun caSlotsSurviveMissingViewAndPartialStoreWithoutReopening() {
+        var opens = 0
+        var reads = 0
+        val target = defaultFsEntries().single()
+        val source = MountCollector(mountInfoReader = { throw SecurityException() },
+            caStore = { opens++; store(4) },
+            caMatcher = { when (++reads) {
+                1 -> "second"
+                2 -> throw ProviderException()
+                else -> "first"
+            } })
+        val observed = source.observeRelations(target, null, listOf("first", "second"))
+        val result = observed.collect(input)
+        assertEquals(1, opens)
+        assertEquals(4, reads)
+        assertEquals(listOf("first", "second"), result.findings.map { it.framework })
+        assertEquals(MountRelations.CaState.INCOMPLETE, observed.relations?.caState)
+        assertEquals(listOf(1, 2), observed.relations?.caSlots)
+        val wrong = source.observeRelations(target, null, listOf("other"))
+        wrong.collect(input)
+        assertNull(wrong.relations)
+    }
 }

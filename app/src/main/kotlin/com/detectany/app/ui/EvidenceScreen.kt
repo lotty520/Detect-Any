@@ -32,9 +32,9 @@ import com.detectany.feature.report.RootCorrelation
 
 @Composable
 fun EvidenceScreen(controller: ScanController, scrollToThreat: String? = null) {
-    val model = controller.reportModel
+    val model = controller.reports.model
     if (model == null) {
-        EmptyPage(stringResource(controller.emptyTitle(R.string.threats_empty_title)),
+        EmptyPage(controller.emptyTitle(R.string.threats_empty_title),
             stringResource(R.string.threats_empty_hint))
         return
     }

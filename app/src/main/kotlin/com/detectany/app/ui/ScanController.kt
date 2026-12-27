@@ -6,63 +6,54 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.detectany.app.R
 import com.detectany.app.ScanOrchestrator
-import com.detectany.core.engine.DetectionEngine
 import com.detectany.core.model.ScanTier
-import com.detectany.feature.report.ScanComparison
-import com.detectany.feature.report.ReportExporter
-import com.detectany.feature.report.ReportModel
-import com.detectany.feature.report.ReportPresenter
-import java.io.File
 
-/**
- * Expose one session state so the UI renders the report without rescoring it.
- */
+/** Collection metadata only. It cannot supply a report, risk verdict or export. */
+internal data class CollectionReceipt(val payloads: Int, val planned: Int, val bytes: Int, val collectUs: Long)
+
 class ScanController internal constructor(
-    private val scan: (ScanTier) -> DetectionEngine.ScanReport,
-    private val version: () -> Int,
-    private val importUpdate: (String) -> String,
+    private val local: LocalScanner,
+    collections: Map<ScanTier, () -> CollectionReceipt?> = emptyMap(),
 ) {
-    constructor(orchestrator: ScanOrchestrator) : this(
-        orchestrator::scan, { orchestrator.signatureDbVersion.intValue }, orchestrator::importSignatureUpdate,
-    )
+    constructor(orchestrator: ScanOrchestrator) : this(LocalScanner(orchestrator))
 
-    private data class Result(
-        val raw: DetectionEngine.ScanReport,
-        val model: ReportModel,
-        val comparison: ScanComparison?,
-    )
+    private val routes = collections.toMap()
 
     private data class Session(
         val running: Boolean = false,
         val failed: Boolean = false,
-        val current: Result? = null,
-        val history: List<ReportModel> = emptyList(),
+        val reports: LocalReports = LocalReports(),
+        val tier: ScanTier? = null,
+        val receipt: CollectionReceipt? = null,
     )
 
     private var session by mutableStateOf(Session())
     val scanning get() = session.running
+    internal val receipt get() = session.receipt
+    internal val resultTier get() = session.tier
+    internal val reports get() = session.reports
+    internal fun collectionOnly(tier: ScanTier) = tier in routes
     val failed get() = session.failed
-    val rawReport get() = session.current?.raw
-    val reportModel get() = session.current?.model
-    val lastDelta get() = session.current?.comparison
-    val scanHistory get() = session.history
     var statusLine by mutableStateOf<String?>(null)
 
     @Synchronized
     fun runScan(tier: ScanTier, onDone: () -> Unit = {}) {
         if (scanning) return
-        val previous = reportModel
-        val history = scanHistory
-        session = Session(running = true, history = history)
+        val previous = reports
+        val cleared = previous.withoutCurrent()
+        val collect = routes[tier]
+        session = Session(running = true, tier = tier, reports = cleared)
         statusLine = null
         Thread {
             try {
-                val raw = scan(tier)
-                val model = ReportPresenter.present(raw)
-                val comparison = previous?.let { ScanComparison.compare(it, model) }
-                session = Session(current = Result(raw, model, comparison), history = (history + model).takeLast(5))
+                session = if (collect == null) {
+                    Session(tier = tier, reports = local.run(tier, previous))
+                } else {
+                    val receipt = collect()
+                    Session(tier = tier, failed = receipt == null, receipt = receipt, reports = cleared)
+                }
             } catch (e: Throwable) {
-                session = Session(failed = true, history = history)
+                session = Session(tier = tier, failed = true, reports = cleared)
                 android.util.Log.e("SCAN", "scan failed")
             } finally {
                 onDone()
@@ -70,20 +61,10 @@ class ScanController internal constructor(
         }.start()
     }
 
-    /** Export the current report and return a status message. */
-    fun exportReport(context: Context): String {
-        val raw = rawReport ?: return context.getString(R.string.empty_export)
-        return runCatching {
-            val json = ReportExporter.export(raw, appVersion = com.detectany.app.BuildConfig.VERSION_NAME)
-            val dir = context.getExternalFilesDir(null) ?: context.cacheDir
-            val out = File(dir, "detectany_report_${System.currentTimeMillis()}.json")
-            out.writeText(json)
-            out.absolutePath
-        }.fold({ context.getString(R.string.exported, it) }, { context.getString(R.string.export_failed) })
-    }
+    fun exportReport(context: Context) = reports.exportReport(context)
 
     fun importSignature(context: Context, jsonText: String) {
-        val message = importUpdate(jsonText)
+        val message = local.importUpdate(jsonText)
         statusLine = when {
             message.startsWith("Import rejected: ") ->
                 context.getString(R.string.import_rejected, message.substringAfter(": "))
@@ -93,13 +74,7 @@ class ScanController internal constructor(
     }
 
     /** Observe the effective version, including applied updates. */
-    val signatureDbVersion: Int get() = version()
+    val signatureDbVersion: Int get() = local.version()
 
-    fun emptyTitle(default: Int) = when {
-        scanning -> R.string.scanning_status
-        failed -> R.string.scan_failed
-        else -> default
-    }
-
-    val hasFindings: Boolean get() = (reportModel?.findings?.size ?: 0) > 0
+    val hasFindings: Boolean get() = reports.hasFindings
 }

@@ -4,7 +4,7 @@
 // P0-FR-006. The other share is generated from the signing certificate and DEX
 // inputs before packaging. The mask is an encoding, not a trust anchor.
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_com_detectany_selfguard_GuardJni_decodeBaseline(JNIEnv *env, jobject, jbyteArray encoded) {
+Java_com_detectany_core_nativeplatform_GuardJni_decodeBaseline(JNIEnv *env, jobject, jbyteArray encoded) {
     constexpr jsize size = 36;
     if (!encoded || env->GetArrayLength(encoded) != size) return nullptr;
     jbyte bytes[size];
@@ -16,7 +16,7 @@ Java_com_detectany_selfguard_GuardJni_decodeBaseline(JNIEnv *env, jobject, jbyte
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_detectany_selfguard_GuardJni_constantTimeEquals(JNIEnv *env, jobject,
+Java_com_detectany_core_nativeplatform_GuardJni_constantTimeEquals(JNIEnv *env, jobject,
                                                           jbyteArray ja, jbyteArray jb) {
     const jsize na = env->GetArrayLength(ja);
     const jsize nb = env->GetArrayLength(jb);

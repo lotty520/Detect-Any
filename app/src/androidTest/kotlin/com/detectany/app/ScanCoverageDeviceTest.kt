@@ -98,34 +98,34 @@ class ScanCoverageDeviceTest {
         val report = replay()
         val resume = CountDownLatch(1)
         val calls = java.util.concurrent.atomic.AtomicInteger()
-        val controller = ScanController({
+        val controller = ScanController(LocalScanner({
             if (calls.incrementAndGet() == 2) {
                 resume.await(10, TimeUnit.SECONDS)
                 error("test scan failure")
             }
             report
-        }, { 19 }, { it })
-        assertNull(controller.rawReport)
+        }, { 19 }, { it }))
+        assertNull(controller.reports.raw)
         controller.runAndWait()
-        assertNull(controller.lastDelta)
+        assertNull(controller.reports.comparison)
         val done = CountDownLatch(1)
         controller.runScan(ScanTier.L2) { done.countDown() }
         controller.runScan(ScanTier.L2)
         assertTrue(controller.scanning)
-        assertNull(controller.reportModel)
+        assertNull(controller.reports.model)
         assertEquals(inst.targetContext.getString(R.string.empty_export), controller.exportReport(inst.targetContext))
         resume.countDown()
         assertTrue(done.await(10, TimeUnit.SECONDS))
         assertTrue(controller.failed)
-        assertNull(controller.rawReport)
+        assertNull(controller.reports.raw)
         assertEquals(2, calls.get())
-        assertEquals(1, controller.scanHistory.size)
+        assertEquals(1, controller.reports.history.size)
         controller.runAndWait()
-        assertNull(controller.lastDelta)
+        assertNull(controller.reports.comparison)
         assertFalse(controller.failed)
         controller.runAndWait()
-        assertTrue(controller.lastDelta is ScanComparison.Delta)
-        assertEquals(3, controller.scanHistory.size)
+        assertTrue(controller.reports.comparison is ScanComparison.Delta)
+        assertEquals(3, controller.reports.history.size)
     }
 
     private fun visible(text: String) {
@@ -144,11 +144,10 @@ class ScanCoverageDeviceTest {
     }
 
     private fun toggleFilesystem() {
-        // A completed scan can still have a pending Compose list update.
-        val card = checkNotNull(device.wait(Until.findObject(By.text("Filesystem & Mounts")), 8000)) {
-            "Filesystem & Mounts did not appear after the scan"
-        }
-        card.click()
+        // A new report replaces the keyed Compose list. Wait for it to settle and
+        // resolve the label again instead of clicking a node from the previous list.
+        visible("Filesystem & Mounts")
+        tapLabel("Filesystem & Mounts")
     }
 
     private fun expandObservations() {
@@ -220,7 +219,7 @@ class ScanCoverageDeviceTest {
     @Test fun screenCoverageIsLocalAndUnscored() {
         device.wakeUp()
         val report = replay(recording = "NOT_VISIBLE")
-        val controller = ScanController({ if (it == ScanTier.L2) report else replay(tier = it) }, { 19 }, { it })
+        val controller = ScanController(LocalScanner({ if (it == ScanTier.L2) report else replay(tier = it) }, { 19 }, { it }))
         controller.runAndWait()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             var page by androidx.compose.runtime.mutableIntStateOf(0)
@@ -240,7 +239,7 @@ class ScanCoverageDeviceTest {
             device.findObject(By.text("Browse capabilities")).click()
             expandObservations()
             visible("Other mirroring methods")
-            assertEquals(0, controller.reportModel?.riskScore)
+            assertEquals(0, controller.reports.model?.riskScore)
             assertFalse(ReportExporter.export(report).contains("screen."))
             controller.runAndWait(ScanTier.L1)
             visible("L1 · Total")
@@ -248,14 +247,14 @@ class ScanCoverageDeviceTest {
             expandObservations()
             visible("Not run")
             assertFalse(device.hasObject(By.textContains("Other mirroring methods")))
-            assertTrue(requireNotNull(controller.reportModel?.screenCoverage).group.evidence.values.all { it == "Not run" })
+            assertTrue(requireNotNull(controller.reports.model?.screenCoverage).group.evidence.values.all { it == "Not run" })
         }
     }
 
     @Test fun coverageAcrossPagesAndRecovery() {
         device.wakeUp()
         var report = replay()
-        val controller = ScanController({ report }, { 19 }, { it })
+        val controller = ScanController(LocalScanner({ report }, { 19 }, { it }))
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         try {
             var page by androidx.compose.runtime.mutableIntStateOf(0)
@@ -310,8 +309,8 @@ class ScanCoverageDeviceTest {
             visible("Risks cannot be ruled out")
             visible("Cannot compare results")
             assertFalse(device.hasObject(By.textContains("Not detected this time")))
-            assertTrue(controller.lastDelta is ScanComparison.Unavailable)
-            val json = JSONObject(ReportExporter.export(controller.rawReport!!))
+            assertTrue(controller.reports.comparison is ScanComparison.Unavailable)
+            val json = JSONObject(ReportExporter.export(controller.reports.raw!!))
             val summary = json.getJSONObject("coverage")
             assertEquals("INCOMPLETE", summary.getString("state"))
             val rows = summary.getJSONArray("collectors")
@@ -325,9 +324,9 @@ class ScanCoverageDeviceTest {
             report = replay(hit = C9_INSTRUMENTATION)
             device.findObject(By.text("Start Scan")).click()
             visible("All scheduled checks completed")
-            assertTrue(controller.lastDelta is ScanComparison.Unavailable)
+            assertTrue(controller.reports.comparison is ScanComparison.Unavailable)
             controller.runAndWait()
-            assertTrue(controller.lastDelta is ScanComparison.Delta)
+            assertTrue(controller.reports.comparison is ScanComparison.Delta)
         } finally {
             scenario.close()
         }
@@ -336,18 +335,21 @@ class ScanCoverageDeviceTest {
     // UI-FR-002: a focused risk opens its direct evidence on the Threats tab.
     @Test fun reportLinksKeepThreatsSelectedAndFiltersCanBeCleared() {
         device.wakeUp()
-        val controller = ScanController({ replay(hit = C9_INSTRUMENTATION, tier = it) }, { 19 }, { it })
+        val controller = ScanController(LocalScanner({ replay(hit = C9_INSTRUMENTATION, tier = it) }, { 19 }, { it }))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent { DetectAnyTheme(darkTheme = false) { AppShell(controller, AppLanguage.ENGLISH) } }
             }
             visible("L2 Full")
             device.findObject(By.text("Start Scan")).click()
-            visible("Dynamic instrumentation")
+            val english = android.content.res.Configuration(inst.targetContext.resources.configuration)
+            english.setLocale(java.util.Locale.ENGLISH)
+            val risk = inst.targetContext.createConfigurationContext(english).getString(R.string.risk_r203)
+            visible(risk)
             visible("View 1 finding")
             assertTrue(device.hasObject(By.res("start_scan")))
-            assertEquals("L2", controller.reportModel?.tier)
-            device.findObject(By.text("Dynamic instrumentation")).click()
+            assertEquals("L2", controller.reports.model?.tier)
+            tapLabel(risk)
             visible("strong")
             assertFalse(device.hasObject(By.text("test.strong")))
             tapLabel("strong")
@@ -370,7 +372,7 @@ class ScanCoverageDeviceTest {
     // UI-FR-001/003 and UI-NFR-001: scoped overrides leave system settings untouched.
     @Test fun narrowDarkShellCanBrowseChecksBeforeScanning() {
         device.wakeUp()
-        val controller = ScanController({ replay(tier = it) }, { 19 }, { it })
+        val controller = ScanController(LocalScanner({ replay(tier = it) }, { 19 }, { it }))
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContent {
@@ -396,13 +398,13 @@ class ScanCoverageDeviceTest {
             visible("system properties")
             device.findObject(By.text("Start Scan")).click()
             visible("No findings in this scan")
-            assertEquals("L1", controller.reportModel?.tier)
+            assertEquals("L1", controller.reports.model?.tier)
             device.findObject(By.text("L1 Quick")).click()
             visible("L3 Deep")
             device.findObject(By.text("L3 Deep")).click()
             visible("L3 Deep")
-            assertEquals("L1", controller.reportModel?.tier)
-            val elapsed = requireNotNull(controller.reportModel).elapsedMs
+            assertEquals("L1", controller.reports.model?.tier)
+            val elapsed = requireNotNull(controller.reports.model).elapsedMs
             visible("Total $elapsed ms")
             assertEquals(1, device.findObjects(By.text("Browse capabilities")).size)
             val summary = device.findObject(By.res("scan_summary")).visibleBounds
@@ -422,14 +424,14 @@ class ScanCoverageDeviceTest {
 
     @Test fun languageChangesKeepTheReportAndOnlyOneExpandedRisk() {
         device.wakeUp()
-        val controller = ScanController({ replay(tier = it, extra = listOf(
+        val controller = ScanController(LocalScanner({ replay(tier = it, extra = listOf(
             Finding("hosting.droidplugin", C6_MEMORY_MAP, Confidence.C, Finding.Category.VIRTUAL_ENV,
                 null, "Synthetic hosting", emptyMap()),
             Finding("network.vpn_active", C11_BEHAVIORAL, Confidence.C, Finding.Category.NETWORK_MITM,
                 null, "Synthetic VPN", emptyMap()),
-        )) }, { 19 }, { it })
+        )) }, { 19 }, { it }))
         controller.runAndWait()
-        val original = requireNotNull(controller.reportModel)
+        val original = requireNotNull(controller.reports.model)
         val config = android.content.res.Configuration(inst.targetContext.resources.configuration)
         config.setLocale(java.util.Locale.SIMPLIFIED_CHINESE)
         val cn = inst.targetContext.createConfigurationContext(config)
@@ -474,7 +476,7 @@ class ScanCoverageDeviceTest {
             tapLabel(zh(R.string.settings_language))
             tapLabel("English")
             visible("Online updates")
-            assertSame(original, controller.reportModel)
+            assertSame(original, controller.reports.model)
         }
     }
 

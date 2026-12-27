@@ -16,5 +16,6 @@ android {
 
 dependencies {
     api(project(":core:model"))
+    implementation(project(":core:native-platform"))
     testImplementation(kotlin("test"))
 }

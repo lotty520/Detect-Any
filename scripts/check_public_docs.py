@@ -17,6 +17,7 @@ HAN = re.compile(
     r"\U00020000-\U0002fa1f\U00030000-\U0003347f]"
 )
 SIMPLIFIED_CHINESE = "app/src/main/res/values-b+zh+Hans/strings.xml"
+SDK_SIMPLIFIED_CHINESE = "app/src/sdkScan/res/values-b+zh+Hans/strings.xml"
 CHINESE_DOCS = {
     "README.md": "README.zh-CN.md",
     "site/detection.md": "site/detection.zh-CN.md",
@@ -34,7 +35,7 @@ def _translation(path: str, line: str) -> bool:
     if path in CHINESE_DOCS:
         target = posixpath.basename(CHINESE_DOCS[path])
         return line == f"**English** | [\u7b80\u4f53\u4e2d\u6587]({target})"
-    return path == SIMPLIFIED_CHINESE and TRANSLATION.fullmatch(line) is not None
+    return path in (SIMPLIFIED_CHINESE, SDK_SIMPLIFIED_CHINESE) and TRANSLATION.fullmatch(line) is not None
 
 
 LINK = re.compile(r"\]\(\s*<?([^\s)>]+)")

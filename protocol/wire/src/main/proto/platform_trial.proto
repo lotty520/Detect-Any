@@ -1,0 +1,304 @@
+syntax = "proto3";
+
+package detectany.protocol.platformtrial;
+option java_package = "com.detectany.protocol.platformtrial";
+option java_multiple_files = true;
+
+// Separate offline frames. No strings, opaque bytes, raw events or device identifiers.
+
+enum Reading {
+  READING_UNSPECIFIED = 0;
+  READING_UNKNOWN = 1;
+  READING_NO = 2;
+  READING_YES = 3;
+}
+
+enum Profile {
+  PROFILE_UNSPECIFIED = 0;
+  PROFILE_SYSTEM = 1;
+  PROFILE_SECONDARY = 2;
+  PROFILE_GUEST = 3;
+  PROFILE_FULL_USER = 4;
+  PROFILE_WORK = 5;
+  PROFILE_CLONE = 6;
+  PROFILE_PRIVATE = 7;
+  PROFILE_OTHER_PROFILE = 8;
+  PROFILE_UNKNOWN = 9;
+}
+
+enum Basis {
+  BASIS_UNSPECIFIED = 0;
+  BASIS_USER_TYPE = 1;
+  BASIS_USER_FLAGS = 2;
+  BASIS_CONFLICT = 3;
+  BASIS_UNKNOWN = 4;
+}
+
+enum Recording {
+  RECORDING_UNSPECIFIED = 0;
+  RECORDING_VISIBLE = 1;
+  RECORDING_NOT_VISIBLE = 2;
+  RECORDING_UNKNOWN = 3;
+  RECORDING_UNSUPPORTED = 4;
+  RECORDING_UNAVAILABLE = 5;
+}
+
+enum Access {
+  ACCESS_UNSPECIFIED = 0;
+  ACCESS_COMPLETE = 1;
+  ACCESS_UNKNOWN = 2;
+  ACCESS_TRUNCATED = 3;
+  ACCESS_UNAVAILABLE = 4;
+}
+
+enum Route {
+  ROUTE_UNSPECIFIED = 0;
+  ROUTE_DEFAULT = 1;
+  ROUTE_AVAILABLE = 2;
+  ROUTE_SELECTED = 3;
+  ROUTE_REMOTE = 4;
+  ROUTE_UNAVAILABLE = 5;
+  ROUTE_UNKNOWN = 6;
+  ROUTE_TRUNCATED = 7;
+}
+
+enum Location {
+  LOCATION_UNSPECIFIED = 0;
+  LOCATION_UNKNOWN = 1;
+  LOCATION_DEFAULT = 2;
+  LOCATION_SECONDARY = 3;
+}
+
+enum Association {
+  ASSOCIATION_UNSPECIFIED = 0;
+  ASSOCIATION_UNKNOWN = 1;
+  ASSOCIATION_NONE = 2;
+  ASSOCIATION_SELF = 3;
+  ASSOCIATION_OTHER = 4;
+}
+
+enum Input {
+  INPUT_UNSPECIFIED = 0;
+  INPUT_PRESENT = 1;
+  INPUT_NONE = 2;
+  INPUT_TRUNCATED = 3;
+  INPUT_UNKNOWN = 4;
+  INPUT_UNAVAILABLE = 5;
+}
+
+enum Pointer {
+  POINTER_UNSPECIFIED = 0;
+  POINTER_UNKNOWN = 1;
+  POINTER_INSUFFICIENT = 2;
+  POINTER_CANDIDATE = 3;
+  POINTER_NONE = 4;
+  POINTER_TRUNCATED = 5;
+  POINTER_UNAVAILABLE = 6;
+}
+
+enum History {
+  HISTORY_UNSPECIFIED = 0;
+  HISTORY_OFF = 1;
+  HISTORY_WAITING = 2;
+  HISTORY_UNAVAILABLE = 3;
+  HISTORY_TRUNCATED = 4;
+  HISTORY_ACTIVE = 5;
+}
+
+enum Apps {
+  APPS_UNSPECIFIED = 0;
+  APPS_NOT_CONFIGURED = 1;
+  APPS_UNAVAILABLE = 2;
+  APPS_CONFIGURED = 3;
+}
+
+enum Service {
+  SERVICE_UNSPECIFIED = 0;
+  SERVICE_ENABLED = 1;
+  SERVICE_NOT_LISTED = 2;
+  SERVICE_UNKNOWN = 3;
+}
+
+enum Baseline {
+  BASELINE_UNSPECIFIED = 0;
+  BASELINE_NOT_CONFIGURED = 1;
+  BASELINE_UNAVAILABLE = 2;
+  BASELINE_EQUAL = 3;
+  BASELINE_DIFFERENT = 4;
+}
+
+enum Chain {
+  CHAIN_UNSPECIFIED = 0;
+  CHAIN_TIMEOUT = 1;
+  CHAIN_UNAVAILABLE = 2;
+  CHAIN_OLD_DEVICE = 3;
+  CHAIN_REJECTED = 4;
+  CHAIN_SOFTWARE = 5;
+  CHAIN_HARDWARE = 6;
+  CHAIN_REVOKED = 7;
+  CHAIN_EMPTY = 8;
+  CHAIN_ERROR = 9;
+  CHAIN_UNSUPPORTED = 10;
+}
+
+enum Revocation {
+  REVOCATION_UNSPECIFIED = 0;
+  REVOCATION_NOT_CHECKED = 1;
+  REVOCATION_LIVE = 2;
+  REVOCATION_SNAPSHOT = 3;
+  REVOCATION_UNAVAILABLE = 4;
+}
+
+enum Freshness {
+  FRESHNESS_UNSPECIFIED = 0;
+  FRESHNESS_UNKNOWN = 1;
+  FRESHNESS_CURRENT = 2;
+  FRESHNESS_EXPIRED = 3;
+}
+
+enum Scope {
+  SCOPE_UNSPECIFIED = 0;
+  SCOPE_NONE = 1;
+  SCOPE_CHAIN = 2;
+  SCOPE_CROSS_CHECK = 3;
+}
+
+// Build, hardware and GL masks use the v1 Android pattern order. Zero visible_plus_one means unknown.
+message VirtualSample {
+  optional uint32 version = 1;
+  optional uint32 builds = 2;
+  optional bool qemu = 3;
+  optional bool cuttlefish = 4;
+  optional bool avd = 5;
+  optional uint32 hardware = 6;
+  optional bool arm = 7;
+  optional bool x86 = 8;
+  optional bool sensors = 9;
+  optional bool goldfish = 10;
+  optional bool accel = 11;
+  optional bool gyro = 12;
+  optional bool telephony = 13;
+  optional uint32 samples = 14;
+  optional uint32 span_ms = 15;
+  optional bool constant = 16;
+  optional Profile profile = 17;
+  optional Basis basis = 18;
+  optional uint32 visible_plus_one = 19;
+  optional Reading missing = 20;
+  optional Reading mismatch = 21;
+  optional Reading path = 22;
+  optional bool renderer = 23;
+  optional uint32 gl = 24;
+}
+
+// Proxy bits: HTTP, HTTPS, SOCKS, DEFAULT, LINK, PAC, GLOBAL. Service bits: known, profile, window, gestures, screenshot supported, granted. Zero level_plus_one means unknown.
+message PostureSample {
+  optional uint32 version = 1;
+  optional Reading vpn = 2;
+  optional Reading always_on = 3;
+  optional uint32 proxies = 4;
+  optional bool incomplete = 5;
+  optional bool settings_unavailable = 6;
+  repeated uint32 services = 7;
+  optional bool instrumentation_thread = 8;
+  optional bool argv = 9;
+  optional bool custom_class = 10;
+  optional Reading telephony = 11;
+  optional uint32 modems = 12;
+  optional uint32 loaded = 13;
+  optional uint32 absent = 14;
+  optional bool sim_blank = 15;
+  optional bool network_blank = 16;
+  optional bool operator_blank = 17;
+  optional bool countries_differ = 18;
+  optional Reading zone_differs = 19;
+  optional Reading locale_differs = 20;
+  optional Reading present = 21;
+  optional uint32 level_plus_one = 22;
+  optional bool zero_voltage = 23;
+  optional bool zero_temperature = 24;
+  optional Reading empty_supply = 25;
+}
+
+// Touch counters cover at most 200 events in 60 s. Display history is context only.
+message ScreenSample {
+  optional uint32 version = 1;
+  optional Recording recording = 2;
+  optional Access display = 3;
+  optional Route route = 4;
+  optional Location location = 5;
+  optional Association association = 6;
+  optional bool self_tool = 7;
+  optional Input input = 8;
+  optional Pointer pointer = 9;
+  optional Access endpoint = 10;
+  optional uint32 endpoints = 11;
+  optional Apps apps = 12;
+  repeated Service services = 13;
+  optional bool touch_unavailable = 14;
+  optional uint32 total = 15;
+  optional uint32 direct = 16;
+  optional uint32 partial = 17;
+  optional uint32 accessibility = 18;
+  optional uint32 virtual = 19;
+  optional uint32 synthetic = 20;
+  optional bool debug_unavailable = 21;
+  optional Reading developer = 22;
+  optional Reading usb = 23;
+  optional Reading wireless = 24;
+  optional Reading debuggable = 25;
+  optional Reading attached = 26;
+  optional History history = 27;
+  optional uint32 added = 28;
+  optional uint32 removed = 29;
+  optional uint32 changed = 30;
+}
+
+// Local baseline comparisons and tracer presence, independent of C7 coverage.
+message GuardSample {
+  optional uint32 version = 1;
+  optional Baseline signature = 2;
+  optional Baseline dex = 3;
+  optional Reading traced = 4;
+}
+
+// Fictional test cases only. Cross bits: boot state, lock, patch, StrongBox capability.
+message SyntheticProofSample {
+  optional uint32 version = 1;
+  optional Chain chain = 2;
+  optional Revocation revocation = 3;
+  optional Freshness freshness = 4;
+  optional Scope scope = 5;
+  optional bool hardware_claim = 6;
+  optional uint32 cross_differences = 7;
+}
+
+// L2 only. One checked octet per planned path, in the trusted local profile order.
+// Low bits: failed, denied, absent, directory, executable, other. Bits 3/4: comparison differences.
+message FullPaths {
+  optional uint32 version = 1;
+  optional bytes states = 2;
+}
+
+message FullProperties {
+  optional uint32 version = 1;
+  repeated bool predicates = 2;
+  repeated uint32 pairs = 3; // unavailable, equal, different
+  optional uint32 boot = 4; // unknown, green, other
+  optional bool residue = 5;
+  optional bool debug = 6;
+  optional bool test_keys = 7;
+  repeated uint32 areas = 8; // dense group * 4 + unreadable / empty bits
+  optional bool areas_available = 9; // required in online sample v2 only, false forbids area rows
+}
+
+// In-memory Android L2 plan only. The authorized item selects the closed sample schema.
+// Group references are one-based first occurrences in this sample, never stable names.
+message BoundSample {
+  optional bytes scan_id = 1;
+  optional uint32 item_id = 2;
+  optional bytes sample = 3;
+  repeated uint32 groups = 4;
+  repeated uint32 domains = 5;
+  repeated bool shared = 6;
+}

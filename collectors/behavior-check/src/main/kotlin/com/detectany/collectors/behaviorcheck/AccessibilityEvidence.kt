@@ -2,10 +2,7 @@ package com.detectany.collectors.behaviorcheck
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
-import android.content.pm.ApplicationInfo
-import android.os.Build
-import android.provider.Settings
-import android.view.accessibility.AccessibilityManager
+import com.detectany.core.nativeplatform.views.ServiceViews
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
@@ -38,46 +35,25 @@ internal object AccessibilityEvidence {
         )
     }
 
-    fun read(context: Context, policy: AccessibilityPolicy): Result = collect(
+    fun read(context: Context, policy: AccessibilityPolicy, facts: PostureObservation? = null): Result = collect(
         policy = policy,
-        settings = {
-            Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-        },
+        facts = facts,
+        settings = { ServiceViews.settings(context) },
         profiles = {
-            val manager = context.getSystemService(AccessibilityManager::class.java)
-            manager?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
-                .orEmpty().mapNotNull { info ->
-                    val key = component(info.id ?: return@mapNotNull null) ?: return@mapNotNull null
-                    key to Profile(
-                        info.capabilities, info.eventTypes, info.packageNames?.size ?: 0,
-                        canTakeScreenshot = if (Build.VERSION.SDK_INT >= 30) {
-                            info.capabilities and AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT != 0
-                        } else null,
-                        systemApp = (info.resolveInfo?.serviceInfo?.applicationInfo?.flags ?: 0) and
-                            ApplicationInfo.FLAG_SYSTEM != 0,
-                    )
-                }.toMap()
+            ServiceViews.profiles(context).mapValues { (_, p) ->
+                Profile(p.capabilities, p.eventTypes, p.packageCount, p.canTakeScreenshot, p.systemApp)
+            }
         },
     )
-
-    // Normalize pkg/.Service and pkg/pkg.Service, retaining case for the actual component join.
-    private fun component(value: String): String? {
-        val pkg = value.substringBefore('/')
-        val name = value.substringAfter('/', "")
-        if (pkg.isBlank() || name.isBlank() || '/' in name) return null
-        return if (name.startsWith('.')) "$pkg/$pkg$name" else value
-    }
 
     fun collect(
         settings: () -> String?,
         profiles: () -> Map<String, Profile>,
         policy: AccessibilityPolicy = AccessibilityPolicy(),
+        facts: PostureObservation? = null,
     ): Result {
         val enabled = try {
-            settings().orEmpty().split(':').mapNotNull(::component).distinct().filterNot { svc ->
-                val pkg = svc.substringBefore('/')
-                policy.allowlist.any { pkg.startsWith(it, ignoreCase = true) }
-            }
+            ServiceViews.enabled(settings(), policy.allowlist)
         } catch (_: RuntimeException) {
             return Result(emptyList(), settingsUnavailable = true)
         }
@@ -94,6 +70,7 @@ internal object AccessibilityEvidence {
             // Without a local allowlist, use the system flag on the enabled service itself.
             if (policy.allowlist.isEmpty() && profile?.systemApp == true) return@mapNotNull null
             val known = AutomationMatching.isKnownAutomation(svc, policy.knownPackages, policy.componentMarkers)
+            facts?.service(pkg, known, profile)
             val label = if (known) "Known automation tool" else "Unclassified service"
             Finding(
                 ruleId = if (known) "automation.known.$pkg" else "automation.unknown.$pkg",

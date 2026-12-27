@@ -1,0 +1,35 @@
+enum MountView VIEW_UNSPECIFIED VIEW_UNAVAILABLE VIEW_EMPTY VIEW_PARTIAL VIEW_COMPLETE VIEW_OVER_LIMIT
+enum Registration REGISTRATION_UNSPECIFIED SKIPPED UNCONFIGURED UNAVAILABLE EMPTY PRESENT ABSENT
+enum Comparison COMPARISON_UNSPECIFIED SAME DIFFERENT READ_UNAVAILABLE UNSUPPORTED
+enum CaState CA_UNSPECIFIED CA_UNCONFIGURED CA_INCOMPLETE CA_COMPLETE
+enum OverlaySource SOURCE_UNSPECIFIED OTHER REGISTERED LEGACY
+enum LayerShape LAYERS_UNSPECIFIED NONE TRACE BACKING WRITABLE
+MountSample 1 version uint32 ! 1 1 1 binding
+MountSample 2 view MountView ! 1 1 5 coverage
+MountSample 3 count uint32 ? 1 1 65535 observation
+MountSample 4 registration Registration ! 1 1 6 observation
+PartitionCheck 1 slot uint32 ! 1 1 5 binding
+PartitionCheck 2 relation Comparison ! 1 1 4 observation
+MountRound 1 version uint32 ! 1 2 2 binding
+MountRound 2 sample MountSample ! 1 1 32 observation
+MountRound 3 devices Comparison * 4 1 4 observation
+MountRound 4 partitions PartitionCheck * 5 1 4 observation
+MountRound 5 ca_state CaState ! 1 1 3 coverage
+MountRound 6 ca_slots uint32 * 6 1 6 observation
+OverlayFact 1 source OverlaySource ! 1 1 3 observation
+OverlayFact 2 layers LayerShape ! 1 1 4 observation
+OverlayFact 3 stock_shape bool ! 1 0 1 observation
+CompilerFact 1 slot uint32 ! 1 0 16 binding
+CompilerFact 2 corroborated bool ! 1 0 1 observation
+MountLayout 1 version uint32 ! 1 3 3 binding
+MountLayout 2 round MountRound ! 1 1 96 observation
+MountLayout 3 overlays OverlayFact * 64 1 6 observation
+MountLayout 4 compilers CompilerFact * 16 1 4 observation
+MountLayout 5 ca_directory bool ! 1 0 1 observation
+MountLayout 6 source_count uint32 ! 1 0 64 observation
+MountLayout 7 debug_count uint32 ! 1 0 64 observation
+MountLayout 8 pair bool ! 1 0 1 observation
+MountLayout 9 layout_point bool ! 1 0 1 observation
+MountLayout 10 shape_confirmed bool ! 1 0 1 observation
+MountLayout 11 etc_declared bool ! 1 0 1 observation
+MountLayout 12 overlay_confirmed bool ! 1 0 1 observation

@@ -1,9 +1,9 @@
 package com.detectany.collectors.screenshare
 
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Frame
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Panel
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Route
-import com.detectany.collectors.screenshare.VirtualDisplayClassifier.Video
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Frame
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Panel
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Route
+import com.detectany.core.nativeplatform.views.screen.DisplayView.Video
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import java.io.IOException

@@ -1,4 +1,4 @@
-"""离线核对脱敏的调试与插桩观察。只处理预先声明的自有应用样本。"""
+"""Audit redacted debug observations offline for predeclared, owned application samples."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 
 import tp_certify as tp
 
-# 只接受固定名称。变长端点、映射和线程在进入评估前已替换为族名。
+# Only fixed labels are accepted. Variable endpoints, mappings and threads already use family labels.
 _RULES = {
     "selfguard.tracer_pid": ("B", "R204"),
     "selfguard.debugger_attached": ("B", "R204"),
@@ -30,11 +30,11 @@ _RULES = {
     "selfguard.repackaged_signature": ("A", "R205"),
     "selfguard.dex_crc": ("B", "R205"),
 }
-# 键包含目标范围。文件、端点和受评进程不可跨层补证。
+# The key includes scope. Files, endpoints and processes cannot corroborate other scopes.
 _TARGETS = {
     "legitimate_activity": (),
     "managed": (),
-    "response": (),  # 兼容旧版脱敏输入，校验后从统计中移除。
+    "response": (),  # Validate legacy redacted input and exclude it from the metrics.
     "trace": ("selfguard.tracer_pid",),
     "countercheck": ("selfguard.debugger_attached",),
     "parent_event": ("behavior.ptrace_residue",),
@@ -102,8 +102,8 @@ def _fields(data: object, keys: set[str], at: str) -> None:
     tp.require(isinstance(data, dict), at)
     missing = keys.difference(data)
     if missing:
-        raise tp.InputError(f"{at}.{min(missing)}: 缺字段")
-    tp.require(set(data) == keys, f"{at}: 未知字段")
+        raise tp.InputError(f"{at}.{min(missing)}: missing field")
+    tp.require(set(data) == keys, f"{at}: unknown field")
 
 
 def _enums(data: dict, fields: dict[str, str], at: str) -> None:
@@ -162,7 +162,7 @@ def _channel(item: dict, evidence: list[dict], at: str) -> None:
         tp.require(item["read"] in ("not_planned", "unsupported"),
                    f"{at}.read")
     if target == "legitimate_activity":
-        # 合法用途是独立对照条件，产品没有判定用户意图的通道。
+        # Legitimate use is an independent control. The product cannot infer intent.
         tp.require(item["expected"] == "not_applicable"
                    and item["observed"] == "unknown", f"{at}.expected")
     if not _TARGETS[target]:
@@ -170,7 +170,7 @@ def _channel(item: dict, evidence: list[dict], at: str) -> None:
     elif item["observed"] == "positive":
         tp.require(bool(refs), f"{at}.indices")
     else:
-        # 不允许把报告中已有的本通道发现当作阴性，依据不可靠用 read 说明。
+        # Keep reported positives. The read field separately records unreliable evidence.
         tp.require(not refs and not any(
             e["rule"] in _TARGETS[target] for e in evidence
         ), f"{at}.observed")
@@ -213,7 +213,7 @@ def _validate(row: dict, at: str) -> None:
 
 
 def _v2_matches(row: dict) -> bool:
-    # 仅比对已脱敏的 v2 行，和应用报告 v3 分开。格式见 validate_scan.awk。
+    # Compare only redacted v2 rows per validate_scan.awk, independently of app report v3.
     report = row["report"]
     run = f'{row["session"]}-{row["phase"]}-{row["scan"]}'
     evidence = report["evidence"]
@@ -228,7 +228,7 @@ def _v2_matches(row: dict) -> bool:
 
 
 def scan_issue(row: dict) -> str | None:
-    """返回预定主扫描的排除原因，不用报告成功推断通道可用。"""
+    """Return primary scan exclusions. A valid report alone cannot establish channel availability."""
     if not row["declared"]:
         return "undeclared"
     if row["scan"] != row["primary"]:
@@ -276,7 +276,7 @@ def _proof_issue(channel: dict) -> str | None:
 
 
 def channel_issue(channel: dict) -> str | None:
-    """排除缺少真值或不适用的通道。可判定性在统计时单独处理。"""
+    """Exclude unknown truth and inapplicable channels. Assess readability during aggregation."""
     if channel["expected"] == "not_applicable":
         return "not_applicable"
     reason = _proof_issue(channel)
@@ -290,10 +290,10 @@ def channel_issue(channel: dict) -> str | None:
 
 
 def merge(records: list[dict]) -> list[dict]:
-    """校验并合并同次扫描的通道。冲突时拒绝整个批次。
+    """Validate and merge channels from one scan. Reject the entire batch on conflicts.
 
     Raises:
-        tp.InputError: 字段类型、主扫描声明或同一身份的事实冲突。
+        tp.InputError: Invalid field type, primary declaration or conflicting facts for one identity.
     """
     sessions = {}
     scans = {}
@@ -308,19 +308,19 @@ def merge(records: list[dict]) -> list[dict]:
                    row["session"], row["phase"])
         plan = (row["primary"], row["declared"])
         tp.require(sessions.setdefault(session, plan) == plan,
-                   f"{at}.primary: 主扫描冲突")
+                   f"{at}.primary: conflicting primary scans")
         key = (*session, row["scan"])
         facts = {k: v for k, v in row.items()
                  if k not in ("channels", "response")}
         stored, channels = scans.setdefault(key, (facts, {}))
-        tp.require(stored == facts, f"{at}.report: 同轮事实冲突")
+        tp.require(stored == facts, f"{at}.report: conflicting facts for one scan")
         for i, observation in enumerate(row["channels"]):
             target = observation["target"]
             if target == "response":
                 continue
             item = dict(observation, indices=sorted(observation["indices"]))
             tp.require(channels.setdefault(target, item) == item,
-                       f"{at}.channels[{i}]: 同通道冲突")
+                       f"{at}.channels[{i}]: conflicting channel")
     return [
         dict(facts, channels=[items[k] for k in sorted(items)])
         for _, (facts, items) in sorted(scans.items(), key=lambda s: str(s[0]))
@@ -329,15 +329,15 @@ def merge(records: list[dict]) -> list[dict]:
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
     data = dict(pairs)
-    tp.require(len(pairs) == len(data), "JSON 字段重复")
+    tp.require(len(pairs) == len(data), "duplicate JSON key")
     return data
 
 
 def load_records(path: pathlib.Path) -> list[dict]:
-    """读取一个脱敏 JSON 数组，不在错误消息中回显内容或私有路径。
+    """Read a redacted JSON array without exposing data or private paths in errors.
 
     Raises:
-        tp.InputError: 文件不可读、格式不符或键重复。
+        tp.InputError: Unreadable file, invalid format or duplicate key.
     """
     try:
         records = json.loads(path.read_text(encoding="utf-8"),
@@ -345,13 +345,14 @@ def load_records(path: pathlib.Path) -> list[dict]:
     except tp.InputError:
         raise
     except (OSError, ValueError, RecursionError) as exc:
-        raise tp.InputError("无法读取 JSON 数据") from exc
-    tp.require(isinstance(records, list), "数据应为 JSON 数组")
+        raise tp.InputError("cannot read JSON data") from exc
+    tp.require(isinstance(records, list), "expected a JSON array")
     return records
 
 
 def _ratio(count: int, total: int) -> str:
-    return f"{count}/{total}" if total else "不可计算"
+    # Preserve the established JSON sentinel for an empty denominator.
+    return f"{count}/{total}" if total else "\u4e0d\u53ef\u8ba1\u7b97"
 
 
 def _exclusion(row: dict, issue: str | None) -> str | None:
@@ -391,7 +392,7 @@ def _attributed(row: dict, channel: dict) -> bool:
 
 
 def _channel_stats(cases: list[tuple[dict, dict, str | None]]) -> dict:
-    # 每个通道单独核准。只有报告和真值都有效时才讨论读数是否可判定。
+    # Evaluate channels separately. Check readability only for valid reports with known truth.
     counts = dict.fromkeys((
         "positives", "decidable_positives", "hits", "misses",
         "wrong_attribution", "negatives", "decidable_negatives",
@@ -413,7 +414,7 @@ def _channel_stats(cases: list[tuple[dict, dict, str | None]]) -> dict:
         counts["positives" if present else "negatives"] += 1
         reported = channel["observed"] == "positive"
         if not present and reported:
-            # 实际报阳不能因自身依据不可靠而消失。同一轮的同名发现只算一次。
+            # Keep positives even on unreliable evidence. Count each named finding once per scan.
             counts["false_positives"] += 1
             counts["decidable_negatives"] += 1
             evidence = row["report"]["evidence"]
@@ -491,10 +492,10 @@ def _group_stats(rows: list[dict]) -> dict:
 
 
 def summarize(records: list[dict]) -> dict:
-    """按构建、场景和通道汇总，输出仅含受控类型与统计。
+    """Group by build, scenario and channel. Return only controlled labels and statistics.
 
     Raises:
-        tp.InputError: 记录不合法或同一身份的事实冲突。
+        tp.InputError: Invalid records or contradictory facts for one identity.
     """
     groups = collections.defaultdict(list)
     for row in merge(records):
@@ -510,15 +511,15 @@ def summarize(records: list[dict]) -> dict:
 
 
 def main(args: list[str]) -> int:
-    """一次验证全部本地文件。拒绝时无统计输出，使用独立工具退出码 3。"""
+    """Validate all local files together. Reject with exit code 3 and no statistics."""
     try:
-        tp.require(args, "请提供脱敏 JSON 数组文件")
+        tp.require(args, "provide redacted JSON array files")
         records = []
         for path in args:
             records.extend(load_records(pathlib.Path(path)))
         result = summarize(records)
     except tp.InputError as exc:
-        print(f"输入错误 {exc}", file=sys.stderr)
+        print(f"input error {exc}", file=sys.stderr)
         return 3
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
     return 0

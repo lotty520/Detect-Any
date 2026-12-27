@@ -1,6 +1,6 @@
 package com.detectany.collectors.screenshare
 
-import com.detectany.collectors.screenshare.RecordingState.*
+import com.detectany.core.nativeplatform.views.screen.RecordingState.*
 import kotlin.test.*
 
 class RecordingSessionsTest {

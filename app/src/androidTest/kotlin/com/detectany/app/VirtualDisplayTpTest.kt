@@ -12,6 +12,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.detectany.collectors.screenshare.ScreenShareCollector
+import com.detectany.collectors.screenshare.SelfDisplayTracker
 import com.detectany.core.model.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -60,7 +61,7 @@ class VirtualDisplayTpTest {
     }
 
     @Test fun delayedFrameCannotPublishIntoNextScan() {
-        ActivityScenario.launch(MainActivity::class.java).use {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             val reads = AtomicInteger()
             val probe = ScreenShareCollector(object : android.content.ContextWrapper(context) {
                 override fun getApplicationContext() = this
@@ -84,8 +85,24 @@ class VirtualDisplayTpTest {
             } finally { resume.countDown() }
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             assertEquals(0, reads.get())
-            assertEquals("DEFAULT", probe.collect(input).meta["screen.location"])
+            val resumed = scenario.state == androidx.lifecycle.Lifecycle.State.RESUMED
+            val next = probe.collect(input)
+            assertEquals("COMPLETE", next.meta["screen.display"])
             assertEquals(2, reads.get())
+            if (resumed) {
+                assertEquals("DEFAULT", next.meta["screen.location"])
+            } else {
+                // A locked screen can stop the page before this sample. Exercise the
+                // explicit host registration separately from the automatic lifecycle.
+                assertEquals("UNKNOWN", next.meta["screen.location"])
+                scenario.onActivity { SelfDisplayTracker.update(it) }
+                try {
+                    assertEquals("DEFAULT", collector.collect(input).meta["screen.location"])
+                } finally {
+                    scenario.onActivity { SelfDisplayTracker.remove(it) }
+                }
+                assertEquals("UNKNOWN", collector.collect(input).meta["screen.location"])
+            }
         }
     }
 

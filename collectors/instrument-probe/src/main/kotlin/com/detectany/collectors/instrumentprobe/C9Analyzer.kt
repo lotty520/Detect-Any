@@ -1,12 +1,14 @@
 package com.detectany.collectors.instrumentprobe
 
+import com.detectany.core.nativeplatform.views.ProcessViews
+
 /**
  * Pure analysis of process observations for host tests.
  */
 object C9Analyzer {
 
     /** External executable locations for an untrusted app. */
-    val EXTERNAL_PREFIXES = listOf("/data/local/", "/sdcard/", "/storage/")
+    val EXTERNAL_PREFIXES = ProcessViews.EXTERNAL_PREFIXES
 
     /** Summarize the number and size of unnamed executable regions. */
     data class RwxCoverage(val regions: Int, val bytes: Long) {
@@ -14,33 +16,15 @@ object C9Analyzer {
     }
 
     /** Exclude named and file-backed mappings. */
-    fun anonRwxCoverage(mapsLines: List<String>): RwxCoverage {
-        var regions = 0
-        var bytes = 0L
-        for (line in mapsLines) {
-            if (!line.contains("rwxp")) continue
-            val path = line.trim().substringAfterLast(' ', "")
-            if (path.startsWith("/") || path.startsWith("[")) continue
-            regions++
-            bytes += line.split(Regex("\\s+"))[0].split("-").let {
-                (it.getOrNull(1)?.toLongOrNull(16) ?: 0L) - (it.getOrNull(0)?.toLongOrNull(16) ?: 0L)
-            }
-        }
-        return RwxCoverage(regions, bytes)
-    }
+    fun anonRwxCoverage(mapsLines: List<String>): RwxCoverage =
+        ProcessViews.anonRwxCoverage(mapsLines).let { RwxCoverage(it.regions, it.bytes) }
 
     /** Report matching executable paths. */
     fun externalExecMapping(mapsLines: List<String>, prefixes: List<String> = EXTERNAL_PREFIXES): String? =
         externalExecPaths(mapsLines, prefixes).firstOrNull()
 
-    internal fun externalExecPaths(mapsLines: List<String>, prefixes: List<String> = EXTERNAL_PREFIXES) = sequence {
-        for (line in mapsLines) {
-            val perms = line.split(Regex("\\s+")).getOrNull(1) ?: continue
-            if (!perms.contains('x')) continue
-            val path = line.trim().substringAfterLast(' ', "")
-            if (prefixes.any { path.startsWith(it) }) yield(path)
-        }
-    }
+    internal fun externalExecPaths(mapsLines: List<String>, prefixes: List<String> = EXTERNAL_PREFIXES) =
+        ProcessViews.externalExecPaths(mapsLines, prefixes)
 
     /** Look for correlated GLib thread names. */
     fun hasGlibPair(threadComms: List<String>): Boolean =

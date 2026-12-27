@@ -1,0 +1,25 @@
+# namespace number stable_name
+os 1 android
+runtime 1 native
+collector 1 android.path
+collector 2 android.property
+capability 1 file.target
+capability 2 property.target
+capability 3 property.pair
+capability 4 property.boot
+schema 1 PathBatch
+schema 2 PropertyBatch
+source 1 triple
+source 2 initial
+source 3 paired
+source 4 recheck
+target_set 1 quick.file
+target_set 2 quick.property
+target_set 3 quick.pair
+target_set 4 quick.boot
+predicate 1 contains.bridge
+predicate 2 contains.tags
+budget 1 pilot
+window 1 same.scan
+plan 1 android.quick
+scenario 1 shadow

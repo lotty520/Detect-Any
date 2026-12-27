@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package detectany.protocol.runtimetrial;
+option java_package = "com.detectany.protocol.runtimetrial";
+option java_multiple_files = true;
+
+// Three independent offline frames. Positions refer to a single approved Android profile.
+
+enum CodeState {
+  CODESTATE_UNSPECIFIED = 0;
+  CODESTATE_FAILED = 1;
+  CODESTATE_UNLOCATED = 2;
+  CODESTATE_LOCATED = 3;
+}
+
+enum Entry {
+  ENTRY_UNSPECIFIED = 0;
+  ENTRY_UNAVAILABLE = 1;
+  ENTRY_EQUAL = 2;
+  ENTRY_DIFFERENT = 3;
+}
+
+enum Target {
+  TARGET_UNSPECIFIED = 0;
+  TARGET_UNAVAILABLE = 1;
+  TARGET_UNRESOLVED = 2;
+  TARGET_ANONYMOUS = 3;
+  TARGET_NO_REFERENCE = 4;
+  TARGET_EQUAL = 5;
+  TARGET_DIFFERENT = 6;
+}
+
+enum Abi {
+  ABI_UNSPECIFIED = 0;
+  ABI_UNKNOWN = 1;
+  ABI_ARM32 = 2;
+  ABI_ARM64 = 3;
+}
+
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0;
+  CHANNEL_NO_RESULT = 1;
+  CHANNEL_INCOMPLETE = 2;
+  CHANNEL_COMPLETE = 3;
+}
+
+enum Reply {
+  REPLY_UNSPECIFIED = 0;
+  REPLY_UNKNOWN = 1;
+  REPLY_UNSUPPORTED = 2;
+  REPLY_GATED = 3;
+  REPLY_DIFFERENT = 4;
+  REPLY_ERROR = 5;
+  REPLY_MATCH = 6;
+  REPLY_MATCH_WITH_ERROR = 7;
+}
+
+enum Legacy {
+  LEGACY_UNSPECIFIED = 0;
+  LEGACY_SKIPPED = 1;
+  LEGACY_DEFAULT = 2;
+  LEGACY_OTHER = 3;
+}
+
+enum Label {
+  LABEL_UNSPECIFIED = 0;
+  LABEL_UNAVAILABLE = 1;
+  LABEL_OTHER = 2;
+  LABEL_DENIED = 3;
+}
+
+enum Bridge {
+  BRIDGE_UNSPECIFIED = 0;
+  BRIDGE_UNKNOWN = 1;
+  BRIDGE_CLEAR = 2;
+  BRIDGE_STICKY = 3;
+}
+
+enum Comparison {
+  COMPARISON_UNSPECIFIED = 0;
+  COMPARISON_UNAVAILABLE = 1;
+  COMPARISON_SAME = 2;
+  COMPARISON_FIELDS = 3;
+  COMPARISON_EXISTENCE = 4;
+  COMPARISON_ERRNO = 5;
+}
+
+enum Quality {
+  QUALITY_UNSPECIFIED = 0;
+  QUALITY_OK = 1;
+  QUALITY_UNAVAILABLE = 2;
+  QUALITY_PARTIAL = 3;
+  QUALITY_NOT_PLANNED = 4;
+  QUALITY_DEFAULT_ONLY = 5;
+}
+
+enum Transport {
+  TRANSPORT_UNSPECIFIED = 0;
+  TRANSPORT_NONE = 1;
+  TRANSPORT_DIRECT = 2;
+  TRANSPORT_UPGRADED = 3;
+}
+
+message ImportSlot {
+  optional uint32 symbol = 1;
+  optional Target target = 2;
+}
+
+message IntegritySample {
+  optional uint32 version = 1;
+  optional CodeState state = 2;
+  repeated Entry entries = 3;
+  optional bool relocations = 4;
+  repeated ImportSlot slots = 5;
+}
+
+message BehaviorSample {
+  optional uint32 version = 1;
+  optional bool failed = 2;
+  optional Abi abi = 3;
+  optional Channel channel = 4;
+  repeated bool descriptors = 5;
+  optional Reply reply = 6;
+  optional Legacy legacy = 7;
+  repeated Label labels = 8;
+  optional Bridge bridge = 9;
+  repeated Comparison comparisons = 10;
+}
+
+message InstrumentSample {
+  optional uint32 version = 1;
+  optional bool failed = 2;
+  repeated Quality quality = 3;
+  repeated uint32 masks = 4;
+  optional uint32 threads = 5;
+  optional uint32 glib = 6;
+  optional uint32 regions = 7;
+  optional uint32 bytes_total = 8;
+  optional uint32 external = 9;
+  optional Transport transport = 10;
+}

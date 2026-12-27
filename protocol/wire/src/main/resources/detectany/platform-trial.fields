@@ -1,0 +1,125 @@
+enum Reading READING_UNSPECIFIED READING_UNKNOWN READING_NO READING_YES
+enum Profile PROFILE_UNSPECIFIED PROFILE_SYSTEM PROFILE_SECONDARY PROFILE_GUEST PROFILE_FULL_USER PROFILE_WORK PROFILE_CLONE PROFILE_PRIVATE PROFILE_OTHER_PROFILE PROFILE_UNKNOWN
+enum Basis BASIS_UNSPECIFIED BASIS_USER_TYPE BASIS_USER_FLAGS BASIS_CONFLICT BASIS_UNKNOWN
+enum Recording RECORDING_UNSPECIFIED RECORDING_VISIBLE RECORDING_NOT_VISIBLE RECORDING_UNKNOWN RECORDING_UNSUPPORTED RECORDING_UNAVAILABLE
+enum Access ACCESS_UNSPECIFIED ACCESS_COMPLETE ACCESS_UNKNOWN ACCESS_TRUNCATED ACCESS_UNAVAILABLE
+enum Route ROUTE_UNSPECIFIED ROUTE_DEFAULT ROUTE_AVAILABLE ROUTE_SELECTED ROUTE_REMOTE ROUTE_UNAVAILABLE ROUTE_UNKNOWN ROUTE_TRUNCATED
+enum Location LOCATION_UNSPECIFIED LOCATION_UNKNOWN LOCATION_DEFAULT LOCATION_SECONDARY
+enum Association ASSOCIATION_UNSPECIFIED ASSOCIATION_UNKNOWN ASSOCIATION_NONE ASSOCIATION_SELF ASSOCIATION_OTHER
+enum Input INPUT_UNSPECIFIED INPUT_PRESENT INPUT_NONE INPUT_TRUNCATED INPUT_UNKNOWN INPUT_UNAVAILABLE
+enum Pointer POINTER_UNSPECIFIED POINTER_UNKNOWN POINTER_INSUFFICIENT POINTER_CANDIDATE POINTER_NONE POINTER_TRUNCATED POINTER_UNAVAILABLE
+enum History HISTORY_UNSPECIFIED HISTORY_OFF HISTORY_WAITING HISTORY_UNAVAILABLE HISTORY_TRUNCATED HISTORY_ACTIVE
+enum Apps APPS_UNSPECIFIED APPS_NOT_CONFIGURED APPS_UNAVAILABLE APPS_CONFIGURED
+enum Service SERVICE_UNSPECIFIED SERVICE_ENABLED SERVICE_NOT_LISTED SERVICE_UNKNOWN
+enum Baseline BASELINE_UNSPECIFIED BASELINE_NOT_CONFIGURED BASELINE_UNAVAILABLE BASELINE_EQUAL BASELINE_DIFFERENT
+enum Chain CHAIN_UNSPECIFIED CHAIN_TIMEOUT CHAIN_UNAVAILABLE CHAIN_OLD_DEVICE CHAIN_REJECTED CHAIN_SOFTWARE CHAIN_HARDWARE CHAIN_REVOKED CHAIN_EMPTY CHAIN_ERROR CHAIN_UNSUPPORTED
+enum Revocation REVOCATION_UNSPECIFIED REVOCATION_NOT_CHECKED REVOCATION_LIVE REVOCATION_SNAPSHOT REVOCATION_UNAVAILABLE
+enum Freshness FRESHNESS_UNSPECIFIED FRESHNESS_UNKNOWN FRESHNESS_CURRENT FRESHNESS_EXPIRED
+enum Scope SCOPE_UNSPECIFIED SCOPE_NONE SCOPE_CHAIN SCOPE_CROSS_CHECK
+VirtualSample 1 version uint32 ! 1 1 1 binding
+VirtualSample 2 builds uint32 ! 1 0 511 observation
+VirtualSample 3 qemu bool ! 1 0 1 observation
+VirtualSample 4 cuttlefish bool ! 1 0 1 observation
+VirtualSample 5 avd bool ! 1 0 1 observation
+VirtualSample 6 hardware uint32 ! 1 0 127 observation
+VirtualSample 7 arm bool ! 1 0 1 observation
+VirtualSample 8 x86 bool ! 1 0 1 observation
+VirtualSample 9 sensors bool ! 1 0 1 observation
+VirtualSample 10 goldfish bool ! 1 0 1 observation
+VirtualSample 11 accel bool ! 1 0 1 observation
+VirtualSample 12 gyro bool ! 1 0 1 observation
+VirtualSample 13 telephony bool ! 1 0 1 observation
+VirtualSample 14 samples uint32 ! 1 0 65535 observation
+VirtualSample 15 span_ms uint32 ! 1 0 60000 observation
+VirtualSample 16 constant bool ! 1 0 1 observation
+VirtualSample 17 profile Profile ! 1 1 9 observation
+VirtualSample 18 basis Basis ! 1 1 4 observation
+VirtualSample 19 visible_plus_one uint32 ! 1 0 256 observation
+VirtualSample 20 missing Reading ! 1 1 3 observation
+VirtualSample 21 mismatch Reading ! 1 1 3 observation
+VirtualSample 22 path Reading ! 1 1 3 observation
+VirtualSample 23 renderer bool ! 1 0 1 observation
+VirtualSample 24 gl uint32 ! 1 0 63 observation
+PostureSample 1 version uint32 ! 1 1 1 binding
+PostureSample 2 vpn Reading ! 1 1 3 observation
+PostureSample 3 always_on Reading ! 1 1 3 observation
+PostureSample 4 proxies uint32 ! 1 0 127 observation
+PostureSample 5 incomplete bool ! 1 0 1 observation
+PostureSample 6 settings_unavailable bool ! 1 0 1 observation
+PostureSample 7 services uint32 * 64 0 63 observation
+PostureSample 8 instrumentation_thread bool ! 1 0 1 observation
+PostureSample 9 argv bool ! 1 0 1 observation
+PostureSample 10 custom_class bool ! 1 0 1 observation
+PostureSample 11 telephony Reading ! 1 1 3 observation
+PostureSample 12 modems uint32 ! 1 0 64 observation
+PostureSample 13 loaded uint32 ! 1 0 64 observation
+PostureSample 14 absent uint32 ! 1 0 64 observation
+PostureSample 15 sim_blank bool ! 1 0 1 observation
+PostureSample 16 network_blank bool ! 1 0 1 observation
+PostureSample 17 operator_blank bool ! 1 0 1 observation
+PostureSample 18 countries_differ bool ! 1 0 1 observation
+PostureSample 19 zone_differs Reading ! 1 1 3 observation
+PostureSample 20 locale_differs Reading ! 1 1 3 observation
+PostureSample 21 present Reading ! 1 1 3 observation
+PostureSample 22 level_plus_one uint32 ! 1 0 101 observation
+PostureSample 23 zero_voltage bool ! 1 0 1 observation
+PostureSample 24 zero_temperature bool ! 1 0 1 observation
+PostureSample 25 empty_supply Reading ! 1 1 3 observation
+ScreenSample 1 version uint32 ! 1 1 1 binding
+ScreenSample 2 recording Recording ! 1 1 5 observation
+ScreenSample 3 display Access ! 1 1 4 observation
+ScreenSample 4 route Route ! 1 1 7 observation
+ScreenSample 5 location Location ! 1 1 3 observation
+ScreenSample 6 association Association ! 1 1 4 observation
+ScreenSample 7 self_tool bool ! 1 0 1 observation
+ScreenSample 8 input Input ! 1 1 5 observation
+ScreenSample 9 pointer Pointer ! 1 1 6 observation
+ScreenSample 10 endpoint Access ! 1 1 4 observation
+ScreenSample 11 endpoints uint32 ! 1 0 2048 observation
+ScreenSample 12 apps Apps ! 1 1 3 observation
+ScreenSample 13 services Service * 64 1 3 observation
+ScreenSample 14 touch_unavailable bool ! 1 0 1 observation
+ScreenSample 15 total uint32 ! 1 0 200 observation
+ScreenSample 16 direct uint32 ! 1 0 200 observation
+ScreenSample 17 partial uint32 ! 1 0 200 observation
+ScreenSample 18 accessibility uint32 ! 1 0 200 observation
+ScreenSample 19 virtual uint32 ! 1 0 200 observation
+ScreenSample 20 synthetic uint32 ! 1 0 200 observation
+ScreenSample 21 debug_unavailable bool ! 1 0 1 observation
+ScreenSample 22 developer Reading ! 1 1 3 observation
+ScreenSample 23 usb Reading ! 1 1 3 observation
+ScreenSample 24 wireless Reading ! 1 1 3 observation
+ScreenSample 25 debuggable Reading ! 1 1 3 observation
+ScreenSample 26 attached Reading ! 1 1 3 observation
+ScreenSample 27 history History ! 1 1 5 observation
+ScreenSample 28 added uint32 ! 1 0 128 observation
+ScreenSample 29 removed uint32 ! 1 0 128 observation
+ScreenSample 30 changed uint32 ! 1 0 128 observation
+GuardSample 1 version uint32 ! 1 1 1 binding
+GuardSample 2 signature Baseline ! 1 1 4 observation
+GuardSample 3 dex Baseline ! 1 1 4 observation
+GuardSample 4 traced Reading ! 1 1 3 observation
+SyntheticProofSample 1 version uint32 ! 1 1 1 binding
+SyntheticProofSample 2 chain Chain ! 1 1 10 observation
+SyntheticProofSample 3 revocation Revocation ! 1 1 4 observation
+SyntheticProofSample 4 freshness Freshness ! 1 1 3 observation
+SyntheticProofSample 5 scope Scope ! 1 1 3 observation
+SyntheticProofSample 6 hardware_claim bool ! 1 0 1 observation
+SyntheticProofSample 7 cross_differences uint32 ! 1 0 15 observation
+FullPaths 1 version uint32 ! 1 1 1 binding
+FullPaths 2 states bytes ! 1 1 256 observation
+FullProperties 1 version uint32 ! 1 1 2 binding
+FullProperties 2 predicates bool * 64 0 1 observation
+FullProperties 3 pairs uint32 * 6 0 2 observation
+FullProperties 4 boot uint32 ! 1 0 2 observation
+FullProperties 5 residue bool ! 1 0 1 observation
+FullProperties 6 debug bool ! 1 0 1 observation
+FullProperties 7 test_keys bool ! 1 0 1 observation
+FullProperties 8 areas uint32 * 64 1 255 observation
+FullProperties 9 areas_available bool ? 1 0 1 observation
+BoundSample 1 scan_id bytes ! 1 16 16 binding
+BoundSample 2 item_id uint32 ! 1 1 2147483647 binding
+BoundSample 3 sample bytes ! 1 1 1024 observation
+BoundSample 4 groups uint32 * 64 1 64 observation
+BoundSample 5 domains uint32 * 64 1 64 observation
+BoundSample 6 shared bool * 64 0 1 observation

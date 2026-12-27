@@ -1,4 +1,4 @@
-"""使用合成记录验证专项评估，不连接设备或读取真实日志。"""
+"""Test the assessment with synthetic records only. Never access devices or real logs."""
 
 import copy
 import json
@@ -11,12 +11,13 @@ import unittest
 import debug_assessment as audit
 import tp_certify as tp
 
+_UNDEFINED_RATE = "\u4e0d\u53ef\u8ba1\u7b97"
 _SCRIPTS = pathlib.Path(__file__).resolve().parent
 _FIXTURE = _SCRIPTS / "fixtures/debug-assessment.json"
 
 
 def _scan(number: int = 1) -> dict:
-    # 仅在内存中构造已核实身份的测试组，绝不作为实际会话存档。
+    # Model verified identities in memory only. Never archive these as real sessions.
     row = audit.load_records(_FIXTURE)[0]
     row.update(session=f"S{number:04d}", source="current", apk="a" * 64)
     row["channels"] = row["channels"][:1]
@@ -128,7 +129,7 @@ class RecordTest(unittest.TestCase):
         row = _runner()
         valid = row["report"]["v2"][0]
         self.assertIsNone(audit.scan_issue(audit.merge([row])[0]))
-        # 与现行核准脚本验证同一份脱敏样例。
+        # Use the same redacted sample as the certification script.
         result = subprocess.run(
             ["awk", "-v", "run=S0001-active-1", "-f",
              str(_SCRIPTS / "validate_scan.awk")],
@@ -208,7 +209,7 @@ class StatisticsTest(unittest.TestCase):
         self.assertEqual(1, agent["misses"])
         self.assertEqual({"unreadable": 1}, agent["undecidable"])
         self.assertEqual({"repeat": 1, "timeout": 1}, agent["excluded"])
-        self.assertEqual("不可计算", agent["false_positive_rate"])
+        self.assertEqual(_UNDEFINED_RATE, agent["false_positive_rate"])
 
     def test_false_positives_survive_unreliable_read(self):
         rows = [_silent(1), _scan(2), _silent(3, "blocked")]
@@ -220,7 +221,7 @@ class StatisticsTest(unittest.TestCase):
         self.assertEqual("1/2", agent["false_positive_rate"])
         self.assertEqual({"frida.maps.frida-agent": 1}, agent["false_sources"])
         self.assertEqual({"blocked": 1}, agent["undecidable"])
-        self.assertEqual("不可计算", agent["detection"])
+        self.assertEqual(_UNDEFINED_RATE, agent["detection"])
         rows[1]["channels"][0].update(observed="negative", indices=[])
         with self.assertRaisesRegex(tp.InputError, "observed"):
             audit.summarize(rows)
@@ -263,7 +264,7 @@ class StatisticsTest(unittest.TestCase):
             "outside_window": 1, "scope_mismatch": 1, "wrong_process": 1,
             "unconfirmed": 1, "not_applicable": 1, "invalid_plan": 1,
         }, agent["excluded"])
-        self.assertEqual("不可计算", agent["end_to_end"])
+        self.assertEqual(_UNDEFINED_RATE, agent["end_to_end"])
         self.assertEqual(0, agent["misses"])
 
     def test_replay_unknown_build_and_not_run_do_not_add_attempts(self):
@@ -283,9 +284,9 @@ class StatisticsTest(unittest.TestCase):
         ):
             group = _only_group(bad)
             self.assertEqual(0, group["attempts"])
-            self.assertEqual("不可计算", group["valid_report_rate"])
+            self.assertEqual(_UNDEFINED_RATE, group["valid_report_rate"])
             agent = _by_target(group)["agent"]
-            self.assertEqual("不可计算", agent["end_to_end"])
+            self.assertEqual(_UNDEFINED_RATE, agent["end_to_end"])
 
     def test_build_method_platform_and_phase_remain_distinct(self):
         rows = [_scan(), _runner()]
@@ -368,7 +369,7 @@ class SessionTest(unittest.TestCase):
         self.assertEqual("0/1", main["detection"])
         self.assertEqual(("worker", "brief"),
                          (worker["thread"], worker["duration"]))
-        self.assertEqual("不可计算", worker["detection"])
+        self.assertEqual(_UNDEFINED_RATE, worker["detection"])
         self.assertEqual("0/1", worker["end_to_end"])
         self.assertEqual({"outside_window": 1}, worker["excluded"])
         self.assertEqual({"target_mismatch": 1}, worker["undecidable"])
@@ -395,7 +396,7 @@ class SessionTest(unittest.TestCase):
         for target in ("trace", "managed"):
             self.assertEqual("1/1", targets[target]["detection"])
         for target in ("countercheck", "parent_event"):
-            self.assertEqual("不可计算", targets[target]["detection"])
+            self.assertEqual(_UNDEFINED_RATE, targets[target]["detection"])
             self.assertEqual("0/1", targets[target]["end_to_end"])
 
 
@@ -458,7 +459,7 @@ class CombinationTest(unittest.TestCase):
             self.assertEqual(1, phases["detached"][target]["hits"])
             self.assertEqual(1, phases["detached"]["managed"]["negatives"])
             self.assertEqual(1, phases["restart"][target]["negatives"])
-            # 相反次序。托管仍在，组件已经结束。
+            # Reverse order. The host is still present after the component has exited.
             detached = dict(copy.deepcopy(restart), phase="detached")
             detached["channels"][1] = _observation("managed", "present")
             targets = _by_target(_only_group(detached))
@@ -488,7 +489,7 @@ class CombinationTest(unittest.TestCase):
             self.assertEqual("0/1", targets["agent"]["false_positive_rate"])
             control = targets["legitimate_activity"]
             self.assertEqual({"present": 1}, control["truth"])
-            self.assertEqual("不可计算", control["detection"])
+            self.assertEqual(_UNDEFINED_RATE, control["detection"])
         service = dict(_silent(1), scenario="local_service")
         service["channels"] = [_observation("endpoint", "absent")]
         targets = _by_target(_only_group(service))
@@ -514,7 +515,7 @@ class CombinationTest(unittest.TestCase):
         self.assertEqual({"timeout": 1}, targets["endpoint"]["undecidable"])
         for target in ("mapping", "thread", "trace"):
             self.assertEqual(0, targets[target]["decidable_negatives"])
-            self.assertEqual("不可计算", targets[target]["false_positive_rate"])
+            self.assertEqual(_UNDEFINED_RATE, targets[target]["false_positive_rate"])
 
     def test_code_change_and_component_activity_are_independent(self):
         row = _scan()

@@ -1,5 +1,7 @@
 package com.detectany.collectors.behaviorcheck
 
+import com.detectany.core.nativeplatform.views.ServiceViews
+
 /**
  * Match automation components and instrumentation thread names without Android dependencies.
  */
@@ -12,16 +14,11 @@ object AutomationMatching {
         svc: String,
         knownPackages: Set<String>,
         componentMarkers: Set<String>,
-    ): Boolean {
-        val svcLower = svc.lowercase()
-        val pkg = svc.substringBefore("/").lowercase()
-        return knownPackages.any { pkg.contains(it.lowercase()) } ||
-            componentMarkers.any { svcLower.contains(it) }
-    }
+    ): Boolean = ServiceViews.isKnownAutomation(svc, knownPackages, componentMarkers)
 
     /**
      * Account for thread name truncation and older instrumentation prefixes.
      */
     fun isInstrumentationThread(comm: String): Boolean =
-        comm.startsWith("instr:", ignoreCase = true) || comm.equals("instrumentation", ignoreCase = true)
+        ServiceViews.isInstrumentationThread(comm)
 }

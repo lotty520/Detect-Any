@@ -16,6 +16,9 @@ class DetectAnyApp : Application() {
      */
     val scanOrchestrator: ScanOrchestrator by lazy { ScanOrchestrator(this) }
 
+    // The opt-in controller keeps one in-flight scan across activity recreation.
+    internal val collectionController by lazy { createCollectionController(this) }
+
     override fun onCreate() {
         super.onCreate()
         IdentityDebug.install(this)

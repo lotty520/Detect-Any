@@ -3,13 +3,15 @@ package com.detectany.collectors.virtualenv
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.SensorManager
-import android.opengl.GLES20
+import com.detectany.core.nativeplatform.views.HardwareViews
+import com.detectany.core.nativeplatform.views.HardwareViews.sysprop
 import android.os.Build
 import com.detectany.core.model.Collector
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
+import com.detectany.core.model.ObservedRound
 import com.detectany.core.model.ScanInput
 import java.io.File
 
@@ -22,18 +24,31 @@ class VirtualEnvCollector(
 
     override val id: CollectorId = CollectorId.C10_VIRTUAL_ENV
 
-    override fun collect(input: ScanInput): CollectorResult = try {
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null)
+
+    fun observeOnce() = ObservedRound(this) { input ->
+        val facts = VirtualObservation()
+        val result = collectRound(input, facts)
+        result to facts.takeUnless { result.status == CollectorResult.Status.BLOCKED }
+    }
+
+    private fun collectRound(input: ScanInput, facts: VirtualObservation?): CollectorResult = try {
         val findings = mutableListOf<Finding>()
-        findings += checkBuildProperties()
-        findings += checkHardwareArtifacts()
-        findings += checkCpuArchitecture(input)
-        findings += checkSensors()
+        findings += checkBuildProperties(facts)
+        findings += checkHardwareArtifacts(facts)
+        findings += checkCpuArchitecture(facts)
+        findings += checkSensors(facts)
         val user = UserEnvironmentProbe.read(context)
+        facts?.apply {
+            userType = user.type
+            basis = user.basis
+            visible = user.visibleUsers
+        }
         findings += UserEnvironmentProbe.findings(user)
         val container = ContainerInputs.capture(context)
-        val baseline = container.baseline()
+        val baseline = container.baseline(facts)
         findings += baseline
-        findings += checkGlRenderer()
+        findings += checkGlRenderer(facts)
         val diagnostics = Reading.read { ContainerDiagnostics.collect(context, container, baseline) }.value.orEmpty()
         val identity = Reading.read { ContainerDiagnostics.runtime(context, input.tier) }.value.orEmpty()
         CollectorResult(
@@ -51,8 +66,9 @@ class VirtualEnvCollector(
 
     // Build properties.
 
-    private fun checkBuildProperties(): List<Finding> = buildList {
+    private fun checkBuildProperties(facts: VirtualObservation?): List<Finding> = buildList {
         EmulatorMatching.buildPatternHits(Build.FINGERPRINT, Build.MODEL, Build.PRODUCT, Build.HARDWARE).forEach { pattern ->
+            facts?.apply { builds = builds or (1 shl EmulatorMatching.BUILD_PATTERNS.indexOf(pattern)) }
             add(
                 Finding(
                     ruleId = "emulator.build.$pattern",
@@ -68,6 +84,7 @@ class VirtualEnvCollector(
 
         // Explicit emulator property.
         if (sysprop("ro.kernel.qemu") == "1") {
+            facts?.qemu = true
             add(
                 Finding(
                     ruleId = "emulator.qemu",
@@ -83,6 +100,7 @@ class VirtualEnvCollector(
 
         // Keep ambiguous Cuttlefish build hints weak.
         if (EmulatorMatching.cuttlefishHit(Build.PRODUCT, Build.DEVICE)) {
+            facts?.cuttlefish = true
             add(
                 Finding(
                     ruleId = "emulator.cuttlefish",
@@ -99,6 +117,7 @@ class VirtualEnvCollector(
         // Virtual device name supplied by the host.
         val avdName = sysprop("ro.boot.qemu.avd_name") ?: sysprop("ro.kernel.qemu.avd_name")
         if (avdName != null) {
+            facts?.avd = true
             add(
                 Finding(
                     ruleId = "emulator.avd_name",
@@ -114,16 +133,9 @@ class VirtualEnvCollector(
     }
 
     /** Read the JVM property view first, then use the platform reader. */
-    private fun sysprop(key: String): String? = (System.getProperty(key) as? String)
-        ?: runCatching {
-            val pi = Class.forName("android.os.SystemProperties")
-            val get = pi.getMethod("get", String::class.java)
-            get.invoke(null, key) as? String
-        }.getOrNull()?.takeIf { it.isNotBlank() }
-
     // Hardware observations.
 
-    private fun checkHardwareArtifacts(): List<Finding> = buildList {
+    private fun checkHardwareArtifacts(facts: VirtualObservation?): List<Finding> = buildList {
         val paths = listOf(
             "/dev/qemu_pipe" to "qemu",
             "/dev/goldfish_pipe" to "qemu", // Kernel generations expose different pipe names.
@@ -133,8 +145,10 @@ class VirtualEnvCollector(
             "/data/bluestacks.prop" to "bluestacks",
             "/xbin/bstk" to "bluestacks",
         )
-        for ((path, name) in paths) {
+        for (index in paths.indices) {
+            val (path, name) = paths[index]
             if (File(path).exists()) {
+                facts?.apply { hardware = hardware or (1 shl index) }
                 add(
                     Finding(
                         ruleId = "emulator.hw.$name",
@@ -152,12 +166,13 @@ class VirtualEnvCollector(
 
     // Compare reported and observed CPU architectures.
 
-    private fun checkCpuArchitecture(input: ScanInput): List<Finding> {
+    private fun checkCpuArchitecture(facts: VirtualObservation?): List<Finding> {
         val declaredAbi = Build.SUPPORTED_ABIS.firstOrNull() ?: return emptyList()
         val cpuInfo = runCatching { File("/proc/cpuinfo").readText() }.getOrDefault("")
 
         val isX86 = cpuInfo.contains("x86", true) || cpuInfo.contains("Intel", true) || cpuInfo.contains("AMD", true)
-        val isArm = cpuInfo.contains("ARM", true) || cpuInfo.contains("Cortex", true)
+        facts?.arm = declaredAbi.startsWith("arm")
+        facts?.x86 = isX86
 
         return if (isX86 && declaredAbi.startsWith("arm")) {
             // Look for incompatible ARM and x86 observations.
@@ -182,7 +197,7 @@ class VirtualEnvCollector(
 
     // Sensor presence and timing.
 
-    private fun checkSensors(): List<Finding> = buildList {
+    private fun checkSensors(facts: VirtualObservation?): List<Finding> = buildList {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return@buildList
 
         // Recognize emulator-specific sensor names.
@@ -191,6 +206,8 @@ class VirtualEnvCollector(
                 it.name.contains("goldfish", true) || it.vendor.contains("goldfish", true)
             }
         }.getOrDefault(false)
+        facts?.sensors = true
+        facts?.goldfish = goldfishSensor
         if (goldfishSensor) {
             add(
                 Finding(
@@ -208,6 +225,8 @@ class VirtualEnvCollector(
         val hasAccelerometer = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) != null
         val hasGyroscope = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE) != null
 
+        facts?.accel = hasAccelerometer
+        facts?.gyro = hasGyroscope
         if (!hasAccelerometer && !hasGyroscope) {
             // Missing sensors alone are weak evidence.
             add(
@@ -223,11 +242,12 @@ class VirtualEnvCollector(
             )
         } else {
             // Check for constant readings over time.
-            addAll(checkSensorRhythm(sm))
+            addAll(checkSensorRhythm(sm, facts))
         }
 
         // Baseband presence is weak evidence.
         val hasTelephony = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        facts?.telephony = hasTelephony
         if (!hasTelephony) {
             add(
                 Finding(
@@ -246,105 +266,34 @@ class VirtualEnvCollector(
     /**
      * Bound the sampling window so a sensor check cannot dominate a scan.
      */
-    private fun checkSensorRhythm(sm: SensorManager): List<Finding> {
-        val accel = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return emptyList()
-        val samples = java.util.concurrent.ConcurrentLinkedQueue<FloatArray>()
-        val latch = java.util.concurrent.CountDownLatch(1)
-        var startTime = 0L
-
-        // Deliver callbacks on a dedicated handler thread.
-        val thread = android.os.HandlerThread("sensor-rhythm").apply { start() }
-        var collected = false
-        try {
-            val listener = object : android.hardware.SensorEventListener {
-                override fun onSensorChanged(e: android.hardware.SensorEvent) {
-                    if (startTime == 0L) startTime = android.os.SystemClock.elapsedRealtime()
-                    samples.add(floatArrayOf(e.values[0], e.values[1], e.values[2]))
-                    // Stop once enough readings span the minimum interval.
-                    if (samples.size >= 24 ||
-                        (samples.size >= 16 && android.os.SystemClock.elapsedRealtime() - startTime >= 120)
-                    ) {
-                        collected = true
-                        latch.countDown()
-                    }
-                }
-
-                override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
-            }
-            val handler = android.os.Handler(thread.looper)
-            val registered = runCatching {
-                sm.registerListener(listener, accel, android.hardware.SensorManager.SENSOR_DELAY_FASTEST, handler)
-            }.isSuccess
-            if (!registered) return emptyList()
-
-            latch.await(300, java.util.concurrent.TimeUnit.MILLISECONDS)
-            runCatching { sm.unregisterListener(listener) }
-
-            if (!collected || samples.size < 16 || startTime == 0L) return emptyList()
-            val spanMs = android.os.SystemClock.elapsedRealtime() - startTime
-            if (spanMs < 100) return emptyList()
-
-            val first = samples.first()
-            val allConstant = samples.all { it[0] == first[0] && it[1] == first[1] && it[2] == first[2] }
-            return if (allConstant) {
-                listOf(
-                    Finding(
-                        ruleId = "emulator.sensor_constant",
-                        collector = id,
-                        confidence = Confidence.B,
-                        category = Finding.Category.EMULATOR,
-                        framework = null,
-                        detail = "Accelerometer byte-identical across ${samples.size} samples/${spanMs}ms — physically impossible with real MEMS thermal noise (virtual sensor: cloud-phone/emulator)",
-                        raw = mapOf(
-                            "samples" to samples.size.toString(),
-                            "spanMs" to spanMs.toString(),
-                            "value" to "${first[0]},${first[1]},${first[2]}",
-                        ),
+    private fun checkSensorRhythm(sm: SensorManager, facts: VirtualObservation?): List<Finding> {
+        val result = HardwareViews.rhythm(sm) ?: return emptyList()
+        val first = result.first
+        val spanMs = result.spanMs
+        facts?.samples = result.count
+        facts?.spanMs = spanMs
+        facts?.constant = result.constant
+        return if (result.constant) {
+            listOf(
+                Finding(
+                    ruleId = "emulator.sensor_constant",
+                    collector = id,
+                    confidence = Confidence.B,
+                    category = Finding.Category.EMULATOR,
+                    framework = null,
+                    detail = "Accelerometer byte-identical across ${result.count} samples/${spanMs}ms — physically impossible with real MEMS thermal noise (virtual sensor: cloud-phone/emulator)",
+                    raw = mapOf(
+                        "samples" to result.count.toString(),
+                        "spanMs" to spanMs.toString(),
+                        "value" to "${first[0]},${first[1]},${first[2]}",
                     ),
-                )
-            } else emptyList()
-        } finally {
-            thread.quitSafely()
-        }
+                ),
+            )
+        } else emptyList()
     }
 
-    // Classify renderer strings by specificity.
-
-    private data class GlInfo(val renderer: String?, val vendor: String?)
-
-    private fun queryGlInfo(): GlInfo = runCatching {
-        val eglDisplay = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY)
-        if (eglDisplay == android.opengl.EGL14.EGL_NO_DISPLAY) return@runCatching GlInfo(null, null)
-        val ver = IntArray(2)
-        if (!android.opengl.EGL14.eglInitialize(eglDisplay, ver, 0, ver, 1)) return@runCatching GlInfo(null, null)
-
-        val attribs = intArrayOf(android.opengl.EGL14.EGL_RED_SIZE, 8, android.opengl.EGL14.EGL_GREEN_SIZE, 8, android.opengl.EGL14.EGL_BLUE_SIZE, 8, android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_NONE)
-        var numConfigs = IntArray(1)
-        val configs = arrayOfNulls<android.opengl.EGLConfig>(1)
-        if (!android.opengl.EGL14.eglChooseConfig(eglDisplay, attribs, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] == 0) {
-            android.opengl.EGL14.eglTerminate(eglDisplay)
-            return@runCatching GlInfo(null, null)
-        }
-
-        val pbufferAttribs = intArrayOf(android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE)
-        val surface = android.opengl.EGL14.eglCreatePbufferSurface(eglDisplay, configs[0], pbufferAttribs, 0)
-        val ctxAttribs = intArrayOf(android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE)
-        val context = android.opengl.EGL14.eglCreateContext(eglDisplay, configs[0], android.opengl.EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
-
-        android.opengl.EGL14.eglMakeCurrent(eglDisplay, surface, surface, context)
-        val renderer = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER)
-        val vendor = android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_VENDOR)
-
-        android.opengl.EGL14.eglMakeCurrent(eglDisplay, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT)
-        android.opengl.EGL14.eglDestroySurface(eglDisplay, surface)
-        android.opengl.EGL14.eglDestroyContext(eglDisplay, context)
-        android.opengl.EGL14.eglTerminate(eglDisplay)
-        GlInfo(renderer, vendor)
-    }.getOrDefault(GlInfo(null, null))
-
-    private fun checkGlRenderer(): List<Finding> = buildList {
-        val gl = queryGlInfo() ?: return@buildList
-        val renderer = gl.renderer ?: return@buildList
+    private fun checkGlRenderer(facts: VirtualObservation?): List<Finding> = buildList {
+        val renderer = HardwareViews.renderer() ?: return@buildList
 
         // Emulator-specific renderer.
         val emulatorGlPatterns = mapOf(
@@ -354,8 +303,11 @@ class VirtualEnvCollector(
             "VBox" to "vbox",
             "Android Emulator" to "avd",
         )
-        for ((pattern, name) in emulatorGlPatterns) {
+        facts?.gl = 0
+        for ((index, entry) in emulatorGlPatterns.entries.withIndex()) {
+            val (pattern, name) = entry
             if (renderer.contains(pattern, true)) {
+                facts?.apply { this.gl = (this.gl ?: 0) or (1 shl index) }
                 add(
                     Finding(
                         ruleId = "emulator.gl.$name",
@@ -372,6 +324,7 @@ class VirtualEnvCollector(
 
         // Software rendering alone is weak evidence.
         if (renderer.contains("SwiftShader", true)) {
+            facts?.apply { this.gl = (this.gl ?: 0) or 32 }
             add(
                 Finding(
                     ruleId = "emulator.gl.swiftshader",

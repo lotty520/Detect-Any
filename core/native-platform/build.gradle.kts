@@ -5,6 +5,14 @@ plugins {
 
 android {
     namespace = "com.detectany.core.nativeplatform"
+    if (providers.gradleProperty("DA_PILOT").orNull == "true") {
+        sourceSets.getByName("debug").java.srcDir("src/pilot/kotlin")
+    }
+    val online = providers.gradleProperty("DA_ONLINE").orNull == "true"
+    if (online) {
+        sourceSets.getByName("release").java.srcDir("src/online/kotlin")
+        sourceSets.getByName("debug").java.srcDir("src/online/kotlin")
+    }
     compileSdk = 35
 
     defaultConfig {
@@ -21,6 +29,8 @@ android {
             cmake {
                 // Statically link the C++ runtime into the shared library.
                 arguments += listOf("-DANDROID_STL=c++_static")
+                arguments += "-DDA_ONLINE=" + if (online) "ON" else "OFF"
+                arguments += "-DDA_PILOT=" + if (providers.gradleProperty("DA_PILOT").orNull == "true") "ON" else "OFF"
             }
         }
     }

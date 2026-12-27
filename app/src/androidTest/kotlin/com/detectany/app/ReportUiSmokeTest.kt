@@ -74,7 +74,7 @@ class ReportUiSmokeTest {
         val none = ReportPresenter.present(fixture.replay(extra = listOf(lie)))
         assertNull(none.rootCorrelation)
         var succeed = true
-        val controller = ScanController({ check(succeed); suspected }, { 24 }, { it })
+        val controller = ScanController(LocalScanner({ check(succeed); suspected }, { 24 }, { it }))
         fun scan() {
             val done = java.util.concurrent.CountDownLatch(1)
             controller.runScan(ScanTier.L2) { done.countDown() }

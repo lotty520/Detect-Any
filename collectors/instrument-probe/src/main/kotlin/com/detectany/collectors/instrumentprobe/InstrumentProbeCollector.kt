@@ -6,6 +6,7 @@ import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
+import com.detectany.core.model.ObservedRound
 import com.detectany.core.nativeplatform.ProcSelfReads
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -30,7 +31,15 @@ class InstrumentProbeCollector(
 
     override val id: CollectorId = CollectorId.C9_INSTRUMENTATION
 
-    override fun collect(input: ScanInput): CollectorResult = try {
+    fun observeOnce() = ObservedRound(this) { input ->
+        val facts = InstrumentObservation()
+        val result = collectRound(input, facts)
+        result to if (facts.failed) InstrumentObservation().apply { failed = true } else facts.takeIf { it.valid }
+    }
+
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null)
+
+    private fun collectRound(input: ScanInput, facts: InstrumentObservation?): CollectorResult = try {
         val findings = mutableListOf<Finding>()
         val quality = linkedMapOf<String, String>()
         var snapshot: List<String>? = null
@@ -54,14 +63,15 @@ class InstrumentProbeCollector(
             }
             return names
         }
-        val names = scanMapsForStrings(maps("mapsRead"))
+        val names = scanMapsForStrings(maps("mapsRead"), facts)
         findings += names
-        findings += scanThreadNames(threads("threadsRead"))
-        findings += scanRwxPages(maps("rwxRead"))
-        findings += scanExternalExecMappings(maps("externalRead"), names)
-        findings += scanGlibThreads(threads("glibRead"))
-        val endpoints = probeDbusPorts(input.apiLevel)
+        findings += scanThreadNames(threads("threadsRead"), facts)
+        findings += scanRwxPages(maps("rwxRead"), facts)
+        findings += scanExternalExecMappings(maps("externalRead"), names, facts)
+        findings += scanGlibThreads(threads("glibRead"), facts)
+        val endpoints = probeDbusPorts(input.apiLevel, facts)
         quality["endpointRead"] = endpoints.state
+        facts?.complete(quality)
         endpoints.hit?.let { findings += it }
         val status = when {
             findings.isEmpty() && quality.values.all { it == "UNAVAILABLE" || it == "NOT_PLANNED" } ->
@@ -78,6 +88,7 @@ class InstrumentProbeCollector(
             "dbusHits" to if (endpoints.hit == null) "0" else "1",
         ))
     } catch (e: Throwable) {
+        facts?.failed = true
         CollectorResult(id, CollectorResult.Status.BLOCKED, meta = mapOf("error" to e.javaClass.simpleName))
     }
 
@@ -93,15 +104,18 @@ class InstrumentProbeCollector(
         "libdobby" to "modmenu",
     )
 
-    private fun scanMapsForStrings(maps: List<String>): List<Finding> {
+    private fun scanMapsForStrings(maps: List<String>, facts: InstrumentObservation?): List<Finding> {
         // Only a rule ID leaves this method. Never retain the matching path or address.
         val primary = mutableMapOf<Int, String>()
-        return MAPS_KEYWORDS.mapNotNull { (keyword, framework) ->
+        return MAPS_KEYWORDS.mapIndexedNotNull { slot, (keyword, framework) ->
             val rule = "frida.maps.$keyword"
             val matches = maps.indices.filter { maps[it].contains(keyword, ignoreCase = true) }
-            if (matches.isEmpty()) return@mapNotNull null
+            if (matches.isEmpty()) return@mapIndexedNotNull null
             val shared = if (matches.all { it in primary }) primary[matches.first()] else null
-            for (index in matches) primary.putIfAbsent(index, rule)
+            for (index in matches) {
+                facts?.mapping(index, slot)
+                primary.putIfAbsent(index, rule)
+            }
             Finding(
                 ruleId = rule, collector = id, confidence = Confidence.B,
                 category = if (framework == "modmenu") Finding.Category.OVERLAY_INJECTION else Finding.Category.INSTRUMENTATION,
@@ -123,10 +137,14 @@ class InstrumentProbeCollector(
         // One GLib thread alone is common in legitimate apps.
     )
 
-    private fun scanThreadNames(threads: List<String>): List<Finding> {
+    fun localMappingRule(slot: Int) = "frida.maps." + MAPS_KEYWORDS[slot - 1].first
+    fun localThreadRule(slot: Int) = "frida.thread." + THREAD_NAMES[slot - 1].first
 
-        return THREAD_NAMES.mapNotNull { (name, framework) ->
+    private fun scanThreadNames(threads: List<String>, facts: InstrumentObservation?): List<Finding> {
+
+        return THREAD_NAMES.mapIndexedNotNull { index, (name, framework) ->
             if (threads.contains(name)) {
+                if (facts != null) facts.threads = facts.threads or (1 shl index)
                 Finding(
                     ruleId = "frida.thread.$name",
                     collector = id,
@@ -142,8 +160,10 @@ class InstrumentProbeCollector(
 
     // Consider both the count and total size of unnamed executable regions.
 
-    private fun scanRwxPages(maps: List<String>): List<Finding> {
+    private fun scanRwxPages(maps: List<String>, facts: InstrumentObservation?): List<Finding> {
         val cov = C9Analyzer.anonRwxCoverage(maps)
+        facts?.regions = cov.regions
+        facts?.bytes = cov.bytes
         return if (cov.hit) {
             listOf(
                 Finding(
@@ -161,10 +181,13 @@ class InstrumentProbeCollector(
 
     // Check the origin of executable mappings independently of file names.
 
-    private fun scanExternalExecMappings(maps: List<String>, names: List<Finding>): List<Finding> {
+    private fun scanExternalExecMappings(
+        maps: List<String>, names: List<Finding>, facts: InstrumentObservation?,
+    ): List<Finding> {
         // A separate external mapping counts independently regardless of input order.
         var shared: Finding? = null
         for (path in C9Analyzer.externalExecPaths(maps)) {
+            facts?.externalPath(path, MAPS_KEYWORDS)
             val match = names.firstOrNull { path.contains(it.raw.getValue("keyword"), ignoreCase = true) }
                 ?: return externalFinding(null)
             if (shared == null) shared = match
@@ -182,7 +205,8 @@ class InstrumentProbeCollector(
     }
 
     // Correlate GLib threads within the same scan.
-    private fun scanGlibThreads(threads: List<String>): List<Finding> {
+    private fun scanGlibThreads(threads: List<String>, facts: InstrumentObservation?): List<Finding> {
+        facts?.glib = (if ("gmain" in threads) 1 else 0) or (if ("gdbus" in threads) 2 else 0)
         return if (C9Analyzer.hasGlibPair(threads)) {
             listOf(
                 Finding(
@@ -203,10 +227,42 @@ class InstrumentProbeCollector(
 
     private data class Endpoints(val state: String, val hit: Finding? = null)
 
-    private fun probeDbusPorts(api: Int): Endpoints {
+    private class EndpointRead(val state: String, val port: Int = 0, val type: String? = null)
+
+    /** For a trusted local comparison host. The port stays inside the original collector. */
+    fun endpointView(api: Int): Pair<String, InstrumentObservation.Transport> {
+        val result = readEndpoints(api)
+        val facts = InstrumentObservation()
+        result.type?.let { facts.endpoint(result.port, it) }
+        return result.state to facts.transport
+    }
+
+    private fun probeDbusPorts(api: Int, facts: InstrumentObservation?): Endpoints {
+        val result = readEndpoints(api)
+        val state = result.state
+        val port = result.port
+        val transport = result.type ?: return Endpoints(state)
+        facts?.endpoint(port, transport)
+        return Endpoints(state, Finding(
+            ruleId = "frida.dbus.port$port",
+            collector = id,
+            confidence = Confidence.B,
+            category = Finding.Category.INSTRUMENTATION,
+            framework = "frida",
+            detail = when (transport) {
+                C9Analyzer.TRANSPORT_WEBSOCKET ->
+                    "Port $port answered the D-Bus handshake with HTTP 400 and upgraded /ws to WebSocket (compatible local endpoint)"
+                else ->
+                    "Port $port responded to the Frida D-Bus protocol handshake with a REJECTED mechanism list (legacy transport)"
+            },
+            raw = mapOf("port" to port.toString(), "transport" to transport),
+        ))
+    }
+
+    private fun readEndpoints(api: Int): EndpointRead {
         var state = "OK"
         val ports = if (dbusPorts != null) {
-            runCatching(dbusPorts).getOrNull() ?: return Endpoints("UNAVAILABLE")
+            runCatching(dbusPorts).getOrNull() ?: return EndpointRead("UNAVAILABLE")
         } else {
             val table = runCatching { File("/proc/net/tcp").readLines() }.getOrNull()
             if (table.isNullOrEmpty()) {
@@ -219,7 +275,7 @@ class InstrumentProbeCollector(
                 candidates
             }
         }
-        if (ports.isEmpty()) return Endpoints("NOT_PLANNED")
+        if (ports.isEmpty()) return EndpointRead("NOT_PLANNED")
         var anyCompleted = false
         val timeoutMs = C9Analyzer.dbusPortTimeoutMs(dbusBudgetMs, ports.size)
         for (port in ports) {
@@ -245,22 +301,9 @@ class InstrumentProbeCollector(
             }
             anyCompleted = true
             if (transport == null) continue
-            return Endpoints(state, Finding(
-                ruleId = "frida.dbus.port$port",
-                collector = id,
-                confidence = Confidence.B,
-                category = Finding.Category.INSTRUMENTATION,
-                framework = "frida",
-                detail = when (transport) {
-                    C9Analyzer.TRANSPORT_WEBSOCKET ->
-                        "Port $port answered the D-Bus handshake with HTTP 400 and upgraded /ws to WebSocket (compatible local endpoint)"
-                    else ->
-                        "Port $port responded to the Frida D-Bus protocol handshake with a REJECTED mechanism list (legacy transport)"
-                },
-                raw = mapOf("port" to port.toString(), "transport" to transport),
-            ))
+            return EndpointRead(state, port, transport)
         }
-        return Endpoints(if (anyCompleted) state else "UNAVAILABLE")
+        return EndpointRead(if (anyCompleted) state else "UNAVAILABLE")
     }
 
     /**

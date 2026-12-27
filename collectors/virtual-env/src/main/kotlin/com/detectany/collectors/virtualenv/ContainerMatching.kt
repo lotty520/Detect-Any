@@ -25,8 +25,6 @@ object ContainerMatching {
     /**
      * An absent cgroup UID provides no evidence.
      */
-    fun cgroupUidMismatch(cgroupText: String, myUid: Int): Boolean {
-        val m = Regex("uid_(\\d+)").find(cgroupText) ?: return false
-        return m.groupValues[1].toIntOrNull()?.let { it != myUid } ?: false
-    }
+    fun cgroupUidMismatch(cgroupText: String, myUid: Int): Boolean =
+        com.detectany.core.nativeplatform.views.HardwareViews.uidMismatch(cgroupText, myUid)
 }

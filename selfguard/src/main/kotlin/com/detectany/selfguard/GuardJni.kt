@@ -1,14 +1,9 @@
 package com.detectany.selfguard
 
-import com.detectany.core.nativeplatform.NativePlatform
+import com.detectany.core.nativeplatform.GuardJni as PlatformGuard
 
-/** Native self-integrity bridge. */
+/** Compatibility entry points for existing application callers. */
 object GuardJni {
-    init { NativePlatform.ensureLoaded() }
-
-    /** Restore the 32-byte signing digest and four-byte aggregate DEX CRC. */
-    external fun decodeBaseline(encoded: ByteArray): ByteArray?
-
-    /** Compare in constant time. */
-    external fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean
+    fun decodeBaseline(encoded: ByteArray): ByteArray? = PlatformGuard.decodeBaseline(encoded)
+    fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean = PlatformGuard.constantTimeEquals(a, b)
 }

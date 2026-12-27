@@ -25,6 +25,34 @@ class MapsSnapshotTest {
         return result.findings.map { it.ruleId }
     }
 
+    @Test fun oneObservationKeepsBothThreadViewsAndSharedMappings() {
+        var maps = 0
+        var threads = 0
+        val source = InstrumentProbeCollector(
+            mapsLines = {
+                maps++
+                listOf("1000-2000 r-xp 0 00:00 0 /sdcard/libfrida-agent.so", sample.first())
+            },
+            threadComms = { if (++threads == 1) listOf("gum-js-loop") else listOf("gmain", "gdbus") },
+            dbusPorts = { emptyList() },
+        )
+        val round = source.observeOnce()
+        val result = round.collect(input)
+        val facts = checkNotNull(round.observation)
+        assertEquals(1, maps)
+        assertEquals(2, threads)
+        assertEquals(listOf(17), facts.masks)
+        assertEquals(2, facts.external)
+        assertEquals(1, facts.threads)
+        assertEquals(3, facts.glib)
+        assertEquals(16384L, facts.bytes)
+        assertEquals("NOT_PLANNED", facts.quality["endpointRead"])
+        assertEquals(2, result.findings.count { it.raw["sameMappingAs"] == "frida.maps.frida-agent" })
+        val overflow = collector { List(65) { sample.last() } }.observeOnce()
+        assertEquals(2, overflow.collect(input).findings.size)
+        assertEquals(null, overflow.observation)
+    }
+
     @Test fun readOncePerRoundInOriginalOrder() {
         var calls = 0
         val probe = collector { if (++calls == 1) sample else clean }

@@ -74,13 +74,32 @@ class DetectionEngine(
         val findings: List<Finding> get() = collectorResults.flatMap { it.findings } + extraFindings
     }
 
-    fun scan(input: ScanInput, tier: ScanTier = ScanTier.L2, extraFindings: List<Finding> = emptyList()): ScanReport {
+    /** Optional single-scan counters. Never attach diagnostic data to a report. */
+    class Timings {
+        @Volatile var maxQueueNs = 0L
+            private set
+        @Volatile var maxExecutionNs = 0L
+            private set
+        @Volatile var completed = 0
+            private set
+
+        @Synchronized internal fun record(queue: Long, execution: Long) {
+            maxQueueNs = maxOf(maxQueueNs, queue)
+            maxExecutionNs = maxOf(maxExecutionNs, execution)
+            completed++
+        }
+    }
+
+    fun scan(input: ScanInput, tier: ScanTier = ScanTier.L2, extraFindings: List<Finding> = emptyList()): ScanReport =
+        scan(input, tier, extraFindings, null)
+
+    fun scan(input: ScanInput, tier: ScanTier, extraFindings: List<Finding>, timings: Timings?): ScanReport {
         val pool = synchronized(lock) {
             activeScans++
             executor
         }
         try {
-            return scanWith(pool, input, tier, extraFindings)
+            return scanWith(pool, input, tier, extraFindings, timings)
         } finally {
             synchronized(lock) {
                 activeScans--
@@ -93,7 +112,8 @@ class DetectionEngine(
         }
     }
 
-    private fun scanWith(pool: ExecutorService, input: ScanInput, tier: ScanTier, extraFindings: List<Finding>): ScanReport {
+    private fun scanWith(pool: ExecutorService, input: ScanInput, tier: ScanTier, extraFindings: List<Finding>,
+                         timings: Timings?): ScanReport {
         val start = System.nanoTime()
         val deadline = if (collectorTimeoutMs <= 0) Long.MAX_VALUE else start + TimeUnit.MILLISECONDS.toNanos(collectorTimeoutMs)
         val selected = when (tier) {
@@ -107,12 +127,15 @@ class DetectionEngine(
         val expected = expectedCollectors?.invoke(tier) ?: scheduled.toSet()
         val futures = selected.map { c ->
             try {
+                val submitted = if (timings != null) System.nanoTime() else 0L
                 CompletableFuture.supplyAsync({
                     val t0 = System.nanoTime()
                     val r = runCatching { c.collect(input) }.getOrElse {
                         blocked(c, it.message ?: it.javaClass.simpleName)
                     }
-                    val ms = (System.nanoTime() - t0) / 1_000_000
+                    val duration = System.nanoTime() - t0
+                    timings?.record(t0 - submitted, duration)
+                    val ms = duration / 1_000_000
                     r.copy(meta = r.meta + ("elapsedMs" to ms.toString()))
                 }, pool)
             } catch (e: RejectedExecutionException) {

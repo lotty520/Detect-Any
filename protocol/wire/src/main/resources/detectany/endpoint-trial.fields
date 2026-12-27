@@ -1,0 +1,8 @@
+enum UnixTable TABLE_UNSPECIFIED RESTRICTED READ_FAILED READ
+enum UnixRelation RELATION_UNSPECIFIED NONE EXACT ABSTRACT SUFFIX
+enum FileState FILE_UNSPECIFIED PRESENT ABSENT INACCESSIBLE
+EndpointSample 1 version uint32 ! 1 1 1 binding
+EndpointSample 2 profile uint32 ! 1 26 26 binding
+EndpointSample 3 table UnixTable ! 1 1 3 coverage
+EndpointSample 4 relations UnixRelation * 32 1 4 observation
+EndpointSample 5 files FileState * 32 1 3 observation

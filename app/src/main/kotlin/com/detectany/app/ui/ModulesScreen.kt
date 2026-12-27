@@ -23,10 +23,10 @@ import com.detectany.feature.report.ScreenCoverage
 
 @Composable
 fun ModulesScreen(controller: ScanController) {
-    val report = controller.rawReport
+    val report = controller.reports.raw
     val rows = report?.coverage?.collectors.orEmpty()
     val results = report?.collectorResults.orEmpty().associateBy { it.collector }
-    val model = controller.reportModel
+    val model = controller.reports.model
     key(report) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -35,7 +35,7 @@ fun ModulesScreen(controller: ScanController) {
         ) {
             if (report == null) {
                 item {
-                    Text(stringResource(controller.emptyTitle(R.string.modules_empty_title)), style = MaterialTheme.typography.titleMedium)
+                    Text(controller.emptyTitle(R.string.modules_empty_title), style = MaterialTheme.typography.titleMedium)
                     Text(stringResource(R.string.modules_hint),
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

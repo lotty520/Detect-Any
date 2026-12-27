@@ -1,12 +1,11 @@
 package com.detectany.selfguard
 
 import android.content.Context
-import android.content.pm.PackageManager
+import com.detectany.core.nativeplatform.views.GuardViews
 import com.detectany.core.model.CollectorId
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
-import java.security.MessageDigest
-import java.util.zip.ZipFile
+import java.io.IOException
 
 /**
  * Check application integrity and debugger state independently of UI rendering.
@@ -22,7 +21,14 @@ class SelfGuardService(
 ) {
     val integrityConfigured: Boolean get() = expectedSignature != null && expectedDexCrc != null
 
-    data class Inspection(val findings: List<Finding>, val traceReadable: Boolean)
+    enum class Baseline { NOT_CONFIGURED, UNAVAILABLE, EQUAL, DIFFERENT }
+    data class Inspection(
+        val findings: List<Finding>,
+        val traceReadable: Boolean,
+        val signature: Baseline,
+        val dex: Baseline,
+        val traced: Boolean,
+    )
 
     fun inspect(): List<Finding> = inspectWithStatus().findings
 
@@ -33,43 +39,43 @@ class SelfGuardService(
         } catch (_: Exception) {
             -1L
         }
-        return Inspection(findings(trace > 0), trace >= 0)
+        fun compare(expected: ByteArray?, read: () -> ByteArray?): Baseline {
+            if (expected == null) return Baseline.NOT_CONFIGURED
+            val actual = read() ?: return Baseline.UNAVAILABLE
+            return if (bytesEqual(actual, expected)) Baseline.EQUAL else Baseline.DIFFERENT
+        }
+        val signature = compare(expectedSignature, signatureSha256)
+        val dex = compare(expectedDexCrc?.let(::crcBytes)) { dexCrc()?.let(::crcBytes) }
+        return Inspection(findings(signature, dex, trace > 0), trace >= 0, signature, dex, trace > 0)
     }
 
-    private fun findings(traced: Boolean): List<Finding> = buildList {
-        // Compare the signing identity with the trusted baseline.
-        if (expectedSignature != null) {
-            val actualSig = signatureSha256()
-            if (actualSig != null && !bytesEqual(actualSig, expectedSignature)) {
-                add(
-                    Finding(
-                        ruleId = "selfguard.repackaged_signature",
-                        collector = CollectorId.C7_CODE_INTEGRITY,
-                        confidence = Confidence.A,
-                        category = Finding.Category.REPACKAGED,
-                        framework = null,
-                        detail = "APK signature digest mismatch (repackaged)",
-                        raw = emptyMap(),
-                    ),
-                )
-            }
+    private fun findings(signature: Baseline, dex: Baseline, traced: Boolean): List<Finding> = buildList {
+        if (signature == Baseline.DIFFERENT) {
+            add(
+                Finding(
+                    ruleId = "selfguard.repackaged_signature",
+                    collector = CollectorId.C7_CODE_INTEGRITY,
+                    confidence = Confidence.A,
+                    category = Finding.Category.REPACKAGED,
+                    framework = null,
+                    detail = "APK signature digest mismatch (repackaged)",
+                    raw = emptyMap(),
+                ),
+            )
         }
 
-        if (expectedDexCrc != null) {
-            val actualCrc = dexCrc()
-            if (actualCrc != null && !bytesEqual(crcBytes(actualCrc), crcBytes(expectedDexCrc))) {
-                add(
-                    Finding(
-                        ruleId = "selfguard.dex_crc",
-                        collector = CollectorId.C7_CODE_INTEGRITY,
-                        confidence = Confidence.B,
-                        category = Finding.Category.REPACKAGED,
-                        framework = null,
-                        detail = "DEX aggregate CRC32 mismatch (code tampering/injection)",
-                        raw = emptyMap(),
-                    ),
-                )
-            }
+        if (dex == Baseline.DIFFERENT) {
+            add(
+                Finding(
+                    ruleId = "selfguard.dex_crc",
+                    collector = CollectorId.C7_CODE_INTEGRITY,
+                    confidence = Confidence.B,
+                    category = Finding.Category.REPACKAGED,
+                    framework = null,
+                    detail = "DEX aggregate CRC32 mismatch (code tampering/injection)",
+                    raw = emptyMap(),
+                ),
+            )
         }
 
         if (traced) {
@@ -91,8 +97,10 @@ class SelfGuardService(
 
         fun fromContext(context: Context): SelfGuardService {
             val baseline = try {
-                context.assets.open("guard-v1.bin").use { GuardJni.decodeBaseline(it.readBytes()) }
-            } catch (_: java.io.IOException) {
+                GuardViews.baseline(context)
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IOException) {
                 null
             }
             if (baseline == null) android.util.Log.w("SelfGuard", "Build baseline unavailable")
@@ -104,44 +112,11 @@ class SelfGuardService(
             )
         }
 
-        @Suppress("DEPRECATION")
-        fun computeSignatureDigest(context: Context): ByteArray {
-            val pm = context.packageManager
-            val signatures = if (android.os.Build.VERSION.SDK_INT >= 28) {
-                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                    .signingInfo?.apkContentsSigners
-            } else {
-                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
-            }
-            val cert = signatures?.singleOrNull() ?: error("expected one current signer")
-            return MessageDigest.getInstance("SHA-256").digest(cert.toByteArray())
-        }
-
-        fun computeDexCrc(context: Context): Long {
-            val apk = context.applicationInfo.sourceDir ?: error("no sourceDir")
-            ZipFile(apk).use { zip ->
-                val pattern = Regex("classes[0-9]*[.]dex")
-                return aggregateDexCrc(zip.entries().asSequence()
-                    .filter { pattern.matches(it.name) }.map { it.crc }.toList())
-            }
-        }
-
-        // Same ordering and little-endian encoding as guardDexCrc in app/build.gradle.kts.
-        internal fun aggregateDexCrc(values: List<Long>): Long {
-            require(values.isNotEmpty() && values.all { it in 0..0xffffffffL })
-            val digest = java.util.zip.CRC32()
-            for (value in values.sorted()) {
-                for (shift in 0..24 step 8) digest.update((value ushr shift).toInt())
-            }
-            return digest.value
-        }
-
-        fun readTracerPid(): Long {
-            val status = runCatching { java.io.File("/proc/self/status").readText() }.getOrNull() ?: return -1
-            return status.lineSequence()
-                .firstOrNull { it.startsWith("TracerPid:") }
-                ?.substringAfter(':')?.trim()?.toLongOrNull() ?: -1
-        }
+        fun computeSignatureDigest(context: Context) = GuardViews.computeSignatureDigest(context)
+        fun computeDexCrc(context: Context) = GuardViews.computeDexCrc(context)
+        internal fun isDexEntry(name: String) = GuardViews.isDexEntry(name)
+        internal fun aggregateDexCrc(values: List<Long>) = GuardViews.aggregateDexCrc(values)
+        fun readTracerPid() = GuardViews.readTracerPid()
     }
 }
 

@@ -12,6 +12,33 @@ import kotlin.test.assertTrue
  * Verify the decision path on the host and the native observations on device.
  */
 class SelfGuardTest {
+    @Test fun observationUsesEachConfiguredSourceOnce() {
+        val reads = IntArray(3)
+        val inspection = SelfGuardService(
+            { reads[0]++; sigB }, { reads[1]++; null }, { reads[2]++; -1L },
+            sigA, 42L, ByteArray::contentEquals,
+        ).inspectWithStatus()
+        assertEquals(listOf(1, 1, 1), reads.toList())
+        assertEquals(SelfGuardService.Baseline.DIFFERENT, inspection.signature)
+        assertEquals(SelfGuardService.Baseline.UNAVAILABLE, inspection.dex)
+        assertTrue(!inspection.traceReadable && !inspection.traced)
+        assertEquals("selfguard.repackaged_signature", inspection.findings.single().ruleId)
+        val absent = SelfGuardService({ error("signature") }, { error("dex") }, { 0 }, null, null)
+            .inspectWithStatus()
+        assertEquals(SelfGuardService.Baseline.NOT_CONFIGURED, absent.signature)
+        assertEquals(SelfGuardService.Baseline.NOT_CONFIGURED, absent.dex)
+    }
+
+
+    @Test fun dexFilterMatchesBuildForEverySuffixAndRejectsNestedFiles() {
+        val pattern = Regex("classes[0-9]*[.]dex")
+        val inputs = listOf("", "classes.dex", "classes02.dex", "classes123456789012345.dex",
+            "classes. dex", "assets/classes.dex", "classes.dex\n", "classes.dex.dex", "Classes.dex",
+            "classes", ".dex", "classes１.dex", "classes٣.dex", "classes2.DEX")
+        for (name in inputs + (0..127).map { "classes1${it.toChar()}2.dex" }) {
+            assertEquals(pattern.matches(name), SelfGuardService.isDexEntry(name), name)
+        }
+    }
 
     private val sigA = ByteArray(32) { it.toByte() }
     private val sigB = ByteArray(32) { (it + 1).toByte() }

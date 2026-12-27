@@ -12,6 +12,16 @@ import kotlin.test.assertTrue
  * An unavailable revocation check should limit coverage without adding scoring evidence.
  */
 class AttestationCollectorTest {
+    @Test fun nullAndImmediateFailureRetainTheLegacyTimeoutLabel() {
+        for (fail in listOf(false, true)) {
+            val result = AttestationCollector(run = {
+                if (fail) error("fixture")
+                null
+            }, timeoutMs = 5000).collect(input)
+            assertEquals("attest.degraded.timeout", result.findings.single().ruleId)
+            assertEquals(CollectorResult.Status.DEGRADED, result.status)
+        }
+    }
 
     private val input = ScanInput(ScanTier.L3, 35, 35, "6.1.75", "arm64-v8a")
 

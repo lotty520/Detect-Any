@@ -1,0 +1,377 @@
+syntax = "proto3";
+
+package detectany.protocol.v1;
+
+option java_package = "com.detectany.protocol.v1";
+option java_outer_classname = "ObservationProtocol";
+option java_multiple_files = true;
+
+// All singular fields retain presence. The v1 registry defines required fields per branch.
+// Field numbers 1000..1999 are reserved by convention for ignorable extensions.
+
+enum SessionStatus {
+  SESSIONSTATUS_UNSPECIFIED = 0;
+  GRANTED = 1;
+  SESSION_REJECTED = 2;
+  SESSION_BUSY = 3;
+  SESSION_EXPIRED = 4;
+  SESSION_INCOMPATIBLE = 5;
+  SESSION_CONFLICT = 6;
+}
+
+enum EvaluationStatus {
+  EVALUATIONSTATUS_UNSPECIFIED = 0;
+  EVALUATED = 1;
+  EVALUATION_PARTIAL = 2;
+  PROCESSING = 3;
+  UNAVAILABLE = 4;
+  BUSY = 5;
+  EVALUATION_TIMEOUT = 6;
+  REJECTED = 7;
+  INVALID = 8;
+  CONFLICT = 9;
+  UNSUPPORTED_VERSION = 10;
+  EXPIRED = 11;
+  CANCELLED = 12;
+}
+
+enum Rating {
+  RATING_UNSPECIFIED = 0;
+  LOW = 1;
+  MEDIUM = 2;
+  HIGH = 3;
+}
+
+enum CoverageState {
+  COVERAGESTATE_UNSPECIFIED = 0;
+  COMPLETE = 1;
+  LIMITED = 2;
+  INCOMPLETE = 3;
+}
+
+enum VerificationState {
+  VERIFICATIONSTATE_UNSPECIFIED = 0;
+  NOT_REQUIRED = 1;
+  UNVERIFIED = 2;
+  PARTLY_VERIFIED = 3;
+  VERIFIED = 4;
+}
+
+enum Reason {
+  REASON_UNSPECIFIED = 0;
+  NONE = 1;
+  RESTRICTED = 2;
+  ACCESS_DENIED = 3;
+  READ_FAILURE = 4;
+  DEADLINE = 5;
+  UNCONFIGURED = 6;
+  PLATFORM_LIMIT = 7;
+  NOT_SUPPORTED = 8;
+  MISSING_ITEM = 9;
+  INVALID_ITEM = 10;
+  PLAN_MISMATCH = 11;
+  AUTHORIZATION = 12;
+  CHALLENGE_EXPIRED = 13;
+  RETRY_LATER = 14;
+  INVALID_REQUEST = 15;
+  INCOMPATIBLE = 16;
+  DUPLICATE = 17;
+  UNCALIBRATED = 18;
+  PROOF_REQUIRED = 19;
+  DEPENDENCY_MISSING = 20;
+  NO_USABLE_READINGS = 21;
+}
+
+enum ExecutionStatus {
+  EXECUTIONSTATUS_UNSPECIFIED = 0;
+  OK = 1;
+  PARTIAL = 2;
+  UNSUPPORTED = 3;
+  PERMISSION_DENIED = 4;
+  TIMEOUT = 5;
+  FAILED = 6;
+  NOT_CONFIGURED = 7;
+}
+
+enum Progress {
+  PROGRESS_UNSPECIFIED = 0;
+  NOT_STARTED = 1;
+  IN_PROGRESS_AT_STOP = 2;
+  FINISHED = 3;
+  UNKNOWN = 4;
+}
+
+enum Reading {
+  READING_UNSPECIFIED = 0;
+  PRESENT = 1;
+  ABSENT = 2;
+  EMPTY = 3;
+  NO_VALUE = 4;
+  DENIED = 5;
+  READ_UNSUPPORTED = 6;
+  READ_FAILED = 7;
+  NOT_READ = 8;
+  INACCESSIBLE = 9;
+}
+
+enum FileKind {
+  FILEKIND_UNSPECIFIED = 0;
+  REGULAR = 1;
+  DIRECTORY = 2;
+  OTHER = 3;
+}
+
+enum Delta {
+  DELTA_UNSPECIFIED = 0;
+  MATCH = 1;
+  EXISTENCE_MISMATCH = 2;
+  STAT_FIELD_MISMATCH = 3;
+  ERRNO_MISMATCH = 4;
+  SIZE_MISMATCH = 5;
+  NOT_COMPARABLE = 6;
+  NOT_OBSERVED = 7;
+}
+
+enum Source {
+  SOURCE_UNSPECIFIED = 0;
+  DIRECT = 1;
+  DERIVED = 2;
+}
+
+enum KeyMatch {
+  KEYMATCH_UNSPECIFIED = 0;
+  EXACT = 1;
+  PREFIX = 2;
+  NO_MATCH = 3;
+  MATCH_UNKNOWN = 4;
+}
+
+enum PredicateResult {
+  PREDICATERESULT_UNSPECIFIED = 0;
+  SATISFIED = 1;
+  UNSATISFIED = 2;
+  PREDICATE_UNKNOWN = 3;
+  NOT_APPLICABLE = 4;
+}
+
+enum Relation {
+  RELATION_UNSPECIFIED = 0;
+  SAME = 1;
+  DIFFERENT = 2;
+  INCOMPARABLE = 3;
+}
+
+enum BootState {
+  BOOTSTATE_UNSPECIFIED = 0;
+  GREEN = 1;
+  OTHER_BOOT = 2;
+  BOOT_UNKNOWN = 3;
+}
+
+enum Phase {
+  PHASE_UNSPECIFIED = 0;
+  INITIAL = 1;
+  PAIR_FALLBACK = 2;
+  DIRECT_RECHECK = 3;
+  PREDICATE = 4;
+  PAIR_RELATION = 5;
+}
+
+enum Completeness {
+  COMPLETENESS_UNSPECIFIED = 0;
+  FULL = 1;
+  TRUNCATED = 2;
+  UNKNOWN_COMPLETENESS = 3;
+  INAPPLICABLE = 4;
+}
+
+enum FallbackReason {
+  FALLBACKREASON_UNSPECIFIED = 0;
+  MISSING_INITIAL = 1;
+}
+
+message SessionRequest {
+  optional uint32 major = 1;
+  optional uint32 minor = 2;
+  optional bytes request_id = 3;
+  optional PlatformContext platform = 4;
+  optional uint32 scenario_id = 5;
+}
+
+message SessionResponse {
+  optional uint32 major = 1;
+  optional uint32 minor = 2;
+  optional bytes request_id = 3;
+  optional SessionStatus status = 4;
+  optional SessionGrant grant = 5;
+  optional ErrorDetail error = 6;
+}
+
+message SessionGrant {
+  optional bytes session_id = 1;
+  optional bytes scan_id = 2;
+  optional bytes challenge = 3;
+  optional uint64 issued_at_ms = 4;
+  optional uint64 expires_at_ms = 5;
+  optional uint32 deadline_ms = 6;
+  optional PlanRef plan = 7;
+  repeated PlanItem items = 8;
+}
+
+message PlanItem {
+  optional uint32 item_id = 1;
+  optional uint32 capability_id = 2;
+  optional uint32 collector_id = 3;
+  optional uint32 implementation_version = 4;
+  optional uint32 schema_id = 5;
+  optional uint32 schema_version = 6;
+  optional uint32 target_set_id = 7;
+  optional bool required = 8;
+  optional uint32 source_role = 9;
+  optional uint32 budget_id = 10;
+  optional uint32 window_id = 11;
+}
+
+message EvaluationRequest {
+  optional uint32 major = 1;
+  optional uint32 minor = 2;
+  optional bytes request_id = 3;
+  optional bytes session_id = 4;
+  optional bytes challenge = 5;
+  optional bytes envelope = 6;
+}
+
+message EvaluationResponse {
+  optional uint32 major = 1;
+  optional uint32 minor = 2;
+  optional bytes request_id = 3;
+  optional EvaluationStatus status = 4;
+  optional bytes scan_id = 5;
+  optional PlanRef plan = 6;
+  optional uint32 output_version = 7;
+  optional RiskSummary risk = 8;
+  optional CoverageSummary coverage = 9;
+  optional VerificationSummary verification = 10;
+  optional ErrorDetail error = 11;
+}
+
+message RiskSummary {
+  optional uint32 score = 1;
+  optional bool conclusive = 2;
+  optional Rating rating = 3;
+  repeated uint32 risk_codes = 4;
+}
+
+message CoverageSummary {
+  optional CoverageState state = 1;
+  optional uint32 required_total = 2;
+  optional uint32 required_ok = 3;
+  optional uint32 required_limited = 4;
+  optional uint32 required_incomplete = 5;
+  optional uint32 optional_gaps = 6;
+  repeated Reason reasons = 7;
+}
+
+message VerificationSummary {
+  optional VerificationState state = 1;
+  repeated uint32 scopes = 2;
+}
+
+message ErrorDetail {
+  optional Reason reason = 1;
+  optional bool retryable = 2;
+  optional uint32 retry_after_ms = 3;
+}
+
+message CollectionEnvelope {
+  optional uint32 major = 1;
+  optional uint32 minor = 2;
+  optional bytes scan_id = 3;
+  optional PlatformContext platform = 4;
+  optional PlanRef plan = 5;
+  repeated ObservationBlock blocks = 6;
+}
+
+message PlatformContext {
+  optional uint32 os_id = 1;
+  optional uint32 runtime_id = 2;
+  optional uint32 sdk_build = 3;
+}
+
+message PlanRef {
+  optional uint32 plan_id = 1;
+  optional uint32 plan_version = 2;
+  optional uint32 config_version = 3;
+  optional uint32 registry_version = 4;
+}
+
+message ObservationBlock {
+  optional uint32 item_id = 1;
+  optional uint32 collector_id = 2;
+  optional uint32 implementation_version = 3;
+  optional uint32 capability_id = 4;
+  optional uint32 schema_id = 5;
+  optional uint32 schema_version = 6;
+  optional ExecutionStatus status = 7;
+  optional Reason reason = 8;
+  optional bytes payload = 9;
+  optional ItemCoverage coverage = 10;
+}
+
+message ItemCoverage {
+  optional Progress progress = 1;
+  optional uint32 planned = 2;
+  optional uint32 attempted = 3;
+  optional uint32 resolved = 4;
+  optional PathCounts paths = 5;
+}
+
+message PathCounts {
+  optional uint32 present = 1;
+  optional uint32 absent = 2;
+  optional uint32 inaccessible = 3;
+  optional uint32 failed = 4;
+}
+
+message PathBatch {
+  repeated PathRow rows = 1;
+}
+
+message PathRow {
+  optional uint32 observation_id = 1;
+  optional uint32 target_id = 2;
+  optional Reading direct = 3;
+  optional Reading libc = 4;
+  optional Reading java = 5;
+  optional FileKind kind = 6;
+  optional bool executable = 7;
+  optional Delta native_delta = 8;
+  optional Delta java_delta = 9;
+  optional Reading existence_confirmation = 10;
+}
+
+message PropertyBatch {
+  repeated PropertyRow rows = 1;
+}
+
+message PropertyRow {
+  optional uint32 observation_id = 1;
+  optional uint32 target_id = 2;
+  optional Source source = 3;
+  optional Reading state = 4;
+  optional KeyMatch match = 5;
+  optional PredicateResult predicate_result = 6;
+  optional Relation relation = 7;
+  optional BootState boot_state = 8;
+  optional Phase sample_phase = 9;
+  optional uint32 predicate_id = 10;
+  repeated ObservationRef relation_refs = 11;
+  optional Completeness completeness = 12;
+  optional FallbackReason fallback_reason = 13;
+}
+
+message ObservationRef {
+  optional bytes scan_id = 1;
+  optional uint32 item_id = 2;
+  optional uint32 observation_id = 3;
+}

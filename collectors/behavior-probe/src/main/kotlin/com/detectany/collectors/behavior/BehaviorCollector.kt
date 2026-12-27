@@ -6,6 +6,9 @@ import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
 import com.detectany.core.model.ScanInput
+import com.detectany.core.model.ObservedRound
+import com.detectany.core.nativeplatform.views.BehaviorViews
+import com.detectany.collectors.behavior.BehaviorObservation.*
 import com.detectany.core.model.SupercallSpec
 import com.detectany.core.nativeplatform.SyscallJni
 import com.detectany.core.nativeplatform.JniSyscallBackend
@@ -40,9 +43,31 @@ class BehaviorCollector(
 
     override val id: CollectorId = CollectorId.C8_BEHAVIOR
 
-    override fun collect(input: ScanInput): CollectorResult = collectRound {
+    fun observeOnce(expected: List<SupercallSpec>): ObservedRound<BehaviorObservation> {
+        require(expected.size == 3 && configuredKsu != null && apatch != null && legacyPrctlOption != null &&
+            configuredKsu == expected.singleOrNull { it.family == "ksu_reboot" } &&
+            configuredKsu.magic1 == ksuMagic1 && configuredKsu.magic2 == ksuMagic2 &&
+            apatch == expected.singleOrNull { it.family == "apatch_supercall" } &&
+            legacyPrctlOption == expected.singleOrNull { it.family == "ksu_prctl" }?.magic1)
+        return ObservedRound(this) {
+            val facts = BehaviorObservation()
+            val result = runProbes(facts)
+            result to if (result.status == CollectorResult.Status.BLOCKED) {
+                BehaviorObservation().apply { failed = true }
+            } else facts.takeIf { it.valid }
+        }
+    }
+
+    override fun collect(input: ScanInput): CollectorResult = runProbes(null)
+
+    private fun runProbes(facts: BehaviorObservation?): CollectorResult = collectRound(facts) {
         buildList {
             val abi = BehaviorProbes.processAbi(ProbeJni.compiledAbi(), android.os.Process.is64Bit())
+            facts?.abi = when (abi) {
+                "arm64-v8a" -> Abi.ARM64
+                "armeabi-v7a" -> Abi.ARM32
+                else -> Abi.UNKNOWN
+            }
             addAll(ksuSupercall(ksuMagic1, ksuMagic2, configuredKsu, abi))
             addAll(apatchSupercall(apatch, abi, offset = size))
             legacyPrctlOption?.let { addAll(legacyPrctl(it)) }
@@ -53,8 +78,10 @@ class BehaviorCollector(
     }
 
     // Keep state local to the scan because timed-out workers may finish later.
-    internal fun collectRound(probe: BehaviorProbes.() -> List<Finding>): CollectorResult = try {
-        val round = BehaviorProbes()
+    internal fun collectRound(
+        facts: BehaviorObservation? = null, probe: BehaviorProbes.() -> List<Finding>,
+    ): CollectorResult = try {
+        val round = BehaviorProbes(facts)
         val findings = round.probe()
         CollectorResult(id, CollectorResult.Status.OK, findings, round.meta)
     } catch (e: Throwable) {
@@ -72,11 +99,13 @@ class BehaviorCollector(
             "lsposed" to "u:r:lsposed:s0",
         )
         const val SELINUX_CONTROL_LABEL = "u:r:detectany_nonexistent_control:s0"
+        internal val comparisonPaths = listOf("/system/lib64/libc.so", "/system/bin/sh", "/data/local/tmp")
+        fun localComparisonPath(slot: Int) = comparisonPaths[slot - 1]
     }
 }
 
 /** Keep observations separate from signature-driven decisions. */
-internal class BehaviorProbes {
+internal class BehaviorProbes(private val facts: BehaviorObservation? = null) {
 
     var meta: Map<String, String> = emptyMap()
         private set
@@ -100,10 +129,11 @@ internal class BehaviorProbes {
         meta = meta + ("ksuRet" to head.substringBefore(";complete="))
         val trusted = configured?.family == "ksu_reboot" && configured.magic1 == magic1 &&
             configured.magic2 == magic2 && magic1 > 0 && magic2 > 0 &&
-            abi in setOf("arm64-v8a", "armeabi-v7a") && ret != null && ret >= 0 &&
-            head == "ret=$ret;errno=0;complete=1"
+            BehaviorViews.complete(abi, head)
+        facts?.channel = if (trusted) Channel.COMPLETE else Channel.INCOMPLETE
         return buildList {
             newFds.filter { it.contains("ksu_driver") }.forEach { fd ->
+                facts?.descriptor(fd == "anon_inode:[ksu_driver]")
                 if (trusted && fd == "anon_inode:[ksu_driver]") {
                     mark(size, "behavior.ksu_supercall", abi, "$magic1:$magic2")
                 }
@@ -137,14 +167,21 @@ internal class BehaviorProbes {
         val cmd = spec?.helloCmd
         val expected = spec?.helloMagic
         when {
-            abi == "armeabi-v7a" -> diagnostic("UNSUPPORTED", "ABI")
+            abi == "armeabi-v7a" -> {
+                facts?.reply = Reply.UNSUPPORTED
+                diagnostic("UNSUPPORTED", "ABI")
+            }
             abi != "arm64-v8a" -> diagnostic("UNKNOWN", "NO_RESULT")
             key.isNullOrBlank() || cmd == null || cmd <= 0 || expected == null || expected <= 0 ->
                 diagnostic("NOT_RUN", "CONFIG")
-            !allowed() -> diagnostic("NOT_RUN", "GATED")
             else -> {
-                val result = invoke(key, cmd)
-                check(result.size == 3)
+                val response = BehaviorViews.reply(abi, expected, allowed) { invoke(key, cmd) }
+                facts?.reply = Reply.valueOf(response.reply.name)
+                if (response.reply == BehaviorViews.Reply.GATED) {
+                    diagnostic("NOT_RUN", "GATED")
+                    return emptyList()
+                }
+                val result = checkNotNull(response.local)
                 val ret = result[0]
                 meta = meta + mapOf("apatchRet" to ret.toString(), "apatchErrno" to result[1].toString(),
                     "apatchNs" to result[2].toString())
@@ -171,13 +208,8 @@ internal class BehaviorProbes {
 
     companion object {
         private const val EINVAL = 22
-        private const val EPERM = 1
 
-        fun processAbi(compiled: String, is64Bit: Boolean): String = when {
-            compiled == "arm64-v8a" && is64Bit -> compiled
-            compiled == "armeabi-v7a" && !is64Bit -> compiled
-            else -> "unknown"
-        }
+        fun processAbi(compiled: String, is64Bit: Boolean) = BehaviorViews.processAbi(compiled, is64Bit)
     }
 
     /**
@@ -187,6 +219,7 @@ internal class BehaviorProbes {
         if (option !in SupercallSpec.LEGACY_OPTION_RANGE) return emptyList()
         val r = ProbeJni.prctlProbe(option, 2L, 0L, 0L, 0L)
         val ret = r[0]
+        facts?.legacy = if (ret == -EINVAL.toLong()) Legacy.DEFAULT else Legacy.OTHER
         meta = meta + mapOf("legacyPrctlRet" to ret.toString(), "legacyPrctlErrno" to r[1].toString())
         return if (ret != -EINVAL.toLong()) {
             listOf(
@@ -210,13 +243,13 @@ internal class BehaviorProbes {
      * Compare SELinux errors with control results before attributing a difference.
      */
     fun selinuxLabelSemantics(): List<Finding> {
-        val control = ProbeJni.selinuxLabelProbe(BehaviorCollector.SELINUX_CONTROL_LABEL)
-        if (control[0] < 0L || control[1].toInt() != EINVAL) return emptyList() // Discard unsupported mechanisms.
+        val labels = BehaviorCollector.SELINUX_PROBE_LABELS
+        val rows = BehaviorViews.labels(BehaviorCollector.SELINUX_CONTROL_LABEL, labels.values, ProbeJni::selinuxLabelProbe)
         return buildList {
-            for ((name, label) in BehaviorCollector.SELINUX_PROBE_LABELS) {
-                val r = ProbeJni.selinuxLabelProbe(label)
-                if (r[0] < 0L) continue
-                if (r[1].toInt() == EPERM) {
+            for ((index, row) in rows.withIndex()) {
+                facts?.label(Label.valueOf(row.name))
+                if (row == BehaviorViews.Label.DENIED) {
+                    val (name, label) = labels.entries.elementAt(index)
                     add(
                         Finding(
                             ruleId = "behavior.selinux_label.$name",
@@ -240,6 +273,11 @@ internal class BehaviorProbes {
     /** Check native bridge error state. */
     fun nativebridgeSticky(): List<Finding> {
         val r = ProbeJni.nativebridgeError()
+        facts?.bridge = when (r) {
+            1 -> Bridge.STICKY
+            0 -> Bridge.CLEAR
+            else -> Bridge.UNKNOWN
+        }
         meta = meta + ("nativebridgeError" to r.toString())
         return if (r == 1) {
             listOf(
@@ -261,9 +299,13 @@ internal class BehaviorProbes {
     fun tripleDifferences(executor: TriplePathExecutor): List<Finding> {
         val findings = mutableListOf<Finding>()
         // Compare the three interface results.
-        for (path in listOf("/system/lib64/libc.so", "/system/bin/sh", "/data/local/tmp")) {
+        for (path in BehaviorCollector.comparisonPaths) {
+            var comparison = Comparison.UNAVAILABLE
             runCatching {
                 val diff = executor.probe(path)
+                if (facts != null) {
+                    comparison = Comparison.valueOf(BehaviorViews.compare(diff).name)
+                }
                 diff.svcVsLibc?.let { m ->
                     findings.add(
                         Finding(
@@ -278,6 +320,7 @@ internal class BehaviorProbes {
                     )
                 }
             }
+            facts?.path(comparison)
         }
         return findings
     }

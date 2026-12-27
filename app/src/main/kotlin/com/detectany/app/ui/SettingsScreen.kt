@@ -41,7 +41,7 @@ internal fun SettingsScreen(controller: ScanController, language: AppLanguage, o
                 ?: run { controller.statusLine = context.getString(R.string.import_failed) }
         }
     }
-    val canExport = controller.rawReport != null
+    val canExport = controller.reports.raw != null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         var languagesOpen by remember { mutableStateOf(false) }

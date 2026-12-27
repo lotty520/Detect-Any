@@ -1,0 +1,39 @@
+enum CodeState CODESTATE_UNSPECIFIED CODESTATE_FAILED CODESTATE_UNLOCATED CODESTATE_LOCATED
+enum Entry ENTRY_UNSPECIFIED ENTRY_UNAVAILABLE ENTRY_EQUAL ENTRY_DIFFERENT
+enum Target TARGET_UNSPECIFIED TARGET_UNAVAILABLE TARGET_UNRESOLVED TARGET_ANONYMOUS TARGET_NO_REFERENCE TARGET_EQUAL TARGET_DIFFERENT
+enum Abi ABI_UNSPECIFIED ABI_UNKNOWN ABI_ARM32 ABI_ARM64
+enum Channel CHANNEL_UNSPECIFIED CHANNEL_NO_RESULT CHANNEL_INCOMPLETE CHANNEL_COMPLETE
+enum Reply REPLY_UNSPECIFIED REPLY_UNKNOWN REPLY_UNSUPPORTED REPLY_GATED REPLY_DIFFERENT REPLY_ERROR REPLY_MATCH REPLY_MATCH_WITH_ERROR
+enum Legacy LEGACY_UNSPECIFIED LEGACY_SKIPPED LEGACY_DEFAULT LEGACY_OTHER
+enum Label LABEL_UNSPECIFIED LABEL_UNAVAILABLE LABEL_OTHER LABEL_DENIED
+enum Bridge BRIDGE_UNSPECIFIED BRIDGE_UNKNOWN BRIDGE_CLEAR BRIDGE_STICKY
+enum Comparison COMPARISON_UNSPECIFIED COMPARISON_UNAVAILABLE COMPARISON_SAME COMPARISON_FIELDS COMPARISON_EXISTENCE COMPARISON_ERRNO
+enum Quality QUALITY_UNSPECIFIED QUALITY_OK QUALITY_UNAVAILABLE QUALITY_PARTIAL QUALITY_NOT_PLANNED QUALITY_DEFAULT_ONLY
+enum Transport TRANSPORT_UNSPECIFIED TRANSPORT_NONE TRANSPORT_DIRECT TRANSPORT_UPGRADED
+ImportSlot 1 symbol uint32 ! 1 1 6 binding
+ImportSlot 2 target Target ! 1 1 6 observation
+IntegritySample 1 version uint32 ! 1 1 1 binding
+IntegritySample 2 state CodeState ! 1 1 3 coverage
+IntegritySample 3 entries Entry * 5 1 3 observation
+IntegritySample 4 relocations bool ! 1 0 1 coverage
+IntegritySample 5 slots ImportSlot * 64 1 4 observation
+BehaviorSample 1 version uint32 ! 1 1 1 binding
+BehaviorSample 2 failed bool ! 1 0 1 coverage
+BehaviorSample 3 abi Abi ! 1 1 3 observation
+BehaviorSample 4 channel Channel ! 1 1 3 observation
+BehaviorSample 5 descriptors bool * 32 0 1 observation
+BehaviorSample 6 reply Reply ! 1 1 7 observation
+BehaviorSample 7 legacy Legacy ! 1 1 3 observation
+BehaviorSample 8 labels Label * 3 1 3 observation
+BehaviorSample 9 bridge Bridge ! 1 1 3 observation
+BehaviorSample 10 comparisons Comparison * 3 1 5 observation
+InstrumentSample 1 version uint32 ! 1 1 1 binding
+InstrumentSample 2 failed bool ! 1 0 1 coverage
+InstrumentSample 3 quality Quality * 6 1 5 coverage
+InstrumentSample 4 masks uint32 * 64 1 127 observation
+InstrumentSample 5 threads uint32 ! 1 0 3 observation
+InstrumentSample 6 glib uint32 ! 1 0 3 observation
+InstrumentSample 7 regions uint32 ! 1 0 16384 observation
+InstrumentSample 8 bytes_total uint32 ! 1 0 2147483647 observation
+InstrumentSample 9 external uint32 ! 1 0 8 observation
+InstrumentSample 10 transport Transport ! 1 1 3 observation

@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package detectany.protocol.memorytrial;
+option java_package = "com.detectany.protocol.memorytrial";
+option java_multiple_files = true;
+
+enum Visibility {
+  VISIBILITY_UNSPECIFIED = 0;
+  FAILED = 1;
+  UNAVAILABLE = 2;
+  INVISIBLE = 3;
+  VISIBLE = 4;
+}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ANCHOR = 1;
+  ENGINE = 2;
+  BRIDGE = 3;
+}
+
+// Both relations describe one mapping. Zero means no corresponding label.
+message Label {
+  optional uint32 backing = 1;
+  optional uint32 fragment = 2;
+}
+
+// A root reference is scoped to this scan. Zero means unresolved.
+message Source {
+  optional Role role = 1;
+  optional uint32 root = 2;
+}
+
+message MemorySample {
+  optional uint32 version = 1;
+  optional Visibility visibility = 2;
+  optional uint32 mappings = 3;
+  optional uint32 exec_anon = 4;
+  optional bool smaps_read = 5;
+  optional uint32 loaders = 6;
+  optional uint32 dirty = 7;
+  optional uint32 descriptors = 8;
+  optional uint32 uncovered = 9;
+  repeated Label labels = 10;
+  optional bool reviewed = 11;
+  optional uint32 target = 12;
+  repeated Source sources = 13;
+}

@@ -8,6 +8,7 @@ import com.detectany.core.model.CollectorId
 import com.detectany.core.model.CollectorResult
 import com.detectany.core.model.Confidence
 import com.detectany.core.model.Finding
+import com.detectany.core.model.ObservedRound
 import com.detectany.core.model.ScanInput
 import java.io.File
 
@@ -21,13 +22,22 @@ class ScreenShareCollector(
 
     override val id: CollectorId = CollectorId.C12_SCREEN_SHARE
 
-    override fun collect(input: ScanInput): CollectorResult {
-        val signals = ScreenSignals()
+    override fun collect(input: ScanInput): CollectorResult = collectRound(input, null)
+
+    fun observeOnce() = ObservedRound(this) { input ->
+        val facts = ScreenObservation()
+        val result = collectRound(input, facts)
+        result to facts.takeIf { it["screen.recording"] != null }
+    }
+
+    private fun collectRound(input: ScanInput, facts: ScreenObservation?): CollectorResult {
+        val signals = ScreenSignals(facts)
         return try {
             signals.recording(ScreenRecordingMonitor.snapshot(input.apiLevel))
             signals.channel("debug") { DebugEnvironmentProbe.read(context).toMeta() to emptyList() }
             signals.channel("touch") {
                 val touch = InputEventMonitor.snapshot()
+                facts?.touch(touch)
                 mapOf("inputEvents" to touch.total.toString()) to touch.findings()
             }
             signals.channel("display") { SelfDisplayTracker.sample(context.applicationContext) }
@@ -43,7 +53,7 @@ class ScreenShareCollector(
                     @Suppress("DEPRECATION")
                     context.packageManager.getPackageInfo(pkg, 0)
                     true
-                }) { Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) }
+                }, { Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) }, facts)
                 val status = if (remoteDesktopPackages.isEmpty()) Access.NOT_CONFIGURED.name else matches.size.toString()
                 mapOf("screen.apps" to status) to matches
             }
