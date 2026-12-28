@@ -10,6 +10,8 @@ Detect-Any is an **open-source Android integrity scanner** that runs without roo
 
 [**Download APK**](https://github.com/lotty520/Detect-Any/releases/latest) · [Documentation](https://lotty520.github.io/Detect-Any/) · [Build from source](#build-from-source) · [Share a device report](https://github.com/lotty520/Detect-Any/issues/new?template=device-report.yml)
 
+**[Try the online demo](https://shark.pvxhome.com/)** (in Chinese) · Compare three synthetic samples to see why a score of zero differs from no score. The demo does not scan your device.
+
 ## Quick start
 
 Requires Android 7.0 or later on ARM (`arm64-v8a` or `armeabi-v7a`). The [v0.7.0 APK](https://github.com/lotty520/Detect-Any/releases/tag/v0.7.0) is a debuggable build for diagnostic testing.

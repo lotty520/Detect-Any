@@ -10,6 +10,8 @@ Detect-Any 是一款**无需 Root 权限的 Android 开源环境完整性检测�
 
 [**下载 APK**](https://github.com/lotty520/Detect-Any/releases/latest) · [中文文档](https://lotty520.github.io/Detect-Any/detection.zh-CN/) · [从源码构建](#从源码构建) · [提交真机反馈](https://github.com/lotty520/Detect-Any/issues/new?template=device-report.yml)
 
+**[在线体验](https://shark.pvxhome.com/)** · 用三组合成样本看看「风险分为零」和「无法评分」有什么区别。演示不会扫描你的设备。
+
 ## 快速开始
 
 适用于运行 Android 7.0 及以上版本的 ARM 设备（`arm64-v8a` 或 `armeabi-v7a`）。[v0.7.0 安装包](https://github.com/lotty520/Detect-Any/releases/tag/v0.7.0)为调试版，供诊断测试使用。

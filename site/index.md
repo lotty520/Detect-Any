@@ -9,7 +9,10 @@ title: Detect-Any
 Check for signs of root, code injection, virtualization and remote control. Open a finding to see the rule that triggered it and the observations behind it.
 
 [Download APK](https://github.com/lotty520/Detect-Any/releases/latest){ .md-button .md-button--primary }
+[Try the online demo](https://shark.pvxhome.com/){ .md-button }
 [View on GitHub](https://github.com/lotty520/Detect-Any){ .md-button }
+
+Why can all four checks finish without a risk score? The demo (in Chinese) lets you compare three synthetic samples without installing anything or scanning your device.
 
 Diagnostic build · Android 7.0+ on ARM64 or ARMv7 · No root required · Apache 2.0 · [Chinese guide](detection.zh-CN.md)
 
