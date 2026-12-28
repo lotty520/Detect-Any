@@ -11,6 +11,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class EndpointWindowTest {
+    @Test fun completedReadImmediatelyAllowsNextRound() {
+        var calls = 0
+        val reader = EndpointReader {
+            calls++
+            Endpoint(Quality.QUALITY_NOT_PLANNED, Transport.TRANSPORT_NONE)
+        }
+        repeat(1_000) { round ->
+            val result = EndpointWindow.observe(reader, { true })
+            assertEquals("round $round", Quality.QUALITY_NOT_PLANNED, result.quality)
+            assertEquals(round + 1, calls)
+        }
+    }
+
     @Test fun noPermissionOrNoHostNeverCallsReader() {
         assertEquals(Quality.QUALITY_UNAVAILABLE, EndpointWindow.observe(null, { error("permission") }).quality)
         val denied = EndpointWindow.observe(EndpointReader { error("called") }, { false })

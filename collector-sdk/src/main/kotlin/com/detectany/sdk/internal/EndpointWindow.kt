@@ -6,12 +6,16 @@ import com.detectany.sdk.InstrumentTargets.Endpoint
 import com.detectany.sdk.InstrumentTargets.EndpointReader
 import java.io.IOException
 import java.util.concurrent.*
+import java.util.concurrent.atomic.AtomicReference
 
 /** One active host call per process. A late worker holds its slot and cannot publish into another scan. */
 internal object EndpointWindow {
     private val unavailable = Endpoint(Quality.QUALITY_UNAVAILABLE, Transport.TRANSPORT_NONE)
-    private val worker = ThreadPoolExecutor(0, 1, 10, TimeUnit.SECONDS, SynchronousQueue(),
+    private val active = AtomicReference<FutureTask<Endpoint>?>()
+    // Bridge the gap between result publication and the worker waiting for its next task.
+    private val worker = ThreadPoolExecutor(1, 1, 10, TimeUnit.SECONDS, ArrayBlockingQueue(1),
         ThreadFactory { task -> Thread(task, "collector-local-endpoint").apply { isDaemon = true } })
+        .apply { allowCoreThreadTimeOut(true) }
 
     fun observe(reader: EndpointReader?, permitted: () -> Boolean, budgetMs: Int = 300): Endpoint {
         if (reader == null || budgetMs <= 0) return unavailable
@@ -23,9 +27,18 @@ internal object EndpointWindow {
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val start = System.nanoTime()
         val budget = TimeUnit.MILLISECONDS.toNanos(budgetMs.toLong())
-        val task = try {
-            worker.submit(Callable { reader.read(budgetMs) })
+        val task = FutureTask(Callable { reader.read(budgetMs) })
+        if (!active.compareAndSet(null, task)) return unavailable
+        try {
+            worker.execute {
+                try {
+                    task.run()
+                } finally {
+                    active.compareAndSet(task, null)
+                }
+            }
         } catch (_: RejectedExecutionException) {
+            active.compareAndSet(task, null)
             return unavailable
         }
         return try {
@@ -39,7 +52,9 @@ internal object EndpointWindow {
                 else -> throw e
             }
         } finally {
-            task.cancel(true)
+            // On cancellation the reader may ignore interruption. Only its worker can
+            // release the slot then. A completed read can hand off immediately.
+            if (!task.cancel(true)) active.compareAndSet(task, null)
         }
     }
 }
