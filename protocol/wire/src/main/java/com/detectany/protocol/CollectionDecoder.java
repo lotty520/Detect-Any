@@ -42,16 +42,23 @@ public final class CollectionDecoder {
         return decode(raw, 0, AndroidOnlineV2.VERSION);
     }
 
+    /** Explicitly opt in to the local plan. Neither the legacy nor online decoders accept it. */
+    public static Decoded localFull(byte[] raw) {
+        return decode(raw, 0, AndroidLocalV3.VERSION);
+    }
+
     private static Decoded decode(byte[] raw, int fullConfiguration, PlanRef approved) {
-        boolean online = approved != null;
+        boolean local = AndroidLocalV3.VERSION.equals(approved);
+        boolean online = approved != null && !local;
         Preflight budget = new Preflight(online ? ONLINE : Limits.PILOT);
         CollectionEnvelope envelope = budget.frame("CollectionEnvelope", raw, false, CollectionEnvelope.parser());
         version(envelope.getMajor(), envelope.getMinor());
         require(envelope.getPlatform().equals(AndroidQuickV1.PLATFORM), PLAN);
         boolean quick = envelope.getPlan().equals(AndroidQuickV1.VERSION);
-        if (online) require(approved.equals(envelope.getPlan()) && envelope.getMinor() == MINOR, PLAN);
+        if (approved != null) require(approved.equals(envelope.getPlan()) && envelope.getMinor() == MINOR, PLAN);
         else require(quick || envelope.getPlan().equals(AndroidFullV1.plan(fullConfiguration)), PLAN);
-        List<PlanItem> items = quick ? AndroidQuickV1.ITEMS : online ? AndroidOnlineV2.ITEMS : AndroidFullV1.ITEMS;
+        List<PlanItem> items = quick ? AndroidQuickV1.ITEMS : online ? AndroidOnlineV2.ITEMS
+            : local ? AndroidLocalV3.ITEMS : AndroidFullV1.ITEMS;
         Map<Integer, ObservationBlock> blocks = budget.items(2, ObservationBlock.parser());
         require(blocks.size() == items.size(), PLAN);
         CollectionEnvelope.Builder ordered = envelope.toBuilder();
@@ -70,7 +77,7 @@ public final class CollectionDecoder {
                 ItemCoverage coverage = block.getCoverage();
                 require(coverage.getPlanned() == QUICK_COUNTS[i] && (!coverage.hasPaths() || i == 0)
                     && (i != 0 || coverage.getProgress() != Progress.FINISHED || coverage.hasPaths()), PLAN);
-            } else if (online) {
+            } else if (online || local && (!block.hasPayload() || slots[i] != Slot.PROPERTIES)) {
                 require(block.getCoverage().getPlanned() == 1 && !block.getCoverage().hasPaths()
                     && (!block.hasPayload() || block.getStatus() == ExecutionStatus.OK), PLAN);
             }
@@ -84,7 +91,14 @@ public final class CollectionDecoder {
                 require(body.getScanId().equals(envelope.getScanId()) && body.getItemId() == item.getItemId(), BINDING);
                 Slot slot = online ? AndroidOnlineV2.SLOTS.get(i) : slots[i];
                 byte[] bytes = body.getSample().toByteArray();
-                sample = online ? AndroidOnlineV2.decodeSample(slot, bytes) : fullSample(slot, bytes);
+                if (local && slot == Slot.PROPERTIES) {
+                    sample = AndroidLocalV3.properties(bytes);
+                    FullAvailability a = FullAvailability.of(sample);
+                    require(block.getStatus() == a.status && block.getCoverage().equals(AndroidLocalV3.coverage(a))
+                        && block.getReason() == (a.status == ExecutionStatus.OK ? Reason.NONE : Reason.RESTRICTED), MALFORMED);
+                } else {
+                    sample = online ? AndroidOnlineV2.decodeSample(slot, bytes) : fullSample(slot, bytes);
+                }
                 int count = sample instanceof MountLayout ? ((MountLayout) sample).getOverlaysCount()
                     : sample instanceof PostureSample ? ((PostureSample) sample).getServicesCount() : 0;
                 AndroidFullV1.checkGroups(slot, body, count);
@@ -102,7 +116,7 @@ public final class CollectionDecoder {
             }
             samples.put(item.getItemId(), sample);
         }
-        if (online) require(!samples.isEmpty(), MALFORMED);
+        if (approved != null) require(!samples.isEmpty(), MALFORMED);
         return new Decoded(ordered.build(), samples);
     }
 

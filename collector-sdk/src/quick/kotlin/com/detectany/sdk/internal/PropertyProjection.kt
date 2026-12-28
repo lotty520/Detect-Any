@@ -10,8 +10,10 @@ import com.detectany.protocol.v1.*
 internal fun QuickProjection.properties(
     first: List<Sample>, extra: Map<Int, Sample>, second: Sample, bridgeCondition: String,
 ): List<ObservationBlock> {
-    fun ref(cap: Int, id: Int) = ObservationRef.newBuilder().setScanId(scanId)
-        .setItemId(items.single { it.capabilityId == cap }.itemId).setObservationId(id).build()
+    val targetItem = items.single { it.capabilityId == TARGET }.itemId
+    val pairItem = items.single { it.capabilityId == PAIR }.itemId
+    fun ref(itemId: Int, id: Int) = ObservationRef.newBuilder().setScanId(scanId)
+        .setItemId(itemId).setObservationId(id).build()
     fun row(id: Int, target: Int, phase: Phase) = PropertyRow.newBuilder().setObservationId(id)
         .setTargetId(target).setSamplePhase(phase).setSource(Source.DERIVED).setState(Reading.PRESENT)
     fun direct(id: Int, target: Int, phase: Phase, sample: Sample) = row(id, target, phase)
@@ -24,9 +26,11 @@ internal fun QuickProjection.properties(
         return if (valid == total) b.setStatus(ExecutionStatus.OK).setReason(Reason.NONE).build()
         else b.setStatus(ExecutionStatus.PARTIAL).setReason(Reason.RESTRICTED).build()
     }
-    val keys = mutableListOf<PropertyRow>()
+    val keys = ArrayList<PropertyRow>(18)
+    var validKeys = 0
     for (target in 2..17) {
         val sample = first[target-1]
+        if (sample.intact) validKeys++
         val r = direct(target, target, Phase.INITIAL, sample)
         if (target <= 5) r.setMatch(if (sample.value != null) KeyMatch.EXACT else KeyMatch.MATCH_UNKNOWN)
         keys.add(r.build())
@@ -35,29 +39,30 @@ internal fun QuickProjection.properties(
             val condition = if (target == 2) bridgeCondition else "test-keys"
             val hit = requireNotNull(sample.value).contains(condition)
             keys.add(row(100 + predicate, target, Phase.PREDICATE).setPredicateId(predicate)
-                .addRelationRefs(ref(TARGET, target))
+                .addRelationRefs(ref(targetItem, target))
                 .setPredicateResult(if (hit) PredicateResult.SATISFIED else PredicateResult.UNSATISFIED).build())
         }
     }
-    val validKeys = first.drop(1).count { it.intact }
-    val pairs = mutableListOf<PropertyRow>()
+    val pairs = ArrayList<PropertyRow>(6 + extra.size)
+    fun pairValue(r: PropertyRow.Builder, target: Int): String? {
+        val fallback = extra[target]
+        if (fallback != null) {
+            pairs.add(direct(100 + target, target, Phase.PAIR_FALLBACK, fallback)
+                .setFallbackReason(FallbackReason.MISSING_INITIAL).build())
+            r.addRelationRefs(ref(pairItem, 100 + target))
+        } else r.addRelationRefs(ref(targetItem, target))
+        return (fallback ?: first[target-1]).takeIf { it.intact }?.value
+    }
     var validPairs = 0
     for (i in 1..6) {
         val r = row(i, i, Phase.PAIR_RELATION)
-        val values = (4 + 2*i..5 + 2*i).map { target ->
-            val fallback = extra[target]
-            if (fallback != null) {
-                pairs.add(direct(100 + target, target, Phase.PAIR_FALLBACK, fallback)
-                    .setFallbackReason(FallbackReason.MISSING_INITIAL).build())
-                r.addRelationRefs(ref(PAIR, 100 + target))
-            } else r.addRelationRefs(ref(TARGET, target))
-            (fallback ?: first[target-1]).takeIf { it.intact }?.value
-        }
-        if (values.any { it.isNullOrEmpty() }) {
+        val left = pairValue(r, 4 + 2*i)
+        val right = pairValue(r, 5 + 2*i)
+        if (left.isNullOrEmpty() || right.isNullOrEmpty()) {
             r.setState(Reading.NO_VALUE).setRelation(Relation.INCOMPARABLE)
         } else {
             validPairs++
-            r.setRelation(if (values.first() == values.last()) Relation.SAME else Relation.DIFFERENT)
+            r.setRelation(if (left == right) Relation.SAME else Relation.DIFFERENT)
         }
         pairs.add(r.build())
     }

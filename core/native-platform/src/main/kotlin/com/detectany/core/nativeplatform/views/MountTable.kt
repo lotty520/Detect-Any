@@ -16,6 +16,13 @@ data class MountEntry(
 )
 
 object MountInfoParser {
+    private val whitespace = Regex("\\s+")
+
+    // Kernel rows normally use one ASCII space. Keep the regex semantics for other layouts.
+    private fun fields(text: String, limit: Int): List<String> {
+        if (text.any { it !in ' '..'~' } || "  " in text) return text.split(whitespace, limit = limit)
+        return text.split(' ', limit = limit)
+    }
 
     /** Skip malformed rows. */
     fun parse(lines: List<String>): List<MountEntry> = lines.mapNotNull { parseLine(it) }
@@ -26,13 +33,14 @@ object MountInfoParser {
         if (dash < 0) return null
         val head = line.substring(0, dash).trim()
         val tail = line.substring(dash + 3).trim()
-        val headFields = head.split(Regex("\\s+"))
+        // Ignore optional fields without materializing each one.
+        val headFields = fields(head, 7)
         if (headFields.size < 6) return null
-        val tailFields = tail.split(Regex("\\s+"), limit = 3)
+        val tailFields = fields(tail, 3)
         if (tailFields.size < 3) return null
         val ids = headFields[0].toLongOrNull() ?: return null
         val pid = headFields[1].toLongOrNull() ?: return null
-        val devParts = headFields[2].split(":")
+        val devParts = headFields[2].split(':')
         if (devParts.size != 2) return null
         val devMajor = devParts[0].toLongOrNull() ?: return null
         val devMinor = devParts[1].toLongOrNull() ?: return null
@@ -43,17 +51,17 @@ object MountInfoParser {
             dev = devMajor shl 20 or devMinor,
             root = headFields[3],
             mountPoint = unescape(headFields[4]),
-            mountOpts = headFields[5].split(","),
+            mountOpts = headFields[5].split(','),
             fstype = tailFields[0],
             source = unescape(tailFields[1]),
             superOpts = if (tailFields[0] == "overlay" && '\\' in tailFields[2]) {
                 tailFields[2].split(optionSeparator)
-            } else tailFields[2].split(","),
+            } else tailFields[2].split(','),
         )
     }
 
     /** Decode the octal escapes used in mount paths. */
-    private fun unescape(s: String): String = s
+    private fun unescape(s: String): String = if ('\\' !in s) s else s
         .replace("\\040", " ")
         .replace("\\011", "\t")
         .replace("\\134", "\\")

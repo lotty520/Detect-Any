@@ -35,15 +35,18 @@ internal class LocalRound(plan: PlanRef, items: List<PlanItem>) {
     fun <S> finish(status: S, request: ByteString?, elapsedUs: Long): LocalCollection<S> {
         if (request == null) return LocalCollection(status, null, grant.itemsCount, 0, 0, elapsedUs)
         // Only bytes produced by our own bounded encoder reach this private path.
-        val envelope = EvaluationRequest.parseFrom(request).envelope
+        val envelope: ByteString
         val payloads = if (grant.plan == AndroidQuickV1.VERSION) {
-            val blocks = Wire.submission(request.toByteArray(), false, Limits.PILOT, id, AndroidQuickV1.PLATFORM, grant)
+            val submission = Wire.submissionWithEnvelope(
+                request.toByteArray(), false, Limits.PILOT, id, AndroidQuickV1.PLATFORM, grant)
+            envelope = submission.envelope
             grant.itemsList.count {
-                val block = checkNotNull(blocks[it.itemId])
+                val block = checkNotNull(submission.blocks[it.itemId])
                 block.paths != null || block.properties != null
             }
         } else {
             // FullCollectorSdk already validated the complete block map before returning.
+            envelope = EvaluationRequest.parseFrom(request).envelope
             CollectionEnvelope.parseFrom(envelope).blocksList.count { it.hasPayload() }
         }
         return LocalCollection(status, envelope, grant.itemsCount, payloads, request.size(), elapsedUs)

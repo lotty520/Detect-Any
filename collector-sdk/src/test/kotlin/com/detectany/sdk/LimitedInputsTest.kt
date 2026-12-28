@@ -4,11 +4,49 @@ import com.detectany.protocol.Wire
 import com.detectany.protocol.runtimetrial.*
 import com.detectany.sdk.internal.BehaviorReader
 import com.detectany.sdk.internal.InstrumentReader
+import com.detectany.sdk.internal.procBytes
+import com.detectany.sdk.internal.procLines
+import java.io.File
 import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Test
 
 class LimitedInputsTest {
+    @Test fun procSnapshotsPreserveChunkBoundariesAndInterruptions() {
+        val f = File.createTempFile("snapshot", ".txt")
+        try {
+            for (length in listOf(0, 1, 16383, 16384, 16385, 32768, 100001)) {
+                val expected = ByteArray(length) { (it * 17).toByte() }
+                f.writeBytes(expected)
+                assertArrayEquals(expected, f.procBytes(length))
+                if (length > 0) assertThrows(IllegalStateException::class.java) { f.procBytes(length - 1) }
+            }
+            f.writeText("a\nb\n")
+            assertEquals(listOf("a","b"), f.procLines(4, 2))
+            assertThrows(IllegalStateException::class.java) { f.procLines(4, 1) }
+            Thread.currentThread().interrupt()
+            assertThrows(InterruptedException::class.java) { f.procBytes(4) }
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+            f.delete()
+        }
+    }
+
+    @Test fun masksKeepCaseSemanticsAndUseOneSnapshotPerRound() {
+        val table = com.detectany.fixtures.publicInstrumentTable()
+        val rows = table.mappings.flatMap { listOf(it.lowercase(), it.uppercase(), "é" + it.uppercase()) }
+        val masks = rows.map { row ->
+            table.mappings.indices.fold(0) { bits, i ->
+                if (row.contains(table.mappings[i], ignoreCase = true)) bits or (1 shl i) else bits
+            }
+        }
+        var calls = 0
+        val reader = InstrumentReader(table, mappings = { calls++; rows }, threads = { emptyList() })
+        repeat(2) { assertEquals(masks, Wire.instrumentTrial(reader.read().data).masksList) }
+        assertEquals(2, calls)
+    }
+
     @Test fun failedEnumerationIsNotAnEmptySuccessfulDirectory() {
         val keys = mapOf("test" to "value")
         assertThrows(AndroidFullReaders.MissingPropertyList::class.java) {

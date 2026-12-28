@@ -35,15 +35,7 @@ internal fun createCollectionController(app: DetectAnyApp): ScanController {
 
 /** Process-local SDKs. Only aggregate numbers survive the call. */
 private class OfflineCollection(private val app: DetectAnyApp) {
-    private val quickSdk by lazy {
-        val db = BundledSignatureDb.db
-        require(db.version == 26L)
-        // The frozen v26 quick scope uses the final four path entries and non-service properties.
-        // The SDK verifies the ordered target digest before performing any reads.
-        val targets = db.properties.filterNot { it.keyPrefix.startsWith("init.svc.") }
-        QuickCollectorSdk.v26(db.paths.takeLast(4).map { it.path }, targets.map { it.keyPrefix },
-            targets.mapNotNull { it.valueContains }.single())
-    }
+    private val quickSdk by lazy { createOfflineQuickSdk() }
 
     private val fullSdk by lazy { createOfflineFullSdk(app) }
 
@@ -52,7 +44,13 @@ private class OfflineCollection(private val app: DetectAnyApp) {
 
     fun quick(): CollectionReceipt? = quickSdk.collectLocal().receipt()
 
-    fun full(): CollectionReceipt? = fullSdk.collectLocal().receipt()
+    fun full(): CollectionReceipt? = fullSdk.collectLocalWithAreaCoverage().receipt()
+}
+
+internal fun createOfflineQuickSdk(): QuickCollectorSdk {
+    // The SDK verifies the ordered v26 target digest before performing any reads.
+    return QuickCollectorSdk.v26(BuildConfig.L1_PATHS.split('\n'), BuildConfig.L1_TARGETS.split('\n'),
+        BuildConfig.L1_CONDITION)
 }
 
 internal fun createOfflineFullSdk(app: DetectAnyApp): FullCollectorSdk {

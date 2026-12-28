@@ -183,7 +183,7 @@ On a selected test device, install both Debug APKs. Choose **L1 Collect** or **L
 adb -s "${SERIAL}" shell am instrument -w -e class com.detectany.app.AppSdkRouteTest com.detectany.app.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-The controller takes an immutable snapshot of the configured routes. L1 and L2 call `QuickCollectorSdk` and `FullCollectorSdk` respectively on a worker. Each SDK instance is initialized on first use. Each SDK creates a fresh single-use context inside `collectLocal()`. L1 uses the same ordered `AndroidQuickV1.ITEMS` as the Java evaluation profile. `QuickCollectorSdk.v26` expands the four public property targets to the 17 keys of the original constructor and checks the same target digest. L2 uses `AndroidFullV1.ITEMS`. It accepts no external grant or scan trigger. The private list generator and legacy launch review are inactive for this build. Offline profile 2601 checks the bundled v26 system CA profiles and uses the resumed activity for display and scalar touch observations. The last pause clears the input window. Both application and remote desktop target lists are explicitly unconfigured in this public build. A host can provide approved targets in a separate offline profile. No active endpoint callback is attached. Individual readings may be restricted even if all blocks carry data.
+The controller takes an immutable snapshot of the configured routes. L1 and L2 call `QuickCollectorSdk` and `FullCollectorSdk` respectively on a worker. Each SDK instance is initialized on first use. Each SDK creates a fresh single-use context for each call. L1 uses the same ordered `AndroidQuickV1.ITEMS` as the Java evaluation profile. `QuickCollectorSdk.v26` expands the four public property targets to the 17 keys of the original constructor and checks the same target digest. L2 explicitly selects `collectLocalWithAreaCoverage()` and the 13 slots in `AndroidLocalV3.ITEMS`. It accepts no external grant or scan trigger. The private list generator and legacy launch review are inactive for this build. Offline profile 2601 checks the bundled v26 system CA profiles and uses the resumed activity for display and scalar touch observations. The last pause clears the input window. Both application and remote desktop target lists are explicitly unconfigured in this public build. A host can provide approved targets in a separate offline profile. No active endpoint callback is attached. Individual readings may be restricted even if all blocks carry data.
 
 The screen identifies the completed tier even after a different tier is selected. It displays blocks with data over planned blocks, request bytes and time inside `collect` (whole milliseconds). A partial L1 block with decodable rows counts as a block with data. Missing readings do not imply a clean result. Setup, grant construction, post-collection validation and server work are excluded. These measurements do not establish the product latency budget. The request stays in local memory and only the aggregate receipt is retained. Neither collection route produces a risk rating, history entry, report or export. A failed collection does not start a legacy scan. The next ordinary scan starts a fresh comparison chain.
 
@@ -439,3 +439,13 @@ excludes local setup, receipt processing and network time. `payloads`
 counts blocks with data, including incomplete samples. Use
 `CollectionDecoder.decode(envelope.toByteArray(), configuration)` to inspect
 individual block states and typed samples in memory without logging them.
+
+For offline profile 2601, the app uses `fullSdk.collectLocalWithAreaCoverage()`
+and `CollectionDecoder.localFull(envelope.toByteArray())` together. Keep the
+result in memory on this device. Plan version 3 retains the offline app slot
+and uses version 2 of the property sample. Unavailable property areas yield
+`PARTIAL` with no area rows and keep independent readings. A readable empty
+directory has `areasAvailable=true`. An unavailable property list still fails
+the block. Neither the legacy decoder nor the online decoder accepts this
+plan. The original `fullSdk.collectLocal()` and external grant API retain
+their version 1 contract.

@@ -7,6 +7,9 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.detectany.protocol.AndroidFullV1.Slot
 import com.detectany.protocol.CollectionDecoder
+import com.detectany.protocol.FullAvailability
+import com.detectany.protocol.platformtrial.FullProperties
+import com.detectany.protocol.v1.ExecutionStatus
 import com.detectany.protocol.apptrial.AppSample
 import com.detectany.protocol.apptrial.AppState
 import com.detectany.protocol.mounttrial.CaState
@@ -23,9 +26,20 @@ class AppSdkCoverageTest {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             createOfflineFullSdk(app).use { sdk ->
                 fun scan(): ScreenSample {
-                    val result = sdk.collectLocal()
+                    val result = sdk.collectLocalWithAreaCoverage()
                     assertEquals(FullCollectorSdk.Status.OK, result.status)
-                    val samples = CollectionDecoder.decode(checkNotNull(result.envelope).toByteArray(), OFFLINE_PROFILE).samples
+                    val decoded = CollectionDecoder.localFull(checkNotNull(result.envelope).toByteArray())
+                    val samples = decoded.samples
+                    val properties = samples.getValue(Slot.PROPERTIES.item.itemId) as FullProperties
+                    val coverage = FullAvailability.of(properties)
+                    assertEquals(13, coverage.planned)
+                    if (!properties.areasAvailable) {
+                        assertEquals(0, properties.areasCount)
+                        assertEquals(ExecutionStatus.PARTIAL, coverage.status)
+                    }
+                    InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
+                        putString("areaCoverage", "${properties.areasAvailable} ${coverage.resolved}/${coverage.planned} ${coverage.status}")
+                    })
                     val apps = samples.getValue(Slot.APPS.item.itemId) as AppSample
                     assertEquals(AppState.UNCONFIGURED, apps.state)
                     assertEquals(0, apps.relationsCount)

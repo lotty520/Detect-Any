@@ -14,12 +14,14 @@ final class Preflight {
     private static final class Field {
         final String name, type;
         final int number, count;
-        final boolean repeated, required;
+        final boolean repeated, required, message, scalar;
         final long min, max;
-        Field(String[] p) {
+        Field(String[] p, Set<String> messages) {
             number = Integer.parseInt(p[1]);
             name = p[2];
             type = p[3];
+            message = messages.contains(type);
+            scalar = !message && !type.equals("bytes");
             repeated = p[4].equals("*");
             required = p[4].equals("!");
             count = Integer.parseInt(p[5]);
@@ -35,16 +37,22 @@ final class Preflight {
     // Indices come only from the bundled policy, never from a wire tag.
     private static final class Schema {
         final Field[] fields;
-        Schema(Map<Integer, Field> policy) {
-            fields = new Field[Collections.max(policy.keySet()) + 1];
-            for (Field f : policy.values()) fields[f.number] = f;
+        Schema(List<String[]> policy, Set<String> messages) {
+            Field[] parsed = new Field[policy.size()];
+            int max = 0;
+            for (int i = 0; i < parsed.length; i++) {
+                parsed[i] = new Field(policy.get(i), messages);
+                max = Math.max(max, parsed[i].number);
+            }
+            fields = new Field[max + 1];
+            for (Field f : parsed) fields[f.number] = f;
         }
     }
 
     private static final Map<String, Schema> TYPES = load("/detectany/v1.fields");
 
     private static Map<String, Schema> load(String resource) {
-        Map<String, Map<Integer, Field>> types = new HashMap<>();
+        Map<String, List<String[]>> types = new HashMap<>();
         InputStream stream = Preflight.class.getResourceAsStream(resource);
         if (stream == null) throw new IllegalStateException("Missing protocol policy");
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, "US-ASCII"))) {
@@ -52,14 +60,14 @@ final class Preflight {
             while ((line = reader.readLine()) != null) {
                 if (line.startsWith("#") || line.startsWith("enum ")) continue;
                 String[] parts = line.split(" ");
-                Field field = new Field(parts);
-                types.computeIfAbsent(parts[0], k -> new HashMap<>()).put(field.number, field);
+                types.computeIfAbsent(parts[0], k -> new ArrayList<>()).add(parts);
             }
         } catch (IOException ex) {
             throw new IllegalStateException("Unreadable protocol policy", ex);
         }
         Map<String, Schema> schemas = new HashMap<>();
-        types.forEach((name, fields) -> schemas.put(name, new Schema(fields)));
+        // Resolve forward references once, after all message names are known.
+        types.forEach((name, fields) -> schemas.put(name, new Schema(fields, types.keySet())));
         return schemas;
     }
 
@@ -112,7 +120,7 @@ final class Preflight {
     private final Limits limits;
     private final Map<String, Schema> types;
     private final int[][] counts;
-    private final ByteArrayOutputStream[] buffers;
+    private final Buffer[] buffers;
     private int fields, decoded, unknowns, unknownBytes, refs;
     private final List<Cursor> blocks = new ArrayList<>();
 
@@ -201,22 +209,34 @@ final class Preflight {
         this.types = types;
         this.limits = limits;
         counts = new int[limits.depth + 1][];
-        buffers = new ByteArrayOutputStream[limits.depth + 1];
+        buffers = new Buffer[limits.depth + 1];
     }
 
-    private static void put(ByteArrayOutputStream out, long n) {
-        while (n >= 128) {
-            out.write((int) n | 128);
-            n >>>= 7;
+    // Private to one frame and depth. Consume each child before the next sibling resets it.
+    private static final class Buffer extends ByteArrayOutputStream {
+        void put(long n) {
+            if (n < 128 && count < buf.length) {
+                buf[count++] = (byte) n;
+                return;
+            }
+            while (n >= 128) {
+                write((int) n | 128);
+                n >>>= 7;
+            }
+            write((int) n);
         }
-        out.write((int) n);
-    }
 
-    private static <T> T parse(byte[] bytes, Parser<T> parser) {
-        try {
-            return parser.parseFrom(bytes);
-        } catch (InvalidProtocolBufferException ex) {
-            throw new Rejection(MALFORMED);
+        void append(Buffer child) {
+            put(child.count);
+            write(child.buf, 0, child.count);
+        }
+
+        <T> T parse(Parser<T> parser) {
+            try {
+                return parser.parseFrom(buf, 0, count);
+            } catch (InvalidProtocolBufferException ex) {
+                throw new Rejection(MALFORMED);
+            }
         }
     }
 
@@ -229,7 +249,7 @@ final class Preflight {
 
     <T> T nested(String type, byte[] bytes, int depth, Parser<T> parser) {
         if (type.equals("CollectionEnvelope")) require(bytes.length <= limits.envelope, LIMIT);
-        return parse(scan(type, new Cursor(bytes, 0, bytes.length), depth), parser);
+        return scan(type, new Cursor(bytes, 0, bytes.length), depth).parse(parser);
     }
 
     private void step() {
@@ -237,7 +257,7 @@ final class Preflight {
     }
 
     // Rebuild recognized fields only. Never reserialize these bytes for identity or replay checks.
-    private byte[] scan(String type, Cursor c, int depth) {
+    private Buffer scan(String type, Cursor c, int depth) {
         decoded += c.end - c.pos;
         require(depth <= limits.depth && decoded <= limits.decoded, LIMIT);
         if (type.equals("ObservationRef")) require(++refs <= limits.refs, LIMIT);
@@ -246,8 +266,8 @@ final class Preflight {
         if (seen == null || seen.length < schema.length) counts[depth] = seen = new int[schema.length];
         else Arrays.fill(seen, 0, schema.length, 0);
         // Nested calls use a different level. Reuse siblings only within this frame.
-        ByteArrayOutputStream out = buffers[depth];
-        if (out == null) buffers[depth] = out = new ByteArrayOutputStream();
+        Buffer out = buffers[depth];
+        if (out == null) buffers[depth] = out = new Buffer();
         else out.reset();
         while (c.pos < c.end) {
             step();
@@ -263,8 +283,7 @@ final class Preflight {
                 continue;
             }
             int count = seen[number];
-            boolean message = types.containsKey(f.type);
-            if (!message && !f.type.equals("bytes")) {
+            if (f.scalar) {
                 boolean packed = f.repeated && wire == 2;
                 require(packed || wire == 0, MALFORMED);
                 Cursor values = packed ? c.slice(c.varint()) : c;
@@ -274,8 +293,8 @@ final class Preflight {
                     require(++count <= f.count, MALFORMED);
                     long value = values.varint();
                     f.check(value);
-                    put(out, number << 3);
-                    put(out, value);
+                    out.put(number << 3);
+                    out.put(value);
                 } while (packed && values.pos < values.end);
             } else {
                 require(wire == 2 && ++count <= f.count, MALFORMED);
@@ -288,11 +307,13 @@ final class Preflight {
                     f.check(size);
                     if (f.name.equals("payload")) require(size <= limits.payload, MALFORMED);
                     if (f.name.equals("envelope")) require(size <= limits.envelope, LIMIT);
-                    byte[] child = message ? scan(f.type, part, depth + 1) : null;
-                    put(out, tag);
-                    put(out, message ? child.length : size);
-                    if (message) out.write(child, 0, child.length);
-                    else out.write(part.bytes, part.pos, size);
+                    out.put(tag);
+                    if (f.message) {
+                        out.append(scan(f.type, part, depth + 1));
+                    } else {
+                        out.put(size);
+                        out.write(part.bytes, part.pos, size);
+                    }
                 }
             }
             seen[number] = count;
@@ -300,7 +321,7 @@ final class Preflight {
         for (Field f : schema) {
             require(f == null || !f.required || seen[f.number] != 0, MALFORMED);
         }
-        return out.toByteArray();
+        return out;
     }
 
     // Resolve ownership without decoding values. Ambiguous ownership rejects the entire frame.
@@ -328,7 +349,7 @@ final class Preflight {
             T value = null;
             try {
                 require(block.end - block.pos <= limits.block, MALFORMED);
-                value = parse(scan("ObservationBlock", block, depth), parser);
+                value = scan("ObservationBlock", block, depth).parse(parser);
             } catch (Rejection ex) {
                 if (ex.reason == LIMIT) throw ex;
             }

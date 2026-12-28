@@ -19,10 +19,17 @@ public final class AndroidQuickV1 {
 
     /** Default grant order shared by the offline client and the Java profile. */
     public static final List<PlanItem> ITEMS = Collections.unmodifiableList(Arrays.asList(
-        item(11, PATH, true), item(12, TARGET, true), item(13, PAIR, true), item(14, BOOT, true)));
+        buildItem(11, PATH, true), buildItem(12, TARGET, true),
+        buildItem(13, PAIR, true), buildItem(14, BOOT, true)));
 
     public static PlanItem item(int id, int cap, boolean required) {
         require(cap >= PATH && cap <= BOOT && id > 0, PLAN);
+        PlanItem standard = ITEMS.get(cap - PATH);
+        if (required && standard.getItemId() == id) return standard;
+        return buildItem(id, cap, required);
+    }
+
+    private static PlanItem buildItem(int id, int cap, boolean required) {
         int schema = cap == PATH ? 1 : 2;
         return PlanItem.newBuilder().setItemId(id).setCollectorId(schema).setCapabilityId(cap)
             .setImplementationVersion(1).setSchemaId(schema).setSchemaVersion(1).setRequired(required)

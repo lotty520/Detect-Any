@@ -9,7 +9,7 @@ from legacy_scan_timing import PACKAGE, RUNNER, LIMIT_US, over_budget
 
 METRICS = ("total_us", "scan_us", "encode_us", "admit_us", "strategy_us", "output_us",
            "request_B", "allocated_B", "timeouts", "guard_us", "queue_us", "execution_us",
-           "prepare_us", "hwm_KiB", "threads", "objects", "incomplete", "limited")
+           "prepare_us", "hwm_KiB", "threads", "objects", "incomplete_flag", "limited_flag")
 
 
 def sample(serial, tier, load, enabled):
@@ -63,7 +63,17 @@ def stages(data, delta):
             yield summary(values).replace(" ", "/")
 
 
-def run(serial):
+def resource_counts(diff):
+    """M0 single-scan limits. A full request bounds the enclosed envelope from above."""
+    for name, limit in (("encode_us", 500), ("allocated_B", 128 * 1024),
+                        ("objects", 512), ("request_B", 16 * 1024)):
+        index = METRICS.index(name)
+        values = [row[index] for row in diff]
+        yield sum(v is not None and v > limit for v in values)
+        yield values.count(None)
+
+
+def run(serial, resources=False):
     groups = defaultdict(list)
     for n in range(3):
         for load in (("idle", "busy") if n % 2 == 0 else ("busy", "idle")):
@@ -75,12 +85,15 @@ def run(serial):
                     groups[tier, load, "cold", mode].extend(scans[:1])
                     groups[tier, load, "warm", mode].extend(scans[1:])
                 print("completed", n+1, tier, load, flush=True)
+    counts_by_group = []
     print("tier load phase mode n over timeout incomplete limited", *METRICS)
     for (tier, load, phase, mode), rows in sorted(groups.items()):
         if mode != "0":
             continue
         other = groups[tier, load, phase, "1"]
         diff = compare(rows, other, phase == "warm")
+        if resources and tier == "L1" and phase in ("cold", "warm"):
+            counts_by_group.append((load, phase, len(diff), *resource_counts(diff)))
         for label, data in (("off", rows), ("on", other), ("delta", diff)):
             counts = phase in ("cold", "warm") and label != "delta"
             print(tier, load, phase, label, len(data),
@@ -89,9 +102,16 @@ def run(serial):
                   sum(x[16] for x in data) if counts else "-",
                   sum(x[17] for x in data) if counts else "-",
                   *stages(data, label == "delta"))
+    if resources:
+        print("load phase pairs encode_over encode_na bytes_over bytes_na",
+              "objects_over objects_na request_over request_na")
+        for row in counts_by_group:
+            print(*row)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial")
-    run(parser.parse_args().serial)
+    parser.add_argument("--resources", action="store_true", help="Append L1 paired resource counts")
+    args = parser.parse_args()
+    run(args.serial, args.resources)

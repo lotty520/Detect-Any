@@ -19,8 +19,12 @@ internal class InstrumentReader(
 
     // The pinned table is ASCII. Preserve the original Unicode comparison on other input.
     private fun mask(line: String): Int {
-        val ascii = line.all { it.code < 128 }
-        val text = if (ascii) line.lowercase(java.util.Locale.ROOT) else line
+        var upper = false
+        val ascii = line.all {
+            if (it in 'A'..'Z') upper = true
+            it.code < 128
+        }
+        val text = if (ascii && upper) line.lowercase(java.util.Locale.ROOT) else line
         val keys = if (ascii) folded else targets.mappings
         var result = 0
         for (i in keys.indices) {

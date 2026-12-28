@@ -289,7 +289,7 @@ message FullProperties {
   optional bool debug = 6;
   optional bool test_keys = 7;
   repeated uint32 areas = 8; // dense group * 4 + unreadable / empty bits
-  optional bool areas_available = 9; // required in online sample v2 only, false forbids area rows
+  optional bool areas_available = 9; // required in sample v2 only, false forbids area rows
 }
 
 // In-memory Android L2 plan only. The authorized item selects the closed sample schema.

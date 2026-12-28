@@ -1,5 +1,6 @@
 package com.detectany.collector;
 
+import com.detectany.protocol.v1.ObservationBlock;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -9,9 +10,10 @@ public final class BoundedRunner implements AutoCloseable {
     public enum State { READY, FAILED, DEPENDENCY, BUSY, TIMEOUT, CANCELLED }
     public static final class Result {
         public final State state;
-        private final byte[] data;
-        private Result(State state, byte[] data) { this.state = state; this.data = data; }
-        public byte[] bytes() { return data == null ? null : data.clone(); }
+        private final Round.Value data;
+        private Result(State state, Round.Value data) { this.state = state; this.data = data; }
+        public byte[] bytes() { return data == null ? null : data.copy(); }
+        public List<ObservationBlock> blocks() { return data == null ? null : data.blocks; }
     }
     private final Semaphore waiters = new Semaphore(2);
     private final Map<Round.Lane,ThreadPoolExecutor> pools = new EnumMap<>(Round.Lane.class);
@@ -40,7 +42,7 @@ public final class BoundedRunner implements AutoCloseable {
                         done.put(id,new Result(State.DEPENDENCY,null));
                         continue;
                     }
-                    FutureTask<Result> task = new FutureTask<Result>(() -> new Result(State.READY,round.read(id))) {
+                    FutureTask<Result> task = new FutureTask<Result>(() -> new Result(State.READY,round.readValue(id))) {
                         @Override protected void done() { finished.offer(id); }
                     };
                     try {
@@ -63,11 +65,15 @@ public final class BoundedRunner implements AutoCloseable {
                 }
             }
             State end = closed.get() ? State.CANCELLED : entered ? State.TIMEOUT : State.BUSY;
-            for (Integer id : round.slots.keySet()) done.putIfAbsent(id,new Result(end,null));
+            if (done.size() < round.slots.size()) {
+                for (Integer id : round.slots.keySet()) done.putIfAbsent(id,new Result(end,null));
+            }
             return Collections.unmodifiableMap(done);
         } finally {
-            for (FutureTask<Result> task : running.values()) task.cancel(true);
-            for (ThreadPoolExecutor pool : pools.values()) pool.purge();
+            if (!running.isEmpty()) {
+                for (FutureTask<Result> task : running.values()) task.cancel(true);
+                for (ThreadPoolExecutor pool : pools.values()) pool.purge();
+            }
             if (entered) waiters.release();
             round.close();
         }

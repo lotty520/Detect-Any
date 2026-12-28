@@ -45,13 +45,73 @@ public class PreflightTest {
         return bytes.toByteArray();
     }
 
-    private Map<Integer, Wire.Block> submit(byte[]... blocks) throws Exception {
+    private EvaluationRequest frame(byte[]... blocks) throws Exception {
         byte[] env = CollectionEnvelope.newBuilder().setMajor(1).setMinor(0).setScanId(id)
             .setPlan(plan).setPlatform(platform).build().toByteArray();
         for (byte[] block : blocks) env = concat(env, field(6, block));
-        return Wire.submission(EvaluationRequest.newBuilder().setMajor(1).setMinor(0).setRequestId(id)
+        return EvaluationRequest.newBuilder().setMajor(1).setMinor(0).setRequestId(id)
             .setSessionId(id).setChallenge(grant.getChallenge()).setEnvelope(ByteString.copyFrom(env))
-            .build().toByteArray(), false, Limits.PILOT, id, platform, grant);
+            .build();
+    }
+
+    private Map<Integer, Wire.Block> submit(byte[]... blocks) throws Exception {
+        return Wire.submission(frame(blocks).toByteArray(), false, Limits.PILOT, id, platform, grant);
+    }
+
+    @Test public void shorterSiblingsAndRepeatedParsesCannotRetainEarlierBytes() throws Exception {
+        PropertyRow shortRow = PropertyRow.newBuilder().setObservationId(1).setTargetId(1)
+            .setSource(Source.DIRECT).setState(Reading.PRESENT).setSamplePhase(Phase.INITIAL).build();
+        ObservationRef ref = ObservationRef.newBuilder().setScanId(id).setItemId(11).setObservationId(1).build();
+        PropertyRow longRow = shortRow.toBuilder().setTargetId(Integer.MAX_VALUE)
+            .addRelationRefs(ref).addRelationRefs(ref).build();
+        byte[] extended = concat(longRow.toByteArray(), field(1000, new byte[70]));
+        byte[] mixed = concat(field(1, extended), field(1, shortRow.toByteArray()));
+        Preflight budget = new Preflight(Limits.PILOT);
+        PropertyBatch parsed = budget.nested("PropertyBatch", mixed, 4, PropertyBatch.parser());
+        PropertyBatch small = PropertyBatch.newBuilder().addRows(shortRow).build();
+        assertEquals(small, budget.nested("PropertyBatch", small.toByteArray(), 4, PropertyBatch.parser()));
+        assertEquals(Arrays.asList(longRow, shortRow), parsed.getRowsList());
+        assertEquals(MALFORMED, assertThrows(Contract.Rejection.class, () ->
+            budget.nested("PropertyBatch", field(1, shortRow.toBuilder().clearSource().build().toByteArray()),
+                4, PropertyBatch.parser())).reason);
+    }
+
+    @Test public void packedValuesExpandAndChargeTheSharedFieldBudget() throws Exception {
+        byte[] packed = new byte[]{8, 1, 18, 4, 1, 2, (byte) 128, 1};
+        Limits limits = new Limits(128, 64, 32, 16, 2, 5, 256, 0, 0, 0);
+        Preflight budget = new Preflight(limits);
+        VerificationSummary parsed = budget.nested("VerificationSummary", packed, 1, VerificationSummary.parser());
+        assertEquals(Arrays.asList(1, 2, 128), parsed.getScopesList());
+        assertEquals(LIMIT, assertThrows(Contract.Rejection.class, () ->
+            budget.nested("VerificationSummary", packed, 1, VerificationSummary.parser())).reason);
+        assertEquals(parsed, new Preflight(limits).nested("VerificationSummary", packed, 1,
+            VerificationSummary.parser()));
+    }
+
+    @Test public void originalEnvelopeIsImmutableEvenWhenAnItemIsIsolated() throws Exception {
+        byte[] good = failed(2).toByteArray();
+        EvaluationRequest request = frame(failed(1).toBuilder().clearReason().build().toByteArray(), good);
+        ByteString original = request.getEnvelope().concat(ByteString.copyFrom(field(1000, new byte[]{1})));
+        byte[] bytes = request.toBuilder().setEnvelope(original).build().toByteArray();
+        Wire.Submission result = Wire.submissionWithEnvelope(bytes, false, Limits.PILOT, id, platform, grant);
+        Arrays.fill(bytes, (byte) 0);
+        assertEquals(original, result.envelope);
+        assertTrue(result.blocks.containsKey(1));
+        assertNull(result.blocks.get(1));
+        assertEquals(failed(2), result.blocks.get(2).header);
+        assertThrows(UnsupportedOperationException.class, result.blocks::clear);
+    }
+
+    @Test public void bothSubmissionViewsEnforceTheSameAdmission() throws Exception {
+        byte[] bytes = frame(failed(1).toByteArray()).toByteArray();
+        for (byte[] input : new byte[][]{bytes, concat(bytes, field(3, id.toByteArray())),
+                new byte[Limits.PILOT.frame + 1]}) {
+            Contract.Error expected = input == bytes ? BINDING : input.length > Limits.PILOT.frame ? LIMIT : MALFORMED;
+            assertEquals(expected, assertThrows(Contract.Rejection.class, () ->
+                Wire.submission(input, false, Limits.PILOT, ByteString.EMPTY, platform, grant)).reason);
+            assertEquals(expected, assertThrows(Contract.Rejection.class, () ->
+                Wire.submissionWithEnvelope(input, false, Limits.PILOT, ByteString.EMPTY, platform, grant)).reason);
+        }
     }
 
     @Test public void duplicateIdentityPrecedesNormalParsing() throws Exception {

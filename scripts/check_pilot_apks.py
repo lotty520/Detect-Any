@@ -66,6 +66,9 @@ host_only = (b"Lcom/detectany/schema/", b"Lcom/detectany/session/", b"Lcom/detec
              b"Lcom/detectany/http/", b"Lcom/detectany/transport/")
 route = b"Lcom/detectany/app/OfflineCollection;"
 route_test = b"Lcom/detectany/app/AppSdkRouteTest;"
+sdk_timer = b"Lcom/detectany/app/SdkTiming;"
+stage_timer = b"Lcom/detectany/app/QuickStages;"
+cpu_timer = b"Lcom/detectany/collector/QuickCpu;"
 if sys.argv[1:] == ["--app-sdk"]:
     permissions = subprocess.check_output([tools / "aapt", "dump", "permissions", app], text=True)
     expected = {"android.permission.DETECT_SCREEN_RECORDING", "android.permission.INTERNET",
@@ -80,22 +83,27 @@ if sys.argv[1:] == ["--app-sdk"]:
                 require(marker not in data, "Service or comparison code in SDK app build")
             require("assets/risk-apps.json" not in apk.namelist(), "Private list in SDK app build")
             require((route_test in data) == (path == test), "Wrong route test configuration")
+            require((sdk_timer in data) == (path == test) and stage_timer not in data, "Wrong SDK timing host")
+            require(cpu_timer not in data and (b"sdkCpuUs" in data) == (path == test), "Wrong SDK CPU host")
             # The foreground test calls the installed SDK. References are expected, definitions are not.
             if path == test:
                 descriptors = subprocess.check_output([tools / "dexdump", path])
                 classes = {line.split(b"'")[1] for line in descriptors.splitlines()
                            if line.strip().startswith(b"Class descriptor") and b"'" in line}
                 require(b"Lcom/detectany/app/AppSdkCoverageTest;" in classes, "Missing foreground coverage test")
+                require(b"Lcom/detectany/app/SdkTimingDeviceTest;" in classes, "Missing SDK timing test")
                 require(not any(c.startswith((b"Lcom/detectany/sdk/", b"Lcom/detectany/collector/"))
                                 for c in classes), "SDK implementation duplicated in instrumentation APK")
                 require(b"Lcom/detectany/sdk/FullCollectorSdk;" in data, "Missing SDK coverage reference")
+                require(b"Lcom/detectany/sdk/QuickCollectorSdk;" in data, "Missing quick SDK timing reference")
             # The device test references both plans to verify the block counts.
             for plan in (b"AndroidQuickV1", b"AndroidFullV1"):
                 require(b"Lcom/detectany/protocol/" + plan + b";" in data, f"Missing plan in {path.name}")
             for marker in (route, b"Lcom/detectany/sdk/QuickCollectorSdk;", b"Lcom/detectany/sdk/FullCollectorSdk;",
                            b"Lcom/detectany/sdk/internal/DeviceCollector;",
                            b"Lcom/detectany/sdk/AndroidFullReaders;", b"Lcom/detectany/collector/FullRequest;"):
-                if path == test and marker == b"Lcom/detectany/sdk/FullCollectorSdk;":
+                if path == test and marker in (b"Lcom/detectany/sdk/FullCollectorSdk;",
+                                               b"Lcom/detectany/sdk/QuickCollectorSdk;"):
                     continue  # Verified as a reference only above.
                 require((marker in data) == (path == app), f"Wrong SDK dependency in {path.name}: {marker!r}")
             if path == app:
@@ -109,7 +117,8 @@ if sys.argv[1:] == ["--off"]:
             for name in apk.namelist():
                 if name.endswith((".dex", ".so")):
                     data = apk.read(name)
-                    for marker in host_only + (route, route_test, b"ObservedProperty", b"ObservedSmaps", b"Lcom/detectany/engine/",
+                    for marker in host_only + (route, route_test, sdk_timer, stage_timer, cpu_timer, b"sdkCpuUs",
+                                               b"ObservedProperty", b"ObservedSmaps", b"Lcom/detectany/engine/",
                                                b"Lcom/detectany/collector/", b"Lcom/detectany/protocol/",
                                                b"Lcom/detectany/sdk/", b"PilotQuickDeviceTest"):
                         require(marker not in data, f"Pilot code left in {path.name}: {marker!r}")
@@ -155,6 +164,8 @@ for path in paths:
         data = b"".join(apk.read(n) for n in apk.namelist() if n.endswith(".dex"))
         require(all(marker not in data for marker in host_only + (route, route_test, b"Lcom/detectany/demo/", b"Lcom/detectany/fixture/")),
                 "Host or synthetic fixture in APK")
+        require((stage_timer in data) == (path == test) and sdk_timer not in data, "Wrong diagnostic host")
+        require((cpu_timer in data) == (path == test) and b"sdkCpuUs" not in data, "Wrong CPU diagnostic host")
         if path == app:
             require(b"Lcom/detectany/sdk/" not in data, "SDK in white-box main APK")
         for marker in (b"Lcom/detectany/engine/QuickStrategy;", b"Lcom/detectany/engine/SummaryFormatter;",

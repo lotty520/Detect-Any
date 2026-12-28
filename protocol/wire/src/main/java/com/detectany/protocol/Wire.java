@@ -58,12 +58,12 @@ public final class Wire {
         return fullProperties(bytes, false);
     }
 
-    static FullProperties fullProperties(byte[] bytes, boolean online) {
+    static FullProperties fullProperties(byte[] bytes, boolean allowAreaCoverage) {
         FullProperties value = Preflight.platformTrial().frame("FullProperties", bytes, false, FullProperties.parser());
         if (value.getVersion() == 1) {
             require(!value.hasAreasAvailable(), MALFORMED);
         } else {
-            require(online && value.getVersion() == 2, PLAN);
+            require(allowAreaCoverage && value.getVersion() == 2, PLAN);
             require(value.hasAreasAvailable() && (value.getAreasAvailable() || value.getAreasCount() == 0), MALFORMED);
         }
         return value;
@@ -258,8 +258,26 @@ public final class Wire {
     /** Null entries mean that all copies of the item were isolated. */
     public static Map<Integer, Block> submission(byte[] bytes, boolean compressed, Limits limits,
                                                 ByteString request, PlatformContext platform, SessionGrant authorized) {
+        return submissionWithEnvelope(bytes, compressed, limits, request, platform, authorized).blocks;
+    }
+
+    /** Original envelope bytes may contain isolated items. Only blocks supplies decoded observations. */
+    public static final class Submission {
+        public final ByteString envelope;
+        public final Map<Integer, Block> blocks;
+
+        private Submission(ByteString envelope, Map<Integer, Block> blocks) {
+            this.envelope = envelope;
+            this.blocks = Collections.unmodifiableMap(blocks);
+        }
+    }
+
+    /** Return both views of the same bounded frame without parsing the request a second time. */
+    public static Submission submissionWithEnvelope(byte[] bytes, boolean compressed, Limits limits,
+            ByteString request, PlatformContext platform, SessionGrant authorized) {
         Preflight p = new Preflight(limits);
-        Map<Integer, ObservationBlock> blocks = envelope(p, bytes, compressed, request, platform, authorized);
+        EvaluationRequest frame = p.frame("EvaluationRequest", bytes, compressed, EvaluationRequest.parser());
+        Map<Integer, ObservationBlock> blocks = envelope(p, frame, request, platform, authorized);
         Map<Integer, Block> decoded = new HashMap<>();
         for (Map.Entry<Integer, ObservationBlock> pair : blocks.entrySet()) {
             int id = pair.getKey();
@@ -283,22 +301,22 @@ public final class Wire {
                 if (ex.reason == LIMIT) throw ex;
             }
         }
-        return Collections.unmodifiableMap(decoded);
+        return new Submission(frame.getEnvelope(), decoded);
     }
 
     /** L2 admission only. Payloads are still untrusted until their individual schemas are checked. */
     public static Map<Integer, ObservationBlock> fullBlocks(byte[] bytes, ByteString request, SessionGrant grant) {
         Preflight budget = new Preflight(Limits.PILOT);
-        Map<Integer, ObservationBlock> blocks = envelope(budget, bytes, false, request, AndroidFullV1.PLATFORM, grant);
+        EvaluationRequest frame = budget.frame("EvaluationRequest", bytes, false, EvaluationRequest.parser());
+        Map<Integer, ObservationBlock> blocks = envelope(budget, frame, request, AndroidFullV1.PLATFORM, grant);
         for (ObservationBlock block : blocks.values()) {
             if (block != null && block.hasPayload()) budget.reserveFullPayload(block.getPayload().size());
         }
         return blocks;
     }
 
-    private static Map<Integer, ObservationBlock> envelope(Preflight p, byte[] bytes, boolean compressed,
+    private static Map<Integer, ObservationBlock> envelope(Preflight p, EvaluationRequest r,
             ByteString request, PlatformContext platform, SessionGrant authorized) {
-        EvaluationRequest r = p.frame("EvaluationRequest", bytes, compressed, EvaluationRequest.parser());
         version(r.getMajor(), r.getMinor());
         require(r.getRequestId().equals(request) && r.getSessionId().equals(authorized.getSessionId())
             && r.getChallenge().equals(authorized.getChallenge()), BINDING);

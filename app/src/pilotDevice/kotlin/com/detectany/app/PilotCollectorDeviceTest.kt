@@ -7,6 +7,7 @@ import android.os.Debug
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.detectany.collector.BoundedRunner
+import com.detectany.collector.quickCpuSample
 import com.detectany.data.signature.*
 import com.detectany.engine.AcceptedFacts
 import com.detectany.engine.Ingress
@@ -21,6 +22,47 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class PilotCollectorDeviceTest {
+    @Test fun quickCpuBreakdown() {
+        val args = InstrumentationRegistry.getArguments()
+        org.junit.Assume.assumeTrue(args.getString("perfCpu") == "true")
+        val load = args.getString("perfLoad")
+        val index = args.getString("perfIndex")!!.toInt()
+        require(load in listOf("idle", "busy") && index in 0..9)
+        val inst = InstrumentationRegistry.getInstrumentation()
+        check("risk-apps.json" !in checkNotNull(inst.targetContext.assets.list("")))
+        check(BuildConfig.DA_SIGNATURE_PUBKEY_B64.isEmpty() && BuildConfig.DA_SIGNATURE_UPDATE_URL.isEmpty())
+        val local = checkNotNull(QuickPlan.bind(BundledSignatureDb.db, LocalAppLists.EMPTY)).targets
+        val ready = CountDownLatch(1)
+        val worker = if (load == "busy") thread {
+            val start = System.nanoTime()
+            ready.countDown()
+            while (!Thread.currentThread().isInterrupted && System.nanoTime() - start < 30_000_000_000L) Unit
+        } else null
+        try {
+            if (worker != null) check(ready.await(2, TimeUnit.SECONDS))
+            val rows = BoundedRunner().use { runner ->
+                List(11) { n -> "$n," + quickCpuSample(local, runner, Debug::threadCpuTimeNanos) }
+            }
+            val valid = worker == null || worker.isAlive
+            inst.sendStatus(0, Bundle().apply {
+                putString("quickCpuUs", "$load $index $valid ${rows.joinToString(" ")}")
+            })
+        } finally {
+            worker?.interrupt()
+            worker?.join(1000)
+        }
+    }
+
+    @Test fun quickStageBreakdown() {
+        val local = checkNotNull(QuickPlan.bind(BundledSignatureDb.db, LocalAppLists.EMPTY)).targets
+        BoundedRunner().use { runner ->
+            val samples = List(11) { measureQuickStages(local, runner) }
+            InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+                putString("quickStagesUs", samples.joinToString(" "))
+            })
+        }
+    }
+
     /** D7 diagnostic. Only the client work from a provisioned target table to request bytes. */
     @Test fun measureClient() {
         val load = InstrumentationRegistry.getArguments().getString("clientLoad")

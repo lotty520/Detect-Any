@@ -149,8 +149,8 @@ object AndroidFullReaders {
             "c78811ab7b64fa2443e556078e1a50e33a41eda62ac13d89dce97d5b1c69c67f")
         val readers = mutableMapOf(
             Slot.PATHS to Reader { paths(files) },
-            Slot.PROPERTIES to Reader {
-                properties(keys, prefixes, online, SystemPropertiesBridge().list(),
+            Slot.PROPERTIES to FullCollectorSdk.PropertyReader { localCoverage ->
+                properties(keys, prefixes, online || localCoverage, SystemPropertiesBridge().list(),
                     { File("/dev/__properties__").listFiles() }, PropJni::propGet)
             },
             Slot.ENDPOINTS to Reader { endpoints(sockets) },
@@ -235,22 +235,22 @@ object AndroidFullReaders {
     }
 
     internal fun properties(
-        keys: List<Predicate>, prefixes: List<String>, online: Boolean,
+        keys: List<Predicate>, prefixes: List<String>, areaCoverage: Boolean,
         values: Map<String, String>, list: () -> Array<File>?, direct: (String) -> String?,
     ): Snapshot {
         if (values.isEmpty()) throw MissingPropertyList()
-        val result = FullProperties.newBuilder().setVersion(if (online) 2 else 1)
+        val result = FullProperties.newBuilder().setVersion(if (areaCoverage) 2 else 1)
         // A directory failure must not discard independent readings or publish a partial group list.
         val rows = try {
             areaRows(propertyAreas(values, list))
         } catch (e: IOException) {
-            if (!online) throw e
+            if (!areaCoverage) throw e
             null
         } catch (e: SecurityException) {
-            if (!online) throw e
+            if (!areaCoverage) throw e
             null
         }
-        if (online) result.setAreasAvailable(rows != null)
+        if (areaCoverage) result.setAreasAvailable(rows != null)
         if (rows != null) result.addAllAreas(rows)
         for (key in keys) {
             checkpoint()

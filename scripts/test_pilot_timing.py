@@ -5,10 +5,33 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from pilot_timing import compare, parse, run, stages
+from pilot_timing import METRICS, compare, parse, resource_counts, run, stages
 
 
 class PilotTimingTests(unittest.TestCase):
+    def test_optional_resource_table_counts_only_l1_scan_pairs(self):
+        def sample(serial, tier, load, enabled):
+            duration = 501 if enabled == "1" and tier == "L1" else 0
+            return 100, [(1000, 400, duration) + (0,) * 15] * 6
+
+        buf = io.StringIO()
+        with patch("pilot_timing.sample", sample), redirect_stdout(buf):
+            run("fixture", resources=True)
+        lines = buf.getvalue().splitlines()
+        header = next(line.split() for line in lines if line.startswith("tier "))
+        self.assertEqual(len(header), len(set(header)))
+        self.assertEqual([f"{load} {phase} {n} {n} 0 0 0 0 0 0 0"
+                          for load in ("busy", "idle") for phase, n in (("cold", 3), ("warm", 15))],
+                         lines[-4:])
+
+    def test_resource_counts_keep_missing_and_exact_limits_separate(self):
+        def row(encode, size, objects, request):
+            values = dict(encode_us=encode, allocated_B=size, objects=objects, request_B=request)
+            return tuple(values.get(key, 0) for key in METRICS)
+        data = [row(500, 131072, 512, 16384), row(501, 131073, 513, 16385),
+                row(499, None, None, 100), row(502, -1, 514, 100)]
+        self.assertEqual([2, 0, 1, 1, 2, 1, 1, 0], list(resource_counts(data)))
+
     def output(self, row, count=6):
         return "INSTRUMENTATION_STATUS: paired=L1 idle 0 100" + (" " + row) * count + "\nOK (1 test)"
 

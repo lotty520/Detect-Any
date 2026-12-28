@@ -60,8 +60,12 @@ public final class AndroidFullV1 {
     }
 
     public static void authorize(int configuration, SessionGrant grant, long now) {
-        require(plan(configuration).equals(grant.getPlan()) && grant.getItemsCount() == ITEMS.size()
-            && new HashSet<>(grant.getItemsList()).containsAll(ITEMS), PLAN);
+        authorize(plan(configuration), ITEMS, grant, now);
+    }
+
+    static void authorize(PlanRef expected, List<PlanItem> items, SessionGrant grant, long now) {
+        require(expected.equals(grant.getPlan()) && grant.getItemsCount() == items.size()
+            && new HashSet<>(grant.getItemsList()).containsAll(items), PLAN);
         require(grant.getSessionId().size() == 16 && grant.getScanId().size() == 16 &&
             grant.getChallenge().size() == 32 && grant.getIssuedAtMs() > 0 &&
             now >= grant.getIssuedAtMs() && now < grant.getExpiresAtMs() &&

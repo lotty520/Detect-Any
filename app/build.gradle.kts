@@ -1,3 +1,5 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.util.zip.ZipFile
 plugins {
     alias(libs.plugins.android.application)
@@ -45,6 +47,24 @@ android {
             val marker = providers.gradleProperty("DA_RI_BUILD").orNull.orEmpty()
             require(marker.isEmpty() || marker.matches(Regex("RI[A-Z0-9]{6,14}")))
             buildConfigField("String", "RI_BUILD", "\"" + marker + "\"")
+            if (appSdk) {
+                // M4: only the offline debug route needs these frozen inputs. The signature
+                // module still validates the whole resource before packaging its jar.
+                val source = rootProject.layout.projectDirectory.file(
+                    "data/signature/src/main/resources/com/detectany/signatures/bundled.json")
+                val db = JsonSlurper().parseText(providers.fileContents(source).asText.get()) as Map<*, *>
+                check(db["version"] == 26)
+                fun rows(name: String) = (db[name] as List<*>).map { it as Map<*, *> }
+                val paths = rows("paths").takeLast(4).map { it["path"] as String }
+                val targets = rows("properties").filterNot { (it["keyPrefix"] as String).startsWith("init.svc.") }
+                val keys = targets.map { it["keyPrefix"] as String }
+                val condition = targets.mapNotNull { it["valueContains"] as String? }.single()
+                check(paths.size == 4 && keys.size == 4)
+                check((paths + keys + condition).all { s -> s.length in 1..1024 && s.all { it.code in 32..126 } })
+                buildConfigField("String", "L1_PATHS", JsonOutput.toJson(paths.joinToString("\n")))
+                buildConfigField("String", "L1_TARGETS", JsonOutput.toJson(keys.joinToString("\n")))
+                buildConfigField("String", "L1_CONDITION", JsonOutput.toJson(condition))
+            }
         }
         release {
             // Read release signing credentials from DA_KEYSTORE, DA_KEYSTORE_PASSWORD, DA_KEY_ALIAS
@@ -82,6 +102,10 @@ android {
     sourceSets.getByName("testDebug").java.srcDir("../core/runtime-identity/src/fixtures/kotlin")
     sourceSets.getByName("release").java.srcDir("src/localScan/kotlin")
     if (appSdk) {
+        for (source in listOf("testDebug", "androidTest")) {
+            sourceSets.getByName(source).java.srcDir("src/sdkTiming/kotlin")
+        }
+        sourceSets.getByName("testDebug").java.srcDir("src/sdkTimingTest/kotlin")
         sourceSets.getByName("debug").res.srcDir("src/sdkScan/res")
         sourceSets.getByName("debug").java.srcDirs("src/sdkScan/kotlin", "src/pilotTables/kotlin",
             "../data/signature/src/fixtures/kotlin")
