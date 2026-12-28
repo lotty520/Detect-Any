@@ -180,6 +180,8 @@ for path in paths:
                 "Host or synthetic fixture in APK")
         require((stage_timer in data) == (path == test) and sdk_timer not in data, "Wrong diagnostic host")
         require((cpu_timer in data) == (path == test) and b"sdkCpuUs" not in data, "Wrong CPU diagnostic host")
+        for marker in (b"Lcom/detectany/app/LocalAppCoverageTest;", b"Lcom/detectany/app/C5Baseline;"):
+            require((marker in data) == (path == test), "Wrong C5 verification host")
         if path == app:
             require(b"Lcom/detectany/sdk/" not in data, "SDK in white-box main APK")
         for marker in (b"Lcom/detectany/engine/QuickStrategy;", b"Lcom/detectany/engine/SummaryFormatter;",

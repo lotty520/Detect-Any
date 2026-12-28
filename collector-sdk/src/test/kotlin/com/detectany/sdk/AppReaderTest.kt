@@ -38,14 +38,37 @@ class AppReaderTest {
     }
 
     @Test fun absentListAndOverflow() {
-        val empty = AppReader(LocalAppTargets(1, emptyList()), { _, _ -> error("query") })
+        val empty = AppReader(LocalAppTargets(1, emptyList()), { _, _ -> error("query") },
+            { _, _, _ -> error("content") })
         assertEquals(AppState.UNCONFIGURED, Wire.appTrial(empty.read().data).state)
         val rows = List(64) { Target(listOf("test.candidate")) }
         val reader = AppReader(LocalAppTargets(2, rows), { _, _ -> null })
-        assertEquals(64, Wire.appTrial(reader.read().data).relationsCount)
+        val bytes = reader.read().data
+        assertTrue(bytes.size <= 144)
+        assertEquals(64, Wire.appTrial(bytes).relationsCount)
         assertThrows(IllegalArgumentException::class.java) { LocalAppTargets(2, rows + rows.first()) }
         assertThrows(IllegalArgumentException::class.java) { Target(listOf("/invalid")) }
         assertThrows(IllegalArgumentException::class.java) { Target(listOf("test.app"), listOf("00")) }
+    }
+
+    @Test fun unavailablePinDoesNotFallBackAndOnlyContentRowsReadFiles() {
+        val table = LocalAppTargets(7, listOf(
+            Target(listOf("test.pin"), listOf("ab".repeat(32)), listOf("marker")),
+            Target(listOf("test.name")),
+            Target(listOf("test.present"), markers = listOf("marker")),
+            Target(listOf("test.absent"), markers = listOf("marker"))))
+        val reads = mutableListOf<String>()
+        val snapshot = AppReader(table, { name, signing ->
+            assertEquals(name == "test.pin", signing)
+            AppViews.Visible(null, name)
+        }, { path, _, _ ->
+            reads.add(path)
+            if (path == "test.present") setOf("marker") else emptySet()
+        }).read()
+        assertEquals(listOf("test.present", "test.absent"), reads)
+        assertEquals(listOf(AppRelation.PIN_UNAVAILABLE, AppRelation.VISIBLE,
+            AppRelation.CONTENT_PRESENT, AppRelation.CONTENT_UNCONFIRMED),
+            Wire.appTrial(snapshot.data).relationsList)
     }
 
     @Test fun unreadableContentAndQueryDenialRemainDistinct() {

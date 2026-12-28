@@ -22,10 +22,22 @@ class LocalAppCoverageTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val args = InstrumentationRegistry.getArguments()
-        val expected = args.getString("expectedAppEvidence").orEmpty().split(',').filter(String::isNotBlank).toSet()
-        val local = if ("risk-apps.json" in requireNotNull(context.assets.list("")))
+        require(!args.containsKey("expectedAppEvidence")) { "Manual C5 expectations are disabled" }
+        val mode = args.getString("c5Mode", "empty")
+        require(mode == "empty" || mode == "positive")
+        val positive = mode == "positive"
+        val baseline = if (positive) {
+            val token = requireNotNull(args.getString("c5Token")) { "Missing C5 token" }
+            require(token.matches(Regex("[0-9a-f]{32}")))
+            val source = context.cacheDir.resolve("c5-$token")
+            check(source.isFile) { "Missing C5 baseline" }
+            try { source.readText() } finally { check(source.delete()) }
+        } else null
+        val table = if (positive) {
             context.assets.open("risk-apps.json").bufferedReader().use { LocalAppLists.parse(it.readText()) }
-        else LocalAppLists.EMPTY
+        } else LocalAppLists.EMPTY
+        var queries = 0
+        var contents = 0
 
         fun checkList(table: LocalAppLists, config: Int): Set<String> {
             val entries = table.collectorEntries(BundledSignatureDb.db).apps
@@ -33,8 +45,11 @@ class LocalAppCoverageTest {
                 LocalAppTargets.Target(it.packageNames, it.certPins, it.dexStrings)
             })
             val reader = AppReader(targets, { name, signing ->
-                check(entries.isNotEmpty())
+                queries++
                 AppViews.query(context.packageManager, name, signing)
+            }, { path, markers, budget ->
+                contents++
+                AppViews.scan(path, markers, budget)
             })
             FullCollectorSdk(config, mapOf(Slot.APPS to reader)).use { sdk ->
                 val result = sdk.collectLocal()
@@ -48,12 +63,14 @@ class LocalAppCoverageTest {
             }
         }
 
-        assertTrue(checkList(LocalAppLists.EMPTY, 1).isEmpty())
-        val observed = checkList(local, 2)
-        val hits = expected.intersect(observed).size
-        instrumentation.sendStatus(0, Bundle().apply {
-            putString("localCoverage", "matched=$hits expected=${expected.size} emptyTableChecked=true")
-        })
-        assertEquals(expected.size, hits)
+        val observed = checkList(table, if (positive) 2 else 1)
+        val status = if (positive) {
+            C5Baseline.verify(baseline, table.apps.isNotEmpty(), observed)
+            "matched=3 expected=3"
+        } else {
+            check(observed.isEmpty() && queries == 0 && contents == 0)
+            "empty queries=0 content=0"
+        }
+        instrumentation.sendStatus(2, Bundle().apply { putString("localCoverage", status) })
     }
 }

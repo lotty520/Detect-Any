@@ -7,6 +7,30 @@ import static com.detectany.engine.AppStrategy.*;
 import static org.junit.Assert.*;
 
 public class AppStrategyTest {
+    @Test public void confirmedApplicationCannotChangeRisk() {
+        Profile profile = new Profile(Collections.singletonList(target(1, Grade.A, Mode.PIN)));
+        DecisionResult baseline = null;
+        for (Relation relation : new Relation[]{Relation.NOT_OBSERVED, Relation.PIN_EQUAL}) {
+            FullStrategy strategy = new FullStrategy(new byte[16], 26, 4);
+            strategy.paths(new FullFacts.Paths(Collections.singletonList(
+                new FullFacts.Target("path.ksu", "C", "ROOT_KERNEL", "ksu", FullFacts.Kind.MODULE)),
+                Collections.singletonList(4)));
+            Result apps = evaluate(new AppFacts(profile, State.COMPLETE, Collections.singletonList(relation)));
+            assertEquals(relation == Relation.PIN_EQUAL ? 1 : 0, apps.listEvidence.size());
+            strategy.apps(apps);
+            DecisionResult result = strategy.finish();
+            assertNotNull(result.score);
+            if (baseline == null) baseline = result;
+            else {
+                assertEquals(baseline.score, result.score);
+                assertEquals(baseline.conclusive, result.conclusive);
+                assertEquals(baseline.rating, result.rating);
+                assertEquals(baseline.riskCodes, result.riskCodes);
+                assertEquals(baseline.evidence.size(), result.evidence.size());
+            }
+        }
+    }
+
     private static Target target(int slot, Grade grade, Mode mode) {
         return new Target("app." + slot, "HOOK", "fixture", grade, mode);
     }

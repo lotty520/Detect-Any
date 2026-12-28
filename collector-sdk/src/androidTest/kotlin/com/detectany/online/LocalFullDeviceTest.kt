@@ -3,8 +3,9 @@ package com.detectany.online
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Debug
+import com.detectany.core.nativeplatform.views.AppViews
 import androidx.test.platform.app.InstrumentationRegistry
-import com.detectany.fixtures.*
 import com.detectany.protocol.AndroidOnlineV2
 import com.detectany.protocol.CollectionDecoder
 import com.detectany.protocol.FullAvailability
@@ -13,46 +14,57 @@ import com.detectany.protocol.platformtrial.*
 import com.detectany.protocol.runtimetrial.InstrumentSample
 import com.detectany.protocol.runtimetrial.Transport
 import com.detectany.protocol.v1.ExecutionStatus
-import com.detectany.sdk.AndroidFullReaders
 import com.google.protobuf.ByteString
-import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 /** Two fresh rounds with real readers in a test-only APK that has no network permission. */
 class LocalFullDeviceTest {
+    // ART records the executed methods across collector threads. Keep the trace in private
+    // cache, inspect only method names and discard it before reporting any result.
+    private fun methods(block: () -> Unit): Set<String> {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val file = java.io.File.createTempFile("audit", ".trace", cache)
+        try {
+            Debug.startMethodTracing(file.absolutePath, 32 * 1024 * 1024)
+            try { block() } finally { Debug.stopMethodTracing() }
+            val lines = file.bufferedReader().useLines { lines -> lines.takeWhile { it != "*end" }.toList() }
+            check("data-file-overflow=false" in lines && "*methods" in lines) { "Incomplete method audit" }
+            return lines.dropWhile { it != "*methods" }.drop(1).map { line ->
+                val fields = line.split('\t')
+                fields[1].replace('/', '.').removePrefix("L").removeSuffix(";") + "." + fields[2]
+            }.toSet()
+        } finally {
+            check(file.delete())
+        }
+    }
+
     @Test fun localOnly() {
         val harness = InstrumentationRegistry.getInstrumentation()
         val app = harness.targetContext
         assertEquals(35, app.applicationInfo.targetSdkVersion)
         assertEquals(PackageManager.PERMISSION_DENIED, app.checkSelfPermission(Manifest.permission.INTERNET))
-        val db = JSONObject(harness.context.assets.open("bundled.json").bufferedReader().use { it.readText() })
-        assertEquals(26, db.getInt("version"))
-        fun rows(name: String) = db.getJSONArray(name).let { a -> List(a.length()) { a.getJSONObject(it) } }
-        val paths = rows("paths").map { it.getString("path") }.toMutableList()
-        val sockets = rows("sockets").map { it.getString("name") }
-        val properties = rows("properties").map {
-            AndroidFullReaders.Predicate(it.getString("keyPrefix"), if (it.has("valueContains")) it.getString("valueContains") else null)
+        if (InstrumentationRegistry.getArguments().getString("c5Audit") == "true") {
+            val forbidden = setOf("com.detectany.core.nativeplatform.views.AppViews.query",
+                "com.detectany.core.nativeplatform.views.AppViews.scan")
+            // Positive control uses only our own APK. All C5 signing requests go through query.
+            val control = methods {
+                checkNotNull(AppViews.query(app.packageManager, app.packageName, true))
+                AppViews.scan(app.applicationInfo.sourceDir, emptyList())
+            }
+            check(control.containsAll(forbidden)) { "C5 control not observed" }
+            val online = methods {
+                publicFullReader(app, LocalCoverage()).use { reader ->
+                    val frame = reader.collect(System.nanoTime(), 15_000_000_000L)
+                    check(CollectionDecoder.onlineFull(frame).envelope.blocksCount == 12)
+                }
+            }
+            check(online.any { it.startsWith("com.detectany.sdk.AndroidFullReaders.onlineSources") })
+            check(online.none { it in forbidden || it.startsWith("com.detectany.sdk.internal.AppReader.") })
+            harness.sendStatus(2, Bundle().apply { putString("stream", "C5 query=0 signing=0 content=0\n") })
         }
-        val targets = publicReaderTable(db.getJSONObject("mountPair").getString("source"),
-            rows("paths").single { it.getString("id") == "path.debug_ramdisk.magisk" }.getString("framework"),
-            rows("filesystems").single().getString("fsName"), rows("deviceBaselines").associate { row ->
-                val devices = row.getJSONObject("stDev")
-                row.getString("model") to listOf("/dev", "/proc", "/sys").map { devices.getLong(it) }
-            })
-        val inputs = rows("supercalls")
-        require(inputs.size == 3)
-        fun input(family: String) = inputs.single { it.getString("family") == family }
-        fun JSONObject.number(field: String) = getString(field).toLong(16)
-        val first = input("ksu_reboot")
-        val second = input("apatch_supercall")
-        val behavior = publicBehaviorTable(first.number("magic1Hex"), first.number("magic2Hex"),
-            second.number("helloCmdHex"), second.number("helloMagicHex"),
-            input("ksu_prctl").number("magic1Hex"), second.getString("superkey"))
-        val screen = publicScreenSession(AndroidOnlineV2.VERSION.configVersion)
         val trace = LocalCoverage()
-        androidFull(app, paths, sockets, properties, targets, behavior, publicInstrumentTable(),
-            publicVirtualTable(), screen, trace).use { reader ->
+        publicFullReader(app, trace).use { reader ->
             var previous: ByteString? = null
             repeat(2) { index ->
                 val start = System.nanoTime()

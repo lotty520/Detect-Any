@@ -45,7 +45,7 @@ def check_summary(output):
         print(total[0])
 
 
-def verify(serial):
+def verify(serial, c5_audit=False):
     def adb(*args):
         return subprocess.check_output(["adb", "-s", serial, *args], text=True, timeout=120)
 
@@ -64,9 +64,14 @@ def verify(serial):
     if "Success" not in adb("install", "-t", str(APK)):
         raise RuntimeError("Installation failed")
     try:
-        out = adb("shell", "am", "instrument", "-w", "-e", "class", "com.detectany.online.LocalFullDeviceTest",
+        out = adb("shell", "am", "instrument", "-w", "-e", "c5Audit", str(c5_audit).lower(),
+                  "-e", "class", "com.detectany.online.LocalFullDeviceTest",
                   PACKAGE + "/androidx.test.runner.AndroidJUnitRunner")
+        if c5_audit and out.count("C5 query=0 signing=0 content=0") != 1:
+            raise RuntimeError("Missing C5 audit")
         check_summary(out)
+        if c5_audit:
+            print("C5 query=0 signing=0 content=0")
     finally:
         adb("uninstall", PACKAGE)
         if installed():
@@ -77,4 +82,6 @@ def verify(serial):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("serial")
-    verify(parser.parse_args().serial)
+    parser.add_argument("--c5-audit", action="store_true")
+    args = parser.parse_args()
+    verify(args.serial, args.c5_audit)
