@@ -126,7 +126,7 @@ if (providers.gradleProperty("DA_PILOT_BINARIES").orNull == "true") {
 
 // A local release repository for consumers outside this Gradle build.
 if (providers.gradleProperty("DA_ONLINE").orNull == "true") {
-    val releaseVersion = "1.0.0-online-rc1"
+    val releaseVersion = "1.0.0-online-rc3"
     val repository = layout.buildDirectory.dir("online-repository")
     val assembleOnline = tasks.register("onlineRepository") {
         dependsOn(gradle.includedBuild("protocol").task(":onlineRuntimeRepository"))

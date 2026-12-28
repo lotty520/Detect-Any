@@ -71,8 +71,10 @@ tasks.named("preBuild") { dependsOn(quickTable) }
 dependencies {
     implementation(libs.pilot.collector.runtime)
     implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
     implementation(project(":core:native-platform"))
     testImplementation(libs.junit)
+    testImplementation(project(":core:model"))
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

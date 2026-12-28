@@ -81,6 +81,16 @@ public class FullProjectionTest {
         }
     }
 
+    @Test public void onlyC5Changes() throws Exception {
+        var rows = local();
+        byte[] configured = project(rows,null,null);
+        assertNotNull(rows.remove(APPS));
+        assertArrayEquals(configured, project(rows,null,null));
+        var decoded = CollectionDecoder.onlineFull(configured);
+        assertEquals(2601,decoded.envelope.getPlan().getConfigVersion());
+        assertEquals(Set.of(1,2,3,4,6,7,8,9,10,11,12,100),decoded.samples.keySet());
+    }
+
     @Test public void preserveEachReasonThroughPolicyAndFormatting() throws Exception {
         var rows = local();
         var results = new ArrayDeque<CollectionResultV1>();

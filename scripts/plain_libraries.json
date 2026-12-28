@@ -1,0 +1,11 @@
+{
+  "admission-1.0.0-pilot.jar": "1978afed4898bbb89d3d41177766ba3c4d7ee0479674e9c64664eafbf6478efc",
+  "engine-model-1.0.0-pilot.jar": "b5818902e837624b7c191bc66252b06bd525385ffe6d276f9804845247e868a6",
+  "evaluation-service-1.0.0-pilot.jar": "132bdc7060855c2bb7f1e83cb16f2fe4a130e5f968867047e069dfcd88cd814f",
+  "formatter-engine-1.0.0-pilot.jar": "d34f16ed5718e8bd9c6980b0fdbb84ba06b5f62856a403970c00a9d7efb407da",
+  "http-service-1.0.0-pilot.jar": "cfb37df0e81d0c6728fcee0951a3980aceb61bf7e62b69c960c0355eff8a41c0",
+  "protobuf-javalite-4.33.5.jar": "ece36ddd43e05288257566417a6225fbda08b01ecdc81be1ff9627803c87b22f",
+  "session-host-1.0.0-pilot.jar": "e6b44bcc964d969481d2c0d973df16494391e64917e298b9abb84216a610e25a",
+  "strategy-engine-1.0.0-pilot.jar": "3bd040231309c6f3999ae8e039e030ac7f6b4fa39f556eaa47c800b35d43155f",
+  "wire-1.0.0-pilot.jar": "896d1c99e47e14b46f41591619531486df7dc9e036e75c697dad36483ee3473c"
+}

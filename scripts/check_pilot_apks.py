@@ -32,12 +32,25 @@ sdk = Path(os.environ.get("ANDROID_HOME") or os.environ["ANDROID_SDK_ROOT"])
 tools = max((p for p in (sdk / "build-tools").iterdir() if p.name[0].isdigit()),
             key=lambda p: int(p.name.split(".")[0]))
 if sys.argv[1:] == ["--online"]:
+    import c5_artifacts
+    import re
+    versions = re.findall(r'"com.detectany:online-sdk:([\w.-]+)"',
+                          Path("tools/online-host/build.gradle.kts").read_text())
+    require(len(versions) == 1, "Missing or ambiguous online host version")
+    version = versions[0]
+    for module in ("online-sdk", "native-platform"):
+        root = Path("build/online-repository/com/detectany") / module / version
+        with zipfile.ZipFile(root / f"{module}-{version}.aar") as aar:
+            c5_artifacts.public(aar, aar=True)
     path = Path("tools/online-host/build/outputs/apk/release/online-host-release-unsigned.apk")
     subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", path], check=True)
     permissions = subprocess.check_output([tools / "aapt", "dump", "permissions", path], text=True)
     require([line.split("'")[1] for line in permissions.splitlines() if line.startswith("uses-permission")]
             == ["android.permission.INTERNET"], "Unexpected online permission")
+    c5_artifacts.manifest(subprocess.check_output(
+        [tools / "aapt", "dump", "xmltree", path, "AndroidManifest.xml"], text=True), compiled=True)
     with zipfile.ZipFile(path) as apk:
+        c5_artifacts.public(apk)
         libraries = {name for name in apk.namelist() if name.endswith(".so")}
         require(libraries == {f"lib/{abi}/libdetectany_native.so" for abi in ("arm64-v8a", "armeabi-v7a")},
                 "Unexpected online native dependency")
@@ -47,7 +60,8 @@ if sys.argv[1:] == ["--online"]:
             require(b"ObservedProperty_read" in data and b"ObservedProperty_fixture" not in data
                     and b"ObservedProperty_encodePaths" not in data, "Incorrect release JNI surface")
         dex = b"".join(apk.read(n) for n in apk.namelist() if n.endswith(".dex"))
-        require(b"OnlineSdk;" in dex and b"v1/collections" in dex, "Missing online entry point")
+        require(b"OnlineSdk;" in dex and b"v2/collections" in dex and b"v1/collections" not in dex,
+                "Unexpected online entry point")
         for marker in (b"collectLocal", b"QuickCollectorSdk", b"FullCollectorSdk", b"SharkTransport",
                        b"QuickStrategy", b"ScanReport", b"DetectionEngine", b"v1/evaluations", b"v1/sessions"):
             require(marker not in dex, "Unexpected offline or session entry point")

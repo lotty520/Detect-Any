@@ -5,6 +5,9 @@ import com.detectany.protocol.Contract;
 import com.detectany.protocol.FullAvailability;
 import com.detectany.protocol.v1.*;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -12,10 +15,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** One explicit, authorized collection at a time. No local decision, persistent queue or retry. */
 public final class OnlineSdk implements AutoCloseable {
     public enum Tier { L1, L2 }
+    public enum Decision { DECIDED, NO_DECISION }
+    public enum PolicyCoverage { COMPLETE, LIMITED, INCOMPLETE }
+    public enum Rating { LOW, MEDIUM, HIGH }
+    /** Stable Detect-Any categories. Presence alone does not imply a conclusive finding. */
+    public enum RiskCategory {
+        ROOT_KERNEL, ROOT_USERSPACE, HOOK, ZYGISK,
+        ATTESTATION_SPOOF, REPACKAGED, ANTI_DETECT_PRESENT, INSTRUMENTATION,
+        VIRTUAL_ENV, EMULATOR, NETWORK_MITM, AUTOMATION,
+        SPEED_HACK, GPS_SPOOF, CAMERA_SPOOF, DEVICE_SPOOF,
+        SIM_ANOMALY, SCREEN_SHARE, REMOTE_CONTROL, OVERLAY_INJECTION
+    }
     public enum Delivery { NOT_SENT, REJECTED, UNKNOWN, ACCEPTED }
     public enum Reason {
         OK, UNAUTHORIZED, CREDENTIALS, UNSUPPORTED, BUSY, CLOSED, CANCELLED, TIMEOUT,
-        UNAVAILABLE, INVALID_FRAME, REJECTED, TRANSPORT
+        UNAVAILABLE, INVALID_FRAME, REJECTED, TRANSPORT, INVALID_RESULT
     }
     public interface Authorization { boolean allowed(String purpose, Tier tier); }
     public interface Credentials { String current(String purpose, Tier tier) throws IOException; }
@@ -56,16 +70,57 @@ public final class OnlineSdk implements AutoCloseable {
         }
     }
 
+    public static final class Risk {
+        public final int score;
+        public final boolean conclusive;
+        /** Null when the server could not assign a rating. */
+        public final Rating rating;
+        /** Unique categories ordered by name, empty when no evidence matched. */
+        public final List<RiskCategory> categories;
+
+        Risk(int score, boolean conclusive, Rating rating, List<RiskCategory> categories) {
+            this.score = score;
+            this.conclusive = conclusive;
+            this.rating = rating;
+            this.categories = Collections.unmodifiableList(new ArrayList<>(categories));
+        }
+    }
+
+    /** A projection of the same decision delivered to the server-side business callback. */
+    public static final class Result {
+        public final int outputVersion = 2;
+        public final String scanId;
+        public final Tier tier;
+        public final Decision decision;
+        public final PolicyCoverage policyCoverage;
+        public final Coverage coverage;
+        /** Absent for NO_DECISION. A real zero is preserved. */
+        public final Risk risk;
+
+        Result(String scanId, Tier tier, Decision decision, PolicyCoverage policyCoverage,
+               Coverage coverage, Risk risk) {
+            this.scanId = scanId;
+            this.tier = tier;
+            this.decision = decision;
+            this.policyCoverage = policyCoverage;
+            this.coverage = coverage;
+            this.risk = risk;
+        }
+    }
+
     public static final class Receipt {
         public final Delivery delivery;
         public final Reason reason;
+        /** Present exactly when delivery is ACCEPTED. */
+        public final Result result;
         /** Absent before an admitted collection. No frame, token or per-target information. */
         public final Coverage coverage;
         public final long preflightUs, collectUs, encodeUs, prepareUs, transportUs, totalUs, callbackQueueUs;
 
-        Receipt(Delivery delivery, Reason reason, Coverage coverage, long[] times, long queuedUs) {
+        Receipt(Delivery delivery, Reason reason, Result result, Coverage coverage, long[] times, long queuedUs) {
             this.delivery = delivery;
             this.reason = reason;
+            this.result = result;
             this.coverage = coverage;
             preflightUs = times[1];
             collectUs = times[2] - times[1];
@@ -203,8 +258,19 @@ public final class OnlineSdk implements AutoCloseable {
                 }
                 OnlineTransport.Delivery result = submission.execute(totalNs - elapsed());
                 Delivery delivery = Delivery.valueOf(result.name());
-                finish(delivery, delivery == Delivery.ACCEPTED ? Reason.OK :
-                    delivery == Delivery.REJECTED ? Reason.REJECTED : Reason.TRANSPORT);
+                if (delivery == Delivery.ACCEPTED) {
+                    Result summary;
+                    try {
+                        summary = SummaryDecoder.decode(submission.summary(),
+                            verified.envelope.getScanId().toByteArray(), tier, coverage);
+                    } catch (IllegalArgumentException invalid) {
+                        finish(Delivery.UNKNOWN, Reason.INVALID_RESULT, null);
+                        return;
+                    }
+                    finish(delivery, Reason.OK, summary);
+                } else {
+                    finish(delivery, delivery == Delivery.REJECTED ? Reason.REJECTED : Reason.TRANSPORT, null);
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 stop(Reason.CANCELLED);
@@ -218,9 +284,9 @@ public final class OnlineSdk implements AutoCloseable {
         }
 
         @Override public void cancel() { stop(Reason.CANCELLED); }
-        void stop(Reason reason) { finish(null, reason); }
+        void stop(Reason reason) { finish(null, reason, null); }
 
-        void finish(Delivery delivery, Reason reason) {
+        void finish(Delivery delivery, Reason reason, Result result) {
             Callback target;
             long end;
             synchronized (lock) {
@@ -244,13 +310,13 @@ public final class OnlineSdk implements AutoCloseable {
                 task = alarm = null;
                 if (current == this) current = null;
             }
-            dispatch(target, delivery, reason, end);
+            dispatch(target, delivery, reason, delivery == Delivery.ACCEPTED ? result : null, end);
         }
 
-        private void dispatch(Callback target, Delivery delivery, Reason reason, long end) {
+        private void dispatch(Callback target, Delivery delivery, Reason reason, Result result, long end) {
             AtomicBoolean once = new AtomicBoolean();
             Runnable notify = () -> {
-                if (once.compareAndSet(false, true)) target.completed(new Receipt(delivery, reason,
+                if (once.compareAndSet(false, true)) target.completed(new Receipt(delivery, reason, result,
                     coverage, times, (elapsed() - end) / 1000));
             };
             try { callbacks.execute(notify); }

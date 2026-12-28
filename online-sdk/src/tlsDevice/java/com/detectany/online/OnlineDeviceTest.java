@@ -40,6 +40,13 @@ public final class OnlineDeviceTest {
             var result = receipts.poll(7,TimeUnit.SECONDS);
             assertNotNull(result);
             assertEquals(result.reason.name(), OnlineSdk.Delivery.ACCEPTED,result.delivery);
+            assertEquals(OnlineSdk.Decision.DECIDED, result.result.decision);
+            assertEquals(14, result.result.risk.score);
+            assertEquals(2, result.result.outputVersion);
+            assertEquals(java.util.Collections.singletonList(OnlineSdk.RiskCategory.INSTRUMENTATION),
+                result.result.risk.categories);
+            assertNull(result.result.risk.rating);
+            assertEquals(OnlineSdk.PolicyCoverage.INCOMPLETE, result.result.policyCoverage);
             assertEquals(3,result.coverage.complete);
             assertEquals(1,result.coverage.unconfigured);
             assertEquals(result.totalUs,result.preflightUs + result.collectUs + result.encodeUs
@@ -60,7 +67,9 @@ public final class OnlineDeviceTest {
         assertEquals(401,wrongScope.httpStatus());
         var call = transport.new Submission(new String(full,StandardCharsets.US_ASCII),bytes);
         assertEquals(OnlineTransport.Delivery.ACCEPTED,call.execute(TimeUnit.SECONDS.toNanos(5)));
-        assertEquals(204,call.httpStatus());
+        assertEquals(200,call.httpStatus());
+        assertFalse(call.summary().contains("riskCodes"));
+        assertTrue(call.summary().contains("\"categories\":[]"));
         assertTrue(receipts.isEmpty());
     }
 }

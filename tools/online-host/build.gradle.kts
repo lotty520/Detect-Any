@@ -19,6 +19,6 @@ android {
 }
 
 dependencies {
-    implementation("com.detectany:online-sdk:1.0.0-online-rc1")
+    implementation("com.detectany:online-sdk:1.0.0-online-rc3")
     testImplementation("junit:junit:4.13.2")
 }

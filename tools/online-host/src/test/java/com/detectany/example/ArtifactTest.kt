@@ -13,7 +13,12 @@ class ArtifactTest {
             { _,_ -> error("No credential access") },Runnable::run)
         client.use {
             val handle = JavaHost.submit(client,results::add)
-            assertEquals(OnlineSdk.Reason.UNAUTHORIZED, results.poll(3,TimeUnit.SECONDS).reason)
+            val denied = results.poll(3,TimeUnit.SECONDS)
+            assertEquals(OnlineSdk.Reason.UNAUTHORIZED, denied.reason)
+            assertNull(denied.result)
+            assertEquals("NO_DECISION", OnlineSdk.Decision.NO_DECISION.name)
+            assertEquals("LOW", OnlineSdk.Rating.LOW.name)
+            assertEquals("HOOK", OnlineSdk.RiskCategory.HOOK.name)
             handle.cancel()
             submit(client) { results.add(it) }
             assertEquals(OnlineSdk.Delivery.NOT_SENT, results.poll(3,TimeUnit.SECONDS).delivery)
