@@ -6,9 +6,9 @@
 [![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84)](app/build.gradle.kts)
 [![许可证 Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-Detect-Any 是一款**无需 Root 权限的 Android 环境完整性检测工具**。它检查设备上的 Root、代码注入、虚拟化和远程控制迹象。每条证据都可以追溯到对应的检测规则和观察结果。
+Detect-Any 是一款**无需 Root 权限的 Android 开源环境完整性检测工具**。它检查设备上的 Root、代码注入、虚拟化和远程控制迹象。每条证据都可以追溯到对应的检测规则和观察结果。
 
-[**下载 APK**](https://github.com/lotty520/Detect-Any/releases/latest) · [中文文档](https://lotty520.github.io/Detect-Any/detection.zh-CN/) · [从源码构建](#从源码构建) · [反馈问题](https://github.com/lotty520/Detect-Any/issues)
+[**下载 APK**](https://github.com/lotty520/Detect-Any/releases/latest) · [中文文档](https://lotty520.github.io/Detect-Any/detection.zh-CN/) · [从源码构建](#从源码构建) · [提交真机反馈](https://github.com/lotty520/Detect-Any/issues/new?template=device-report.yml)
 
 ## 快速开始
 
@@ -17,6 +17,8 @@ Detect-Any 是一款**无需 Root 权限的 Android 环境完整性检测工具*
 1. 在发布页的 **Assets** 中下载 `.apk` 文件，确认文件的 SHA-256 校验值与发布说明一致后再安装。
 2. 打开 Detect-Any，保留默认的 **L2 全面**，点击「开始扫描」。
 3. 在「检测能力」中查看哪些检查受限。如有风险提示，点击扫描结果中的风险类型，进入「风险」页查看证据。
+
+**原厂手机没有发现风险？** 也欢迎[提交真机反馈](https://github.com/lotty520/Detect-Any/issues/new?template=device-report.yml)。只需提供机型系列、系统版本、应用和特征库版本、扫描级别、受限项和结果摘要。请勿公开截图、完整报告或设备标识。
 
 ![Detect-Any v0.7.0 的 L2 扫描界面和包含三类风险的示例报告](screenshots/social-preview.png)
 
@@ -44,7 +46,7 @@ Detect-Any 是一款**无需 Root 权限的 Android 环境完整性检测工具*
 - **先看检查是否完整。** 如果部分检查受限或扫描未完成，低于 40 分时会显示「暂不评级」。扫描未完成时请重试。
 - **结合证据解读分数。** 风险分数（0–100 分）反映证据强度，单条弱证据不足以定性。在「风险」页可按[证据等级](site/detection.zh-CN.md#证据等级与整机判定)筛选，点击单条证据可查看命中的规则和来源。
 - **仅开启 USB 调试不会加分。**「开发与调试」下的 8 项状态和已安装应用的名单匹配结果均不计分。
-- **每轮只采样一次自身跟踪状态。** R204 表示采样时本进程可见跟踪关系。R203 表示插桩迹象，仅发现本地端点无法确认 Frida 正在本应用内执行插桩。
+- **v0.7.0 之后的 `main` 分支**每轮只采样一次自身跟踪状态。 R204 表示采样时本进程可见跟踪关系。R203 表示插桩迹象，仅发现本地端点无法确认 Frida 正在本应用内执行插桩。
 
 `main` 分支在 v0.7.0 发布后新增了 [ROOT 专项结论](site/detection.zh-CN.md#root-专项结论)。「疑似 ROOT」汇总同一次扫描中的相关线索，不额外计分，也不足以确认设备已 Root。
 
@@ -53,6 +55,12 @@ Detect-Any 是一款**无需 Root 权限的 Android 环境完整性检测工具*
 L1 和 L2 可以离线运行，部分检查会通过回环地址访问本机服务。启用签名特征库更新的版本可能在启动时访问 GitHub。L3 可能从 Google 获取公开的证书吊销列表。
 
 在「设置 → 导出报告」中可将最近一次扫描保存为 [JSON 文件](site/detection.zh-CN.md#json-报告版本-3)。分享前请先检查文件内容，规则标识和框架名称仍可能透露设备上安装了哪些软件。
+
+[私密报告安全漏洞](https://github.com/lotty520/Detect-Any/security/advisories/new) · [公开反馈误报、漏报或功能建议](https://github.com/lotty520/Detect-Any/issues/new/choose)
+
+## 开发者接入
+
+[Android 在线 SDK](online-sdk/README.md) 是独立的候选版本，用于将采集能力接入其他应用。公开接口仅提供需要配置服务端的 L1 评估，在线 L2 尚未开放。上面的安装包可以在本机运行 L2。
 
 ## 从源码构建
 

@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement to detection, reporting or documentation.
+title: "[Idea] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Omit serial numbers, accounts, private paths and unrelated apps. Keep raw logs, screenshots and exported reports private.
+        [Report a vulnerability privately](https://github.com/lotty520/Detect-Any/security/advisories/new).
+  - type: textarea
+    id: result
+    attributes:
+      label: What would you like to accomplish?
+      description: Describe the situation, what happens today and an observable outcome that would solve it. Use a fictional example if needed.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public disclosure
+      options:
+        - label: I have removed sensitive information from this report.
+          required: true

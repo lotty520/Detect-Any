@@ -12,7 +12,7 @@
 #   4. README download entry uses releases/latest             → FAIL when absent
 #   5. latest release carries index.json + every committed
 #      db/sigdb-v*.json (skipped while none are committed)     → FAIL when absent
-#   W. demo GIF version marker vs README UI version           → WARN only (never fails)
+#   W. demo GIF references in both READMEs and the site           → WARN only (never fails)
 #
 # Why [5]: the update URL baked into the APK is releases/latest/download/index.json, so the
 # channel silently dies on the first release that forgets to re-publish (scripts/sigdb.sh publish).
@@ -63,13 +63,14 @@ if [ "$HTTP" != "200" ]; then
 fi
 
 read -r REL_TAG APK_COUNT HASH_OK JSON_ASSETS <<<"$(python3 - "$TMP_JSON" <<'PYEOF'
-import json, sys
+import json, re, sys
 d = json.load(open(sys.argv[1]))
 tag = d.get('tag_name', '')
 apks = [a for a in d.get('assets', []) if a['name'].endswith('.apk')]
 body = (d.get('body') or '').lower()
 # every apk asset digest must appear in the release notes
-ok = all((a.get('digest') or '').split('sha256:')[-1].lower() in body for a in apks)
+checksums = {'sha256:' + h for h in re.findall(r'\b[0-9a-f]{64}\b', body)}
+ok = all((a.get('digest') or '').lower() in checksums for a in apks)
 # hot-update assets on this release: the index and every envelope
 jsons = sorted(a['name'] for a in d.get('assets', []) if a['name'] == 'index.json' or a['name'].startswith('sigdb-v'))
 print(tag, len(apks), int(ok), ','.join(jsons))
@@ -105,12 +106,14 @@ if [ "${APK_COUNT:-0}" -ge 1 ]; then
 fi
 
 # [4] README download entry must auto-track the latest release
-if grep -q 'releases/latest' README.md; then
-  echo "PASS  [4] README download entry uses releases/latest"
-else
-  echo "FAIL  [4] README has no releases/latest download entry"
-  FAILS=$((FAILS + 1))
-fi
+for page in README.md README.zh-CN.md; do
+  if grep -Fq "](https://github.com/${REPO}/releases/latest)" "${page}"; then
+    echo "PASS  [4] ${page} download entry uses releases/latest"
+  else
+    echo "FAIL  [4] ${page} has no releases/latest download entry"
+    FAILS=$((FAILS + 1))
+  fi
+done
 
 # [5] hot-update channel: the APK fetches releases/latest/download/index.json, so once envelopes are
 # committed the latest release must carry all of them plus the index (no envelopes committed = not published yet)
@@ -130,17 +133,13 @@ else
   echo "SKIP  [5] no committed envelopes (db/sigdb-v*.json) — hot-update channel not published yet"
 fi
 
-# [W] demo GIF version marker vs README-declared UI version (WARN only)
-GIF=$(ls screenshots/demo-scan-*.gif 2>/dev/null | head -1)
-if [ -n "$GIF" ]; then
-  GIF_VER=$(echo "$GIF" | sed -E 's/.*demo-scan-(v[0-9]+)\.gif/\1/')
-  if grep -q "UI $GIF_VER" README.md; then
-    echo "PASS  [W] demo GIF $GIF_VER matches README UI version"
-  else
-    echo "WARN  [W] demo GIF is $GIF_VER but README declares another UI version — refresh the GIF"
-  fi
+# [W] Check the actual demo references. The README no longer declares a UI revision.
+GIF=$(grep -Eo 'screenshots/demo-scan-v[0-9]+\.gif' README.md | head -1)
+if [ -n "${GIF}" ] && [ -f "${GIF}" ] &&
+    grep -Fq "(${GIF})" README.zh-CN.md && grep -Fq "/${GIF})" site/index.md; then
+  echo "PASS  [W] both READMEs and the site reference ${GIF}"
 else
-  echo "WARN  [W] no screenshots/demo-scan-*.gif found — record one (see change repo-visibility-campaign D4)"
+  echo "WARN  [W] check the demo GIF in both READMEs and the site"
 fi
 
 echo "------------------------------------------------------------------"

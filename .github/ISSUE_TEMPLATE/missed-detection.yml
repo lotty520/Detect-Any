@@ -1,0 +1,45 @@
+name: Missed detection
+description: Report a known condition the scanner did not observe.
+title: "[Miss] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Omit serial numbers, accounts, private paths and unrelated apps. Keep raw logs, screenshots and exported reports private.
+        [Report a vulnerability privately](https://github.com/lotty520/Detect-Any/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: Model family and Android version
+      description: Include the OS variant and whether the device is stock, modified or unknown.
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: Detect-Any version and signature database version
+      description: Check Settings. Use "unknown" for any unavailable version.
+    validations:
+      required: true
+  - type: input
+    id: coverage
+    attributes:
+      label: Scan tier and coverage
+      description: Check Capabilities. List limited or unavailable checks, or state that all scheduled checks completed.
+      placeholder: L2 Full, C1 limited
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did the scan miss?
+      description: Describe the expected signal, relevant component version, how you confirmed it was active during the scan, and the observed result. Omit bypass instructions.
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Public disclosure
+      options:
+        - label: I have removed sensitive information from this report.
+          required: true

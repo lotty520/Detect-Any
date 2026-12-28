@@ -64,8 +64,9 @@ def history(level, archive=ARCHIVE):
 
 def report():
     notes = (ARCHIVE / "verification.md").read_text()
-    require("两台 L2 首批均在第一个进程中止" in notes and "每台最大发放 11 个凭据" in notes
-            and "实际送达数未知" in notes)
+    # Match the original interruption, credential limit and unknown delivery in the archived notes.
+    require("\u4e24\u53f0 L2 \u9996\u6279\u5747\u5728\u7b2c\u4e00\u4e2a\u8fdb\u7a0b\u4e2d\u6b62" in notes and "\u6bcf\u53f0\u6700\u5927\u53d1\u653e 11 \u4e2a\u51ed\u636e" in notes
+            and "\u5b9e\u9645\u9001\u8fbe\u6570\u672a\u77e5" in notes)
     return dict(complete={tier: history(tier) for tier in PINS},
                 interruptedL2=dict(processes=1, upperBound=11, attempts=None, delivered=None))
 

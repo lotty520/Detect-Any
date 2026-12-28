@@ -113,8 +113,8 @@ def report(record, tier):
     def ms(values):
         return " / ".join(f"{us / 1000:.3f}" for us in values)
 
-    print(f"测试宿主 SHA-256 为 `{record['harness']}`。")
-    for group, title in enumerate(("空闲冷启动", "空闲暖态", "忙态冷启动", "忙态暖态")):
+    print(f"Test host SHA-256 `{record['harness']}`.")
+    for group, title in enumerate(("Idle cold start", "Idle warm calls", "Busy cold start", "Busy warm calls")):
         rows = group_rows(record["rows"], group)
         count = len(rows)
         ok = [r for r in rows if "us" in r]
@@ -125,41 +125,57 @@ def report(record, tier):
         if len(server) != undecided + positive + clear + other:
             raise ValueError("Server counters do not match the sample")
         print(f"\n### {title}\n")
-        print(f"尝试 {count}，失败 {failures}（{failures/count:.1%}），超时 {timeouts}（{timeouts/count:.1%}）。"
-              f"业务回调 {len(server)}，明确阳性 {positive}，无风险码且未定性 {clear}，"
-              f"有风险码且未定性 {other}，未判定 {undecided}。")
+        print(f"{count} attempts, {failures} failures ({failures/count:.1%}), "
+              f"{timeouts} timeouts ({timeouts/count:.1%}). {len(server)} callbacks, "
+              f"{positive} conclusive positives, {clear} inconclusive without codes, "
+              f"{other} inconclusive with codes, {undecided} undecided.")
         if not ok:
-            print("缺少成功样本。")
+            print("No successful samples.")
             continue
-        labels = ["预检", "读取", "编码复核", "提交准备", "传输及摘要", "端到端", "回调排队"]
+        labels = ["Preflight", "Read", "Encode and verify", "Prepare", "Transport and summary", "End to end", "Callback queue"]
         metrics = {label: list(values) for label, values in zip(labels, zip(*(r["us"] for r in ok)))}
-        metrics["本地合计"] = [sum(r["us"][:4]) for r in ok]
-        for label, values in zip(("握手至首部", "解码", "事实准入", "策略", "格式化", "业务回调", "摘要编码"),
+        metrics["Local total"] = [sum(r["us"][:4]) for r in ok]
+        for label, values in zip(("Handshake to headers", "Decode", "Admission", "Policy", "Format", "Business callback", "Summary encoding"),
                                  zip(*(r["serverUs"] for r in server))):
             metrics[label] = list(values)
         cold = group % 2 == 0
         target = ((500, 60) if tier == "L1" else (2500, 1500))[int(not cold)]
-        over = sum(n > target * 1000 for n in metrics["本地合计"])
-        print(f"本地超过 {target} ms 共 {over}/{len(ok)} 次。")
-        print("\n| 阶段 | P50 / P95 / P99 / 最大值 |\n|---|---|")
+        over = sum(n > target * 1000 for n in metrics["Local total"])
+        print(f"Local time exceeded {target} ms in {over}/{len(ok)} calls.")
+        print("\n| Stage | P50 / P95 / P99 / Maximum |\n|---|---|")
         for label, values in metrics.items():
             print(f"| {label} | {ms(ranks(values))} |")
         sizes = ranks(r["size"] for r in server)
-        print("| 信封字节 | " + " / ".join(map(str, sizes)) + " |")
+        print("| Envelope bytes | " + " / ".join(map(str, sizes)) + " |")
         if cold:
-            print("\n冷启动端到端原值（ms）为 " + ms(metrics["端到端"]) + "。")
+            print("\nCold start end-to-end samples (ms) " + ms(metrics["End to end"]) + ".")
         from collections import Counter
         states = Counter(row["items"] for row in server)
-        print("\n逐项覆盖组合及次数为 " + "、".join(f"`{key}` × {n}" for key, n in sorted(states.items())) + "。")
+        print("\nCoverage patterns and counts " + ", ".join(f"`{key}` × {n}" for key, n in sorted(states.items())) + ".")
 
 
 if __name__ == "__main__":
-    root = Path("openspec/changes/verify-online-collection-release")
-    print("""# 5.3 双机 SDK 受控 HTTPS 回环
+    import argparse
 
-仅从本目录 d5-*.json 统计文件复算。每机每档 20 个进程按空闲、忙态交替，每进程首轮冷、随后十轮暖。原始 us 依次为预检、读取、编码复核、提交准备、传输及摘要、端到端、L1 回调排队。serverUs 依次为握手至首部、解码、事实准入、策略、格式化、业务回调、摘要编码。原值单位微秒。下表以毫秒和字节报告，按最近秩取分位，端侧仅统计成功轮，服务端按可计量回调统计。各列分位不能相加。握手含首部传输，L2 为测试绑定。
+    parser = argparse.ArgumentParser(description="Summarize four local D5 counter files.")
+    parser.add_argument("directory", nargs="?", type=Path,
+                        default=Path(__file__).resolve().parents[1] /
+                        "openspec/changes/archive/2026-12-28-verify-online-collection-release")
+    root = parser.parse_args().directory
+    if not all((root / f"d5-{device}-{tier}.json").is_file()
+               for device in ("pixel", "redmi") for tier in ("L1", "L2")):
+        parser.error("Provide a directory containing all four local d5-{pixel,redmi}-{L1,L2}.json files.")
+    print("""# 5.3 SDK loopback over HTTPS on two devices
 
-覆盖字符 0 至 4 依次表示完整、部分、受限、不可用、未配置。L1 顺序为 11、12、13、14，L2 顺序为 1、2、3、4、6、7、8、9、10、11、12、100。checks 按空闲冷、空闲暖、忙冷、忙暖排列，列为未判定、明确阳性、未定性且无码、未定性且有码。首批中止另见 verification.md。""")
+Each device and tier uses 20 processes alternating idle and busy loads, with one cold and
+ten warm calls per process. Client timings cover successful calls. Server timings cover
+measured callbacks. Tables show nearest-rank percentiles in milliseconds and bytes from
+the local counters (raw timings in microseconds). Do not add percentiles. The handshake
+includes header transfer. L2 uses a test binding.
+
+Coverage digits 0 to 4 mean complete, partial, restricted, unavailable and unconfigured.
+L1 order is 11, 12, 13, 14. L2 order is 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 100.
+The interrupted batch is recorded separately in the verification notes.""")
     for level in ("L1", "L2"):
         for device, label in (("pixel", "Pixel 8"), ("redmi", "Redmi 13C 5G")):
             print(f"\n## {label} {level}\n")

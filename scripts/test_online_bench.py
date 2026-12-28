@@ -1,5 +1,7 @@
+import io
 import unittest
-from online_bench import parse_batch, finish, ranks, group_rows
+from contextlib import redirect_stdout
+from online_bench import parse_batch, finish, ranks, group_rows, report
 from verify_online_device import local_counts, verify
 from pathlib import Path
 
@@ -39,3 +41,15 @@ class BenchmarkTest(unittest.TestCase):
         result = finish(rows, b"-\n" + self.server * 219 + self.counts.replace(b"10,", b"9,", 1), "L1")
         self.assertEqual(result["rows"][0], {"failure": "TIMEOUT"})
         self.assertEqual(result["rows"][1]["serverUs"], [6000,20,30,40,50,60,70])
+
+    def test_report_preserves_totals_and_uses_english(self):
+        rows = [parse_batch(self.line * 11, "L1", local_counts) for _ in range(20)]
+        data = finish(sum(rows, []), self.server * 220 + self.counts, "L1")
+        data["harness"] = "test"
+        with redirect_stdout(io.StringIO()) as output:
+            report(data, "L1")
+        text = output.getvalue()
+        self.assertEqual(text.count("### "), 4)
+        self.assertEqual(text.count("Local time exceeded 500 ms in 0/10 calls."), 2)
+        self.assertEqual(text.count("Local time exceeded 60 ms in 0/100 calls."), 2)
+        self.assertEqual(text.count("| End to end | 0.015 / 0.015 / 0.015 / 0.015 |"), 4)

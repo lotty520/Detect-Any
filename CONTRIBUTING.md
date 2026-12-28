@@ -4,9 +4,22 @@ Start with the [build guide](site/build.md), [collector catalog](site/detection.
 
 ## Report a finding
 
-Open an issue at https://github.com/lotty520/Detect-Any/issues. Include the app version, signature database version, device model, Android version, scan tier, coverage and relevant rule IDs. Describe what you expected and whether the device was modified. For a missed detection, include the component version and how you confirmed it was running.
+Choose a [feedback form](https://github.com/lotty520/Detect-Any/issues/new/choose). For a first contribution, run **L2 Full** on a physical device you own or have permission to test. Open **Capabilities** before checking **Threats**. A stock phone with no findings is useful too.
 
-Remove serial numbers, account details, unrelated package names and private paths. Share a minimal example. Keep raw scans, logs and screenshots containing personal data private.
+| What happened | Where to share it |
+| --- | --- |
+| You tried the app, including a scan with limited coverage | [Device report](https://github.com/lotty520/Detect-Any/issues/new?template=device-report.yml) |
+| A legitimate setup was flagged | [False positive](https://github.com/lotty520/Detect-Any/issues/new?template=false-positive.yml) |
+| A condition you verified was active went undetected | [Missed detection](https://github.com/lotty520/Detect-Any/issues/new?template=missed-detection.yml) |
+| You want a different result or workflow | [Feature request](https://github.com/lotty520/Detect-Any/issues/new?template=feature-request.yml) |
+
+Search existing reports first. When the device, app version and symptoms match, add the differences in a comment. Include the model family, Android version, app and database versions, scan tier, coverage limits and relevant rule IDs. An unavailable check leaves the condition unknown.
+
+Public reports need only a short summary. Omit serials, accounts, unrelated packages and private paths. Keep raw logs, screenshots and exported reports private. [Report security vulnerabilities privately](SECURITY.md).
+
+## First pull request
+
+Try reproducing an open report, correcting a confusing guide or adding a regression test with synthetic input. For a detector change, describe the legitimate case you tested alongside the positive example.
 
 ## Change a detector
 

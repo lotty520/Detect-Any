@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/lotty520/Detect-Any/security/advisories/new
+    about: Use confidential reporting for security flaws in Detect-Any.

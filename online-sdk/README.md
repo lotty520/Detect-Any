@@ -164,7 +164,9 @@ batch approval. It starts 20 processes per device and tier, alternating
 idle and one busy thread. Each process runs one cold and ten warm attempts
 with a different credential per attempt. Timing points are compiled into
 temporary server classes only. Use `python3 -B scripts/online_bench.py`
-to summarize the four local counter files without collecting again.
+to summarize the four archived local counter files without collecting again.
+For a separate batch pass the directory containing all four files as the
+only argument. These local counters are excluded from the public checkout.
 Retain only aggregate checks, coverage, sizes and timings.
 Discard frames and business results. Never retry a missing receipt
 automatically or treat an earlier approval as permission for another run.

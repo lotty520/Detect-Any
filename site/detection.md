@@ -2,6 +2,8 @@
 
 **English** | [简体中文](detection.zh-CN.md)
 
+> This guide follows `main`. The [v0.7.0 diagnostic APK](https://github.com/lotty520/Detect-Any/releases/tag/v0.7.0) bundles database v24. The root assessment, v26 checks and updated R203/R204 descriptions below apply to subsequent development builds.
+
 Each collector inspects one part of the device environment. The engine runs the selected collectors in parallel, evaluates rules and builds a report with findings, scores and coverage.
 
 ## Root assessment
