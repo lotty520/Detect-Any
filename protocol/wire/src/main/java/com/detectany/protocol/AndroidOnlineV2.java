@@ -12,7 +12,8 @@ import static com.detectany.protocol.Contract.require;
 /** Structural registration only. The host separately authorizes a tier and a policy. */
 public final class AndroidOnlineV2 {
     private AndroidOnlineV2() {}
-    public static final PlanRef VERSION = AndroidFullV1.plan(2601).toBuilder().setPlanVersion(2).build();
+    public static final PlanRef VERSION = PlanRef.newBuilder().setPlanId(2).setPlanVersion(2)
+        .setRegistryVersion(2).setConfigVersion(2601).build();
 
     // Deliberate allowlist. New offline sources cannot expand the transport surface.
     public static final List<Slot> SLOTS = Collections.unmodifiableList(Arrays.asList(

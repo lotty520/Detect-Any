@@ -1,32 +1,31 @@
 package com.detectany.example
 
 import com.detectany.online.OnlineSdk
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 
 class ArtifactTest {
+    @Test fun optionalObservationUsesOnlySdkAtCompileTime() {
+        assertNotNull(JavaHost::reviewExisting)
+        assertNotNull(::reviewExisting)
+        assertEquals(1, JavaHost.existingDirect(1).matchedPort)
+        assertEquals(65535, existingUpgraded(65535).matchedPort)
+        assertNull(JavaHost.existingDirect(null).matchedPort)
+        assertNull(existingUpgraded(null).matchedPort)
+    }
+
     @Test fun publicEntryFromBothLanguages() {
-        val results = LinkedBlockingQueue<OnlineSdk.Receipt>()
-        val client = OnlineSdk("localhost",443,"integrity",{ _,_ -> false },
-            { _,_ -> error("No credential access") },Runnable::run)
-        client.use {
-            val handle = JavaHost.submit(client,results::add)
-            val denied = results.poll(3,TimeUnit.SECONDS)
-            assertEquals(OnlineSdk.Reason.UNAUTHORIZED, denied.reason)
-            assertNull(denied.result)
-            assertEquals("NO_DECISION", OnlineSdk.Decision.NO_DECISION.name)
-            assertEquals("LOW", OnlineSdk.Rating.LOW.name)
-            assertEquals("HOOK", OnlineSdk.RiskCategory.HOOK.name)
-            handle.cancel()
-            submit(client) { results.add(it) }
-            assertEquals(OnlineSdk.Delivery.NOT_SENT, results.poll(3,TimeUnit.SECONDS).delivery)
-        }
-        submit(client) { results.add(it) }
-        assertEquals(OnlineSdk.Reason.CLOSED, results.poll(3,TimeUnit.SECONDS).reason)
-        assertTrue(results.isEmpty())
-        for (name in listOf("sdk.QuickCollectorSdk","sdk.FullCollectorSdk","engine.QuickStrategy",
+        val javaEntry = JavaHost::submit
+        val kotlinEntry = ::submit
+        assertNotNull(javaEntry)
+        assertNotNull(kotlinEntry)
+        assertEquals("NO_DECISION", OnlineSdk.Decision.NO_DECISION.name)
+        assertEquals("LOW", OnlineSdk.Rating.LOW.name)
+        assertEquals("HOOK", OnlineSdk.RiskCategory.HOOK.name)
+        assertTrue(OnlineSdk::class.java.constructors.isEmpty())
+        assertFalse(OnlineSdk::class.java.methods.any { it.name == "collectAndSubmit" })
+        for (name in listOf("online.QuickTable", "online.FullRead", "online.AndroidQuick",
+                "sdk.AndroidFullReaders", "sdk.QuickCollectorSdk","sdk.FullCollectorSdk","engine.QuickStrategy",
                 "engine.CollectionResultV1","engine.DetectionEngine","transport.SharkTransport")) {
             assertThrows(ClassNotFoundException::class.java) { Class.forName("com.detectany.$name") }
         }

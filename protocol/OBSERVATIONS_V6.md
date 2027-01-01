@@ -1,0 +1,69 @@
+# Plan 5002 observation contract
+
+The Kuala Lumpur gateway accepts plan 5002 for controlled validation. A live route does not grant permission to run a device check or distribute a candidate. Use fixed synthetic inputs for offline verification.
+
+The private v6.12 host matches fixed visible app inputs locally. At L2 and L3 it sends the list version and app match states. After explicit per-round disclosure, it also sends the raw package and component class names of enabled accessibility services for server-side classification. It does not send accessibility events or screen contents. L1 omits both fields. The public build carries no private lists. The private service representation requires the paired gateway and must not be decoded as the older local service match vector.
+The browser demo is separate. Never reuse a ticket, consent or observation from another plan.
+
+## One round
+
+1. Obtain fresh foreground consent for one tier and generate a random 16-byte round ID.
+2. POST an empty body to `https://shark.pvxhome.com/v6/tickets`. Wait for the
+   single-use ticket before opening any reader. The grant expires after 30 seconds.
+3. POST one `application/vnd.detectany.observations-v6` frame with the bearer ticket to
+   `https://shark.pvxhome.com/v6/collections`. Both requests carry `X-Plan: 5002`,
+   `X-Summary-Version: 6`, `X-Purpose: integrity`, the chosen `X-Scan-Tier` and
+   `X-Round` as 32 lowercase hexadecimal characters.
+4. Reject redirects, retries, reused grants and mismatched versions. A 426 at ticket time
+   requires an upgrade. A 204 acknowledges admission only. If delivery is uncertain, never
+   resend. Stop on cancellation or expiration. Keep raw observations in memory only.
+
+## Wire format
+
+All integers use big-endian byte order. Include the following components in order.
+
+| Bytes | Meaning |
+|---|---|
+| 4 | Magic `44 41 4f 06` in hex |
+| 2 | Unsigned plan 5002 |
+| 0 or 19 | L1 omits the input states. L2 and L3 encode 19 bytes in the order below. |
+| 1 | Tier 1–3 in the low two bits. Bit 2 marks a port. Bit 3 marks elapsed time. All other bits are zero. |
+| 0 or 2 | At most one port in 1–65535. Only for an existing L2 or L3 host match. |
+| 0 or 1 | Only L3 includes a proof phase, even when the chain is unavailable. |
+| 0 or 8 | Elapsed device proof time in nanoseconds, only on L3 when bit 3 is set. |
+| Remaining | Canonical [v4 field body](OBSERVATIONS_V4.md), including its header, inner plan 4003, matching tier and round. |
+
+The entire envelope is limited to 65,536 bytes for L1, 1,048,576 for L2 and 1,114,112
+for L3. A standalone inner frame cannot authorize a collection.
+
+The state bytes follow the [Input enum](../online-sdk/src/main/java/com/detectany/sources/SourceFrame.kt)
+in declaration order. They describe VPN, owner, proxy sources, telephony, slots, SIM country,
+network country, operator blankness, region country, zone, locale, battery presence, level,
+voltage, temperature, power supply, process, runtime and threads. Codes are 1 available,
+2 restricted, 3 unavailable, 4 conditionally skipped, 5 partial and 6 unknown.
+An empty value from a successful read remains distinguishable from a failed read.
+A restricted reading cannot count as a negative. The default app supplies no endpoint reader.
+
+## L3 proof and deadline
+
+Compute the [inner challenge](OBSERVATIONS_V4.md) before proof collection, with the
+attestation field unavailable and empty. Hash the ASCII prefix `DetectAny/L3/v5/`,
+32-bit unsigned 5001, the 16-bit port or zero, and the inner challenge using SHA-256.
+Then compute SHA-256 over `DetectAny/L3/v6/` in ASCII, the first 25 bytes of the v6
+envelope including all 19 input states, and the previous digest. Bind the same sampled
+inputs to the final frame. Keep the private key on the device.
+
+Phase 1 means the chain is present, 2 absent, 3 restricted, 4 error and 5 local deadline.
+Only phases 3 and 4 may omit elapsed time. The device operation has a 5,000,000,000 ns
+budget including cleanup. Phase 5 requires exactly that duration and no chain. An expired
+session cannot produce a client decision. A server verification delay never changes the
+device phase.
+
+## Response
+
+Only a valid HTTP 200 JSON summary can produce a result. Limit the body to 1,024 bytes.
+Bind `outputVersion` 6, `plan` 5002, `scanId`, `tier` and the six field counts to this
+round. The 19 state bytes do not increase the count of planned fields. Preserve the
+server's policy coverage independently. Only L3 includes a proof status. A missing chain
+cannot establish verified proof. Only a `DECIDED` result contains risk. Reject malformed,
+duplicate, foreign or inconsistent fields. Never compute a fallback score.

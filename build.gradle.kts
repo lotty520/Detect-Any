@@ -94,40 +94,15 @@ private fun Project.configureGuardBaseline() {
 
 // Each host packages its own signer and DEX reference. Nothing is embedded in the library.
 subprojects {
-    if (path == ":app" || path == ":pilot-collector") {
+    if (path == ":app") {
         pluginManager.withPlugin("com.android.application") { configureGuardBaseline() }
     }
 }
 
-// Only the opt-in producer build exposes debug component descriptors.
-if (providers.gradleProperty("DA_PILOT_BINARIES").orNull == "true") {
-    require(providers.gradleProperty("DA_PILOT").orNull == "true")
-    val pilotVersion = libs.versions.pilot.get()
-    val artifacts = tasks.register("pilotAndroidArtifacts")
-    for (module in listOf(project(":core:native-platform"), project(":collector-sdk"))) {
-        module.group = "com.detectany"
-        module.version = pilotVersion
-        module.pluginManager.withPlugin("com.android.library") {
-            module.pluginManager.apply("maven-publish")
-            module.extensions.getByType<com.android.build.api.dsl.LibraryExtension>()
-                .publishing.singleVariant("debug")
-            module.tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
-            module.afterEvaluate {
-                extensions.configure<PublishingExtension> {
-                    publications.create<MavenPublication>("pilot") { from(components["debug"]) }
-                }
-            }
-        }
-        artifacts.configure {
-            dependsOn("${module.path}:bundleDebugAar", "${module.path}:generatePomFileForPilotPublication")
-        }
-    }
-}
-
-// A local release repository for consumers outside this Gradle build.
-if (providers.gradleProperty("DA_ONLINE").orNull == "true") {
-    val releaseVersion = "1.0.0-online-rc3"
-    val repository = layout.buildDirectory.dir("online-repository")
+run {
+    val releaseVersion = libs.versions.online.get()
+    val repository = providers.gradleProperty("DA_ONLINE_REPOSITORY").orNull?.let { file(it) }
+        ?: layout.buildDirectory.dir("online-repository").get().asFile
     val assembleOnline = tasks.register("onlineRepository") {
         dependsOn(gradle.includedBuild("protocol").task(":onlineRuntimeRepository"))
     }
@@ -141,7 +116,7 @@ if (providers.gradleProperty("DA_ONLINE").orNull == "true") {
             module.afterEvaluate {
                 extensions.configure<PublishingExtension> {
                     publications.create<MavenPublication>("online") { from(components["release"]) }
-                    repositories.maven { name = "candidate"; url = repository.get().asFile.toURI() }
+                repositories.maven { name = "candidate"; url = repository.toURI() }
                 }
             }
         }

@@ -22,7 +22,7 @@ public class SemanticsTest {
         assertThrows(Contract.Rejection.class, () -> Wire.sessionForPlan(raw, Limits.PILOT, id,
             AndroidQuickV1.VERSION, AndroidQuickV1.ITEMS.subList(0, 3), 100));
         assertThrows(Contract.Rejection.class, () -> Wire.sessionForPlan(raw, Limits.PILOT, id,
-            AndroidFullV1.plan(47), AndroidQuickV1.ITEMS, 100));
+            AndroidOnlineV2.VERSION.toBuilder().setConfigVersion(47).build(), AndroidQuickV1.ITEMS, 100));
         assertThrows(Contract.Rejection.class, () -> Wire.sessionForPlan(raw, Limits.PILOT, ByteString.EMPTY,
             AndroidQuickV1.VERSION, AndroidQuickV1.ITEMS, 100));
         assertThrows(Contract.Rejection.class, () -> Wire.grant(raw, false, Limits.PILOT, id,

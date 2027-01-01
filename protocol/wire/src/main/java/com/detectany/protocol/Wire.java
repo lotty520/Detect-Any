@@ -1,7 +1,5 @@
 package com.detectany.protocol;
 
-import com.detectany.protocol.apptrial.AppSample;
-import com.detectany.protocol.apptrial.AppState;
 import com.detectany.protocol.endpointtrial.EndpointSample;
 import com.detectany.protocol.endpointtrial.UnixTable;
 import com.detectany.protocol.memorytrial.MemorySample;
@@ -23,7 +21,6 @@ import com.detectany.protocol.platformtrial.VirtualSample;
 import com.detectany.protocol.platformtrial.PostureSample;
 import com.detectany.protocol.platformtrial.ScreenSample;
 import com.detectany.protocol.platformtrial.GuardSample;
-import com.detectany.protocol.platformtrial.SyntheticProofSample;
 import com.detectany.protocol.runtimetrial.BehaviorSample;
 import com.detectany.protocol.runtimetrial.InstrumentSample;
 import com.detectany.protocol.runtimetrial.IntegritySample;
@@ -85,10 +82,6 @@ public final class Wire {
         return Preflight.platformTrial().frame("GuardSample", bytes, false, GuardSample.parser());
     }
 
-    public static SyntheticProofSample syntheticProofTrial(byte[] bytes) {
-        return Preflight.platformTrial().frame("SyntheticProofSample", bytes, false, SyntheticProofSample.parser());
-    }
-
     public static IntegritySample integrityTrial(byte[] bytes) {
         return Preflight.runtimeTrial().frame("IntegritySample", bytes, false, IntegritySample.parser());
     }
@@ -103,12 +96,6 @@ public final class Wire {
 
     public static MemorySample memoryTrial(byte[] bytes) {
         return Preflight.memoryTrial().frame("MemorySample", bytes, false, MemorySample.parser());
-    }
-
-    public static AppSample appTrial(byte[] bytes) {
-        AppSample sample = Preflight.appTrial().frame("AppSample", bytes, false, AppSample.parser());
-        require((sample.getState() == AppState.COMPLETE) == (sample.getRelationsCount() > 0), MALFORMED);
-        return sample;
     }
 
     public static EndpointSample endpointTrial(byte[] bytes) {
@@ -302,17 +289,6 @@ public final class Wire {
             }
         }
         return new Submission(frame.getEnvelope(), decoded);
-    }
-
-    /** L2 admission only. Payloads are still untrusted until their individual schemas are checked. */
-    public static Map<Integer, ObservationBlock> fullBlocks(byte[] bytes, ByteString request, SessionGrant grant) {
-        Preflight budget = new Preflight(Limits.PILOT);
-        EvaluationRequest frame = budget.frame("EvaluationRequest", bytes, false, EvaluationRequest.parser());
-        Map<Integer, ObservationBlock> blocks = envelope(budget, frame, request, AndroidFullV1.PLATFORM, grant);
-        for (ObservationBlock block : blocks.values()) {
-            if (block != null && block.hasPayload()) budget.reserveFullPayload(block.getPayload().size());
-        }
-        return blocks;
     }
 
     private static Map<Integer, ObservationBlock> envelope(Preflight p, EvaluationRequest r,

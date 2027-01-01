@@ -41,7 +41,7 @@ val generateProto by tasks.registering(Exec::class) {
         output.mkdirs()
         commandLine(binary, "-I$sources", "--java_out=lite:$output",
             "--descriptor_set_out=${descriptor.get().asFile}", "contract.proto", "mount_trial.proto",
-            "endpoint_trial.proto", "app_trial.proto", "memory_trial.proto", "runtime_trial.proto", "platform_trial.proto")
+            "endpoint_trial.proto", "memory_trial.proto", "runtime_trial.proto", "platform_trial.proto")
     }
 }
 sourceSets.main { java.srcDir(generated) }

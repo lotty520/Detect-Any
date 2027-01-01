@@ -100,14 +100,3 @@ int da_prop_get(const char *key, char *buf, size_t buf_size, int *metadata) {
     if (pi == nullptr) return -ENOENT;
     return copy_result(read_prop(pi), buf, buf_size, metadata);
 }
-
-#ifdef DA_PILOT
-int da_prop_fixture(size_t length, char *buf, size_t size, int *metadata) {
-    if (length > kValueBuf) return -EINVAL;
-    char value[kValueBuf + 1]{};
-    memset(value, 'x', length);
-    ReadResult result;
-    read_via_callback(&result, nullptr, value, 0);
-    return copy_result(result, buf, size, metadata);
-}
-#endif

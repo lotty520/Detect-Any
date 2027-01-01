@@ -62,11 +62,10 @@ public class ContractTest {
         verifyFields(file, Files.readAllLines(path));
     }
 
-    @Test public void isolatedAppLedger() throws IOException {
-        var file = descriptor("app_trial.proto");
-        assertEquals("detectany.protocol.apptrial", file.getPackage());
-        var path = Path.of(System.getProperty("policies"), "detectany", "app-trial.fields");
-        verifyFields(file, Files.readAllLines(path));
+    @Test public void noPrivateSamplesInPublicDescriptor() throws IOException {
+        assertTrue(descriptor("platform_trial.proto").getMessageTypeList().stream()
+            .noneMatch(type -> type.getName().startsWith("Synthetic")));
+        assertFalse(Files.exists(Path.of(System.getProperty("policies"), "detectany", "app-trial.fields")));
     }
 
     @Test public void isolatedEndpointLedger() throws IOException {

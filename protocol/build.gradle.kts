@@ -4,16 +4,8 @@ val protobufVersion by extra("4.33.5")
 val portable = mapOf(
     "collector-runtime" to setOf(":wire"),
     "wire" to setOf("com.google.protobuf:protobuf-javalite"),
-    "engine-model" to emptySet(),
-    "strategy-engine" to setOf(":engine-model"),
-    "formatter-engine" to setOf(":engine-model"),
-    "admission" to setOf(":engine-model", ":wire"),
 )
-
-val modules = portable + mapOf(
-    "evaluation-service" to setOf(":wire", ":engine-model", ":admission", ":strategy-engine", ":formatter-engine"),
-    "session-host" to setOf(":evaluation-service"),
-)
+val modules = portable
 
 fun verifyEdges(module: String, dependencies: Set<String>) {
     val approved = requireNotNull(modules[module]) { "Unclassified module $module" }
@@ -39,16 +31,17 @@ val verifyIsolation by tasks.registering {
             }
         }
         check(runCatching { verifyEdges("unknown", emptySet()) }.isFailure)
-        check(runCatching { verifyEdges("session-host", setOf(":evaluation-service", ":strategy-engine")) }.isFailure)
+        check(runCatching { verifyEdges("collector-runtime", setOf(":wire", ":unapproved")) }.isFailure)
         check(runCatching { verifyEdges("wire", portable.getValue("wire") + ":schema-check") }.isFailure)
     }
 }
 tasks.check { dependsOn(verifyIsolation) }
+val onlineVersion = libs.versions.online.get()
 subprojects {
     apply(plugin = "java-library")
     repositories { mavenCentral() }
     group = "com.detectany"
-    version = "1.0.0-pilot"
+    version = onlineVersion
     tasks.withType<JavaCompile>().configureEach {
         if (project.name != "schema-check") dependsOn(verifyIsolation)
         options.release.set(if (project.name in portable) 8 else 17)
@@ -57,29 +50,16 @@ subprojects {
     dependencies { "testImplementation"("junit:junit:4.13.2") }
 }
 
-// Generate descriptors only. No repository or publishing credentials are configured.
-if (providers.gradleProperty("DA_PILOT_BINARIES").orNull == "true") {
-    val artifacts = tasks.register("pilotJavaArtifacts") { dependsOn(verifyIsolation) }
-    subprojects {
-        if (name != "schema-check") {
-            apply(plugin = "maven-publish")
-            extensions.configure<PublishingExtension> {
-                publications.create<MavenPublication>("pilot") { from(components["java"]) }
-            }
-            tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
-            val outputs = listOf(tasks.named("jar"), tasks.named("generatePomFileForPilotPublication"))
-            artifacts.configure { dependsOn(outputs) }
-        }
-    }
-}
-
-if (providers.gradleProperty("DA_ONLINE").orNull == "true") {
+run {
     val runtime = tasks.register("onlineRuntimeRepository") { dependsOn(verifyIsolation) }
     for (module in listOf(project(":wire"), project(":collector-runtime"))) {
         module.pluginManager.apply("maven-publish")
         module.extensions.configure<PublishingExtension> {
             publications.create<MavenPublication>("online") { from(module.components["java"]) }
-            repositories.maven { name = "candidate"; url = rootProject.file("../build/online-repository").toURI() }
+            repositories.maven {
+                name = "candidate"
+                url = rootProject.file(providers.gradleProperty("DA_ONLINE_REPOSITORY").getOrElse("../build/online-repository")).toURI()
+            }
         }
         module.tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
         runtime.configure { dependsOn("${module.path}:publishOnlinePublicationToCandidateRepository") }

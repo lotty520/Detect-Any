@@ -1,5 +1,0 @@
-enum AppState STATE_UNSPECIFIED UNCONFIGURED COMPLETE FAILED
-enum AppRelation RELATION_UNSPECIFIED NOT_OBSERVED VISIBLE PIN_UNAVAILABLE PIN_DIFFERENT PIN_EQUAL CONTENT_UNCONFIRMED CONTENT_PRESENT
-AppSample 1 version uint32 ! 1 1 1 binding
-AppSample 2 state AppState ! 1 1 3 coverage
-AppSample 3 relations AppRelation * 64 1 7 observation

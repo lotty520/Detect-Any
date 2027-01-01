@@ -98,7 +98,7 @@ class DisplayView(private val matchesTool: (String?) -> Boolean) {
         return Video(route, display?.displayId, selected)
     }
 
-    private fun frame(context: Context): Frame {
+    fun frame(context: Context): Frame {
         val route = runCatching { video(context) }.getOrDefault(Video(Route.UNAVAILABLE))
         val self = runCatching { current() }.getOrNull()
         val screens = runCatching { context.getSystemService(DisplayManager::class.java)?.displays }.getOrNull()

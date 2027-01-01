@@ -385,21 +385,9 @@ extern "C" JNIEXPORT jstring JNICALL DA_PKG(PropJni_propGet)(JNIEnv *env, jobjec
     return read_property(env, key, nullptr);
 }
 
-#if defined(DA_PILOT) || defined(DA_ONLINE)
+#ifdef DA_ONLINE
 extern "C" JNIEXPORT jstring JNICALL DA_PKG(ObservedProperty_read)(JNIEnv *env, jobject, jstring key, jintArray meta) {
     return read_property(env, key, meta);
 }
 
-#endif
-
-#ifdef DA_PILOT
-int da_prop_fixture(size_t length, char *buf, size_t size, int *metadata);
-extern "C" JNIEXPORT jintArray JNICALL DA_PKG(ObservedProperty_fixture)(JNIEnv *env, jobject, jint length) {
-    int info[3]{};
-    char buf[PROP_VALUE_MAX];
-    if (da_prop_fixture(length, buf, sizeof(buf), info) != 0) return nullptr;
-    jintArray result = env->NewIntArray(3);
-    if (result) env->SetIntArrayRegion(result, 0, 3, info);
-    return result;
-}
 #endif

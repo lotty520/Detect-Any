@@ -57,9 +57,11 @@ object RecordingView {
 
     fun snapshot(api: Int) = if (api < 35) RecordingSnapshot(RecordingState.UNSUPPORTED) else sessions.snapshot()
 
-    fun register(activity: Activity, executor: Executor): AutoCloseable? {
+    fun register(activity: Activity, executor: Executor): AutoCloseable? = register(activity, executor, sessions)
+
+    fun register(activity: Activity, executor: Executor, scope: RecordingSessions): AutoCloseable? {
         if (Build.VERSION.SDK_INT < 35) return null
-        return sessions.start { update ->
+        return scope.start { update ->
             if (activity.checkSelfPermission(android.Manifest.permission.DETECT_SCREEN_RECORDING) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED) throw SecurityException()
             subscribe(activity.windowManager, executor, update)

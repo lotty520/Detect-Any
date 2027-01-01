@@ -32,8 +32,10 @@ public class OnlineFullTest {
     }
 
     @Test public void explicitRegistryCannotBeConfusedWithOfflinePlan() {
-        CollectionEnvelope old = frame(AndroidFullV1.plan(2601), AndroidFullV1.ITEMS);
-        assertEquals(13, CollectionDecoder.decode(old.toByteArray(),2601).envelope.getBlocksCount());
+        java.util.List<PlanItem> retired = new java.util.ArrayList<>();
+        for (AndroidFullV1.Slot slot : AndroidFullV1.Slot.values()) retired.add(slot.item);
+        CollectionEnvelope old = frame(AndroidOnlineV2.VERSION.toBuilder().setPlanVersion(1).build(), retired);
+        assertEquals(13, old.getBlocksCount());
         reject(old);
         CollectionEnvelope e = frame(AndroidOnlineV2.VERSION, AndroidOnlineV2.ITEMS);
         assertEquals(12,e.getBlocksCount());
@@ -47,10 +49,12 @@ public class OnlineFullTest {
         CollectionEnvelope valid = e.toBuilder().setBlocks(last,payload(guard,body)).build();
         assertTrue(CollectionDecoder.onlineFull(valid.toByteArray()).samples.containsKey(100));
         assertThrows(Contract.Rejection.class, () -> CollectionDecoder.onlineQuick(valid.toByteArray()));
-        assertThrows(Contract.Rejection.class, () -> CollectionDecoder.decode(valid.toByteArray(),2601));
         reject(valid.toBuilder().addBlocks(gap(AndroidFullV1.Slot.APPS.item)).build());
         reject(valid.toBuilder().removeBlocks(1).build());
         reject(valid.toBuilder().setPlan(AndroidOnlineV2.VERSION.toBuilder().setConfigVersion(47)).build());
+        reject(valid.toBuilder().setPlan(AndroidOnlineV2.VERSION.toBuilder().setPlanVersion(99)).build());
+        reject(valid.toBuilder().setScanId(ByteString.copyFromUtf8("0123456789abcdef")).build());
+        reject(valid.toBuilder().setBlocks(last,payload(guard,body.clone().addDomains(1))).build());
         reject(valid.toBuilder().setBlocks(last,payload(guard,body.clone().addGroups(1))).build());
         reject(valid.toBuilder().setBlocks(last,payload(guard,body.clone().setItemId(2))).build());
         reject(valid.toBuilder().setBlocks(last,payload(guard,body.clone().setSample(body.getSample()
@@ -94,6 +98,8 @@ public class OnlineFullTest {
             .setSettingsUnavailable(true).addServices(1).build()));
         assertThrows(Contract.Rejection.class, () -> AndroidOnlineV2.check(ScreenSample.newBuilder()
             .setApps(Apps.APPS_CONFIGURED).build()));
+        assertThrows(Contract.Rejection.class, () -> AndroidOnlineV2.check(ScreenSample.newBuilder()
+            .setApps(Apps.APPS_UNAVAILABLE).addServices(Service.SERVICE_ENABLED).build()));
     }
 
     private void reject(CollectionEnvelope e) {

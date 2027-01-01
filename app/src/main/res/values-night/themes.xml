@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Match the dark theme before Compose takes over. -->
-    <style name="Theme.DetectAny" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.Shark" parent="android:Theme.Material.NoActionBar" />
 </resources>

@@ -6,8 +6,11 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
-  protocol:
+  online-client:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,71 +19,22 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify the pilot contract and frozen Android fixtures
+      - name: Check protocol isolation and fixtures
+        run: ./gradlew -p protocol build
+      - name: Allocate an empty candidate repository
+        run: echo "CANDIDATE=$(mktemp -d)" >> "$GITHUB_ENV"
+      - name: Build and test the online client
         run: |
-          python3 -B scripts/test_legacy_scan_timing.py
-          python3 -B scripts/test_pilot_timing.py
-          clang -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
-            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
-            core/native-platform/src/test/cpp/smaps_count_test.c -o "$RUNNER_TEMP/smaps_count_test"
-          "$RUNNER_TEMP/smaps_count_test"
-          for suffix in scope status; do
-            cmp "app/src/test/resources/legacy-l1.${suffix}" "protocol/admission/src/test/resources/legacy-l1.${suffix}"
-          done
-          (cd protocol && sha256sum -c v1-pilot.sha256)
-          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT
-          ./gradlew -p protocol clean build
-
-  build-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Check public source, documentation and offline fixtures
+          ./gradlew -PDA_ONLINE_REPOSITORY="$CANDIDATE" test :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug :online-sdk:lintRelease :app:verify16kAlignment onlineRepository
+          python3 -B scripts/check_online_candidate.py "$CANDIDATE"
+          ./gradlew -p tools/online-host -PDA_ONLINE_REPOSITORY="$CANDIDATE" testDebugUnitTest assembleRelease
+      - name: Check public sources, packaged dependencies and signatures
         run: |
-          python3 -B scripts/check_public_docs.py
-          python3 -B scripts/test_ui_resources.py
-          python3 -B scripts/test_debug_assessment.py
-          python3 -B scripts/test_tp_matrix.py
-          bash scripts/test_certify_scan.sh
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+          python3 scripts/check_public_docs.py --apk app/build/outputs/apk/debug/app-debug.apk --apk app/build/outputs/apk/release/app-release-unsigned.apk
+          python3 -B scripts/test_public_artifacts.py
+          python3 -B scripts/record_online_candidate.py "$CANDIDATE"
+      - uses: actions/upload-artifact@v4
         with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build debug APK (includes 16KB alignment gate)
-        run: ./gradlew :app:assembleDebug
-
-      - name: Host unit tests (all modules)
-        run: ./gradlew test
-
-      - name: Verify isolated collection and offline replay
-        run: |
-          ./gradlew -PDA_PILOT=true :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest \
-            :collector-sdk:assembleDebug :collector-sdk:testDebugUnitTest :collector-sdk:lintDebug :pilot-collector:assembleDebug :pilot-collector:assembleDebugAndroidTest
-          python3 -B scripts/check_pilot_apks.py
-          ./gradlew -PDA_PILOT=true -PDA_APP_SDK=true :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
-          python3 -B scripts/check_pilot_apks.py --app-sdk
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
-          python3 -B scripts/check_pilot_apks.py --off
-
-      - name: Verify standalone Android and Java pilot consumers
-        run: bash scripts/verify_pilot_distribution.sh
-
-      - name: Android Lint (NewApi = 0 enforced)
-        run: ./gradlew :app:lintDebug
-
-      - name: 16KB alignment gate (explicit)
-        run: ./gradlew :app:verify16kAlignment
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 14
+          name: online-development-checks
+          path: build/online-candidate.json
+          if-no-files-found: error

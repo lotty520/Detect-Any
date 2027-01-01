@@ -1,7 +1,0 @@
-<resources>
-    <string name="tier_l1">L1 Collect</string>
-    <string name="tier_l2">L2 Collect</string>
-    <string name="threats_empty_hint">Use L3 for a risk report.</string>
-    <string name="modules_hint">Use L3 for coverage details.</string>
-    <string name="export_disabled">Run L3 to enable export</string>
-</resources>

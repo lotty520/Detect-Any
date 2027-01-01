@@ -35,7 +35,7 @@ object GuardViews {
     }
 
     @Suppress("DEPRECATION")
-    fun computeSignatureDigest(context: Context): ByteArray {
+    fun signingCertificate(context: Context): ByteArray {
         val pm = context.packageManager
         val signatures = if (android.os.Build.VERSION.SDK_INT >= 28) {
             pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -44,8 +44,11 @@ object GuardViews {
             pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures
         }
         val cert = signatures?.singleOrNull() ?: error("expected one current signer")
-        return MessageDigest.getInstance("SHA-256").digest(cert.toByteArray())
+        return cert.toByteArray()
     }
+
+    fun computeSignatureDigest(context: Context): ByteArray =
+        MessageDigest.getInstance("SHA-256").digest(signingCertificate(context))
 
     fun computeDexCrc(context: Context): Long {
         val apk = context.applicationInfo.sourceDir ?: error("no sourceDir")

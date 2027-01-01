@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/** Closed, compact JSON from the v2 endpoint. Never return untrusted JSON to the caller. */
+/** Closed, compact JSON for one explicitly selected protocol. Never return untrusted JSON to the caller. */
 internal object SummaryDecoder {
     private fun JsonObject.text(key: String): String {
         val value = this[key]
@@ -20,7 +20,8 @@ internal object SummaryDecoder {
     }
 
     @JvmStatic
-    fun decode(json: String, expectedId: ByteArray, tier: OnlineSdk.Tier, coverage: OnlineSdk.Coverage): OnlineSdk.Result {
+    fun candidate(json: String, expectedId: ByteArray, tier: OnlineSdk.Tier, coverage: OnlineSdk.Coverage): OnlineSdk.Result {
+        val version = com.detectany.sources.SourceFrame.VERSION
         // The only array allowed is the list of category names.
         require(json.length in 1..OnlineTransport.MAX_SUMMARY_BYTES &&
             json.count { it == '{' } <= 3 && json.count { it == '[' } <= 1)
@@ -30,7 +31,8 @@ internal object SummaryDecoder {
         val id = root.text("scanId")
         val expected = expectedId.joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
         require(expectedId.size == 16 && id == expected && root.text("tier") == tier.name)
-        require(root.number("outputVersion") == 2)
+        require(root.number("outputVersion") == version)
+        require(root.number("plan") == com.detectany.sources.SourceFrame.PLAN)
         val decision = OnlineSdk.Decision.valueOf(root.text("decision"))
         val policyCoverage = OnlineSdk.PolicyCoverage.valueOf(root.text("policyCoverage"))
         val counts = root["coverage"]
@@ -38,9 +40,17 @@ internal object SummaryDecoder {
             counts.number("planned") == coverage.planned && counts.number("complete") == coverage.complete &&
             counts.number("partial") == coverage.partial && counts.number("restricted") == coverage.restricted &&
             counts.number("unavailable") == coverage.unavailable && counts.number("unconfigured") == coverage.unconfigured)
+        val proof = if (tier == OnlineSdk.Tier.L3) OnlineSdk.Proof.valueOf(root.text("proof")) else null
+        if (proof != null && proof != OnlineSdk.Proof.VERIFIED) {
+            require(policyCoverage != OnlineSdk.PolicyCoverage.COMPLETE)
+        }
+        if (policyCoverage == OnlineSdk.PolicyCoverage.COMPLETE) {
+            require(coverage.complete == coverage.planned)
+        }
+        val fields = if (proof == null) 7 else 8
         val risk = if (decision == OnlineSdk.Decision.DECIDED) {
             val value = root["risk"]
-            require(root.size == 7 && value is JsonObject)
+            require(root.size == fields + 1 && value is JsonObject)
             val score = value.number("score")
             require(score in 0..100)
             val conclusive = when (value["conclusive"]) {
@@ -49,6 +59,7 @@ internal object SummaryDecoder {
                 else -> throw IllegalArgumentException()
             }
             val rating = if ("rating" in value) OnlineSdk.Rating.valueOf(value.text("rating")) else null
+            if (rating == OnlineSdk.Rating.LOW) require(policyCoverage == OnlineSdk.PolicyCoverage.COMPLETE)
             require(value.size == if (rating == null) 3 else 4)
             val names = value["categories"]
             require(names is JsonArray && names.size <= OnlineSdk.RiskCategory.values().size)
@@ -59,9 +70,9 @@ internal object SummaryDecoder {
             require(categories.zipWithNext().all { (a, b) -> a.name < b.name })
             OnlineSdk.Risk(score, conclusive, rating, categories)
         } else {
-            require(root.size == 6)
+            require(root.size == fields)
             null
         }
-        return OnlineSdk.Result(id, tier, decision, policyCoverage, coverage, risk)
+        return OnlineSdk.Result(id, tier, decision, policyCoverage, coverage, risk, proof, version)
     }
 }

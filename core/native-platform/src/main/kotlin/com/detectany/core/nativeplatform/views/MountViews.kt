@@ -46,6 +46,18 @@ inline fun <T> readMountView(read: () -> T): T? = try {
     null
 }
 
+/** Fixed metadata reads only. Never open a device node or accept a caller-provided path. */
+fun readMountMetadata(emit: (String, String) -> Unit) {
+    for (path in listOf("/debug_ramdisk", "/debug_ramdisk/pts", "/dev/pts", "/debug_ramdisk/pts/ptmx", "/dev/pts/ptmx")) {
+        val node = readMountView { nodeAt(path) } ?: continue
+        emit("node:$path", node.device.toString() + (node.characterDevice?.let { ",$it" } ?: ""))
+    }
+    for (path in listOf("/system/etc", "/system/etc/hosts", "/system/etc/fonts.xml", "/system/bin/sh")) {
+        val id = readMountView { descriptorMount(path) } ?: continue
+        emit("mount:$path", id.toString())
+    }
+}
+
 /** ROOT-FR-014. Paths opened by the process are fixed, never supplied by a remote source label. */
 class MountViewProbe(
     private val node: (String) -> MountNode?,

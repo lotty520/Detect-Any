@@ -19,6 +19,23 @@ android {
 }
 
 dependencies {
-    implementation("com.detectany:online-sdk:1.0.0-online-rc3")
+    implementation("com.detectany:online-sdk:" + libs.versions.online.get())
     testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.okhttp)
+    testImplementation("com.detectany:wire:" + libs.versions.online.get())
 }
+
+val expectedVersion = libs.versions.online.get()
+val checkRuntime by tasks.registering {
+    val runtime = configurations.named("debugRuntimeClasspath")
+    doLast {
+        val chosen = runtime.get().incoming.resolutionResult.allComponents.filter {
+            it.moduleVersion?.group == "com.detectany"
+        }
+        check(chosen.map { it.moduleVersion!!.name }.sorted() ==
+            listOf("collector-runtime", "native-platform", "online-sdk", "wire"))
+        check(chosen.all { it.id is org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+            it.moduleVersion!!.version == expectedVersion })
+    }
+}
+tasks.withType<Test>().configureEach { dependsOn(checkRuntime) }

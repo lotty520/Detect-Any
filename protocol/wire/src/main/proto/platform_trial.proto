@@ -127,42 +127,6 @@ enum Baseline {
   BASELINE_DIFFERENT = 4;
 }
 
-enum Chain {
-  CHAIN_UNSPECIFIED = 0;
-  CHAIN_TIMEOUT = 1;
-  CHAIN_UNAVAILABLE = 2;
-  CHAIN_OLD_DEVICE = 3;
-  CHAIN_REJECTED = 4;
-  CHAIN_SOFTWARE = 5;
-  CHAIN_HARDWARE = 6;
-  CHAIN_REVOKED = 7;
-  CHAIN_EMPTY = 8;
-  CHAIN_ERROR = 9;
-  CHAIN_UNSUPPORTED = 10;
-}
-
-enum Revocation {
-  REVOCATION_UNSPECIFIED = 0;
-  REVOCATION_NOT_CHECKED = 1;
-  REVOCATION_LIVE = 2;
-  REVOCATION_SNAPSHOT = 3;
-  REVOCATION_UNAVAILABLE = 4;
-}
-
-enum Freshness {
-  FRESHNESS_UNSPECIFIED = 0;
-  FRESHNESS_UNKNOWN = 1;
-  FRESHNESS_CURRENT = 2;
-  FRESHNESS_EXPIRED = 3;
-}
-
-enum Scope {
-  SCOPE_UNSPECIFIED = 0;
-  SCOPE_NONE = 1;
-  SCOPE_CHAIN = 2;
-  SCOPE_CROSS_CHECK = 3;
-}
-
 // Build, hardware and GL masks use the v1 Android pattern order. Zero visible_plus_one means unknown.
 message VirtualSample {
   optional uint32 version = 1;
@@ -260,17 +224,6 @@ message GuardSample {
   optional Baseline signature = 2;
   optional Baseline dex = 3;
   optional Reading traced = 4;
-}
-
-// Fictional test cases only. Cross bits: boot state, lock, patch, StrongBox capability.
-message SyntheticProofSample {
-  optional uint32 version = 1;
-  optional Chain chain = 2;
-  optional Revocation revocation = 3;
-  optional Freshness freshness = 4;
-  optional Scope scope = 5;
-  optional bool hardware_claim = 6;
-  optional uint32 cross_differences = 7;
 }
 
 // L2 only. One checked octet per planned path, in the trusted local profile order.

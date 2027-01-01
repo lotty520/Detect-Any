@@ -34,10 +34,13 @@ object AppViews {
     }
 
     /** Owned by one scan. Exhaustion fails the slot instead of silently accepting partial data. */
-    class Budget(private var remaining: Long) {
+    class Budget(private var remaining: Long, private val checkpoint: () -> Unit) {
+        constructor(remaining: Long) : this(remaining, {})
+        class Exhausted : IllegalStateException("Content budget exceeded")
         internal fun consume(count: Int) {
+            checkpoint()
             remaining -= count
-            check(remaining >= 0) { "Content budget exceeded" }
+            if (remaining < 0) throw Exhausted()
         }
     }
 

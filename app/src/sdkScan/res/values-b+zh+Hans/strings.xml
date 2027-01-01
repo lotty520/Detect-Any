@@ -1,7 +1,0 @@
-<resources>
-    <string name="tier_l1">L1 采集</string>
-    <string name="tier_l2">L2 采集</string>
-    <string name="threats_empty_hint">请运行 L3 查看风险报告。</string>
-    <string name="modules_hint">请运行 L3 查看检测覆盖情况。</string>
-    <string name="export_disabled">运行 L3 后可导出报告</string>
-</resources>

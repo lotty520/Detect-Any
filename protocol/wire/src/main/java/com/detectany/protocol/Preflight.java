@@ -167,15 +167,6 @@ final class Preflight {
         return new Preflight(MemoryPolicy.LIMITS, MemoryPolicy.TYPES);
     }
 
-    private static final class AppPolicy {
-        static final Map<String, Schema> TYPES = load("/detectany/app-trial.fields");
-        static final Limits LIMITS = new Limits(144, 144, 144, 144, 1, 144, 144, 0, 0, 0);
-    }
-
-    static Preflight appTrial() {
-        return new Preflight(AppPolicy.LIMITS, AppPolicy.TYPES);
-    }
-
     private static final class EndpointPolicy {
         static final Map<String, Schema> TYPES = load("/detectany/endpoint-trial.fields");
         static final Limits LIMITS = new Limits(144, 144, 144, 144, 1, 144, 144, 0, 0, 0);

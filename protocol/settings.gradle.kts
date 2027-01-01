@@ -1,4 +1,5 @@
 rootProject.name = "detectany-protocol"
-include("wire", "schema-check", "engine-model", "strategy-engine", "formatter-engine", "admission")
-include("collector-runtime")
-include("evaluation-service", "session-host")
+dependencyResolutionManagement {
+    versionCatalogs { create("libs") { from(files("../gradle/libs.versions.toml")) } }
+}
+include("wire", "schema-check", "collector-runtime")

@@ -1,20 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Screen recording callback permission on supported Android versions. -->
-    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
-
-    <!-- INTERNET permits loopback checks, signed updates and L3 revocation requests.
-         ACCESS_NETWORK_STATE lets the VPN check inspect the active network. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
 
     <application
-        android:name=".DetectAnyApp"
+        android:usesCleartextTraffic="false"
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@style/Theme.DetectAny">
+        android:theme="@style/Theme.Shark">
 
         <activity
             android:name=".MainActivity"

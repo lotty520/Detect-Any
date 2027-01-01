@@ -1,0 +1,143 @@
+{
+  "paths": [
+    {
+      "path": "/sys/module/hybridmount",
+      "firstTier": 2
+    },
+    {
+      "path": "/debug_ramdisk/.magisk/socket",
+      "firstTier": 2
+    },
+    {
+      "path": "/debug_ramdisk/.magisk/device/socket",
+      "firstTier": 2
+    },
+    {
+      "path": "/debug_ramdisk/.magisk/device/preinit",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/debug_ramdisk",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/magisk",
+      "firstTier": 2
+    },
+    {
+      "path": "/debug_ramdisk/zygisk/monitor.sock",
+      "firstTier": 2
+    },
+    {
+      "path": "/debug_ramdisk/zygisk/zygisk.sock",
+      "firstTier": 2
+    },
+    {
+      "path": "/dev/zygisk/cp64.sock",
+      "firstTier": 2
+    },
+    {
+      "path": "/dev/zygisk/cp32.sock",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/modules/zygisksu",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/rezygisk",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/modules/rezygisk",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/lspd",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/misc/lspd",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/modules/zygisk_lsposed",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/tricky_store",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/modules/playintegrityfix",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/pif.json",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/modules/zygisk_shamiko",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/ksu",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/ksud",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/ap",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/apd",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/ap/kpm",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/adb/riru",
+      "firstTier": 2
+    },
+    {
+      "path": "/system/bin/su",
+      "firstTier": 2
+    },
+    {
+      "path": "/system/xbin/su",
+      "firstTier": 2
+    },
+    {
+      "path": "/sbin/su",
+      "firstTier": 2
+    },
+    {
+      "path": "/data/local/tmp/frida-server",
+      "firstTier": 1
+    },
+    {
+      "path": "/data/local/tmp/hluda-server",
+      "firstTier": 1
+    },
+    {
+      "path": "/data/local/tmp/florida-server",
+      "firstTier": 1
+    },
+    {
+      "path": "/data/local/tmp/frida-gadget.so",
+      "firstTier": 1
+    }
+  ],
+  "nativeInputs": [
+    "deadbeef",
+    "cafebabe",
+    "11581000",
+    "deadbeef",
+    "su"
+  ]
+}

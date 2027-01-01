@@ -12,10 +12,6 @@ enum History HISTORY_UNSPECIFIED HISTORY_OFF HISTORY_WAITING HISTORY_UNAVAILABLE
 enum Apps APPS_UNSPECIFIED APPS_NOT_CONFIGURED APPS_UNAVAILABLE APPS_CONFIGURED
 enum Service SERVICE_UNSPECIFIED SERVICE_ENABLED SERVICE_NOT_LISTED SERVICE_UNKNOWN
 enum Baseline BASELINE_UNSPECIFIED BASELINE_NOT_CONFIGURED BASELINE_UNAVAILABLE BASELINE_EQUAL BASELINE_DIFFERENT
-enum Chain CHAIN_UNSPECIFIED CHAIN_TIMEOUT CHAIN_UNAVAILABLE CHAIN_OLD_DEVICE CHAIN_REJECTED CHAIN_SOFTWARE CHAIN_HARDWARE CHAIN_REVOKED CHAIN_EMPTY CHAIN_ERROR CHAIN_UNSUPPORTED
-enum Revocation REVOCATION_UNSPECIFIED REVOCATION_NOT_CHECKED REVOCATION_LIVE REVOCATION_SNAPSHOT REVOCATION_UNAVAILABLE
-enum Freshness FRESHNESS_UNSPECIFIED FRESHNESS_UNKNOWN FRESHNESS_CURRENT FRESHNESS_EXPIRED
-enum Scope SCOPE_UNSPECIFIED SCOPE_NONE SCOPE_CHAIN SCOPE_CROSS_CHECK
 VirtualSample 1 version uint32 ! 1 1 1 binding
 VirtualSample 2 builds uint32 ! 1 0 511 observation
 VirtualSample 3 qemu bool ! 1 0 1 observation
@@ -99,13 +95,6 @@ GuardSample 1 version uint32 ! 1 1 1 binding
 GuardSample 2 signature Baseline ! 1 1 4 observation
 GuardSample 3 dex Baseline ! 1 1 4 observation
 GuardSample 4 traced Reading ! 1 1 3 observation
-SyntheticProofSample 1 version uint32 ! 1 1 1 binding
-SyntheticProofSample 2 chain Chain ! 1 1 10 observation
-SyntheticProofSample 3 revocation Revocation ! 1 1 4 observation
-SyntheticProofSample 4 freshness Freshness ! 1 1 3 observation
-SyntheticProofSample 5 scope Scope ! 1 1 3 observation
-SyntheticProofSample 6 hardware_claim bool ! 1 0 1 observation
-SyntheticProofSample 7 cross_differences uint32 ! 1 0 15 observation
 FullPaths 1 version uint32 ! 1 1 1 binding
 FullPaths 2 states bytes ! 1 1 256 observation
 FullProperties 1 version uint32 ! 1 1 2 binding
