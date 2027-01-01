@@ -25,7 +25,7 @@ git clone https://github.com/lotty520/shark-android.git
 cd shark-android
 ```
 
-The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Install it alongside the legacy app to review the consent screens. The gateway accepts only controlled validation. Use the [synthetic demo](https://shark.pvxhome.com/) to try all three outcomes without uploading device data.
+The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Install it alongside the legacy app to review the consent screens. Use the signed release for checks with a registered app identity. Use the [synthetic demo](https://shark.pvxhome.com/) to try all three outcomes without uploading device data.
 
 The online build has no official APK or desktop installer. For a [previous release](https://github.com/lotty520/shark-android/releases), compare the APK's SHA-256 digest with that release's checksum before installing.
 

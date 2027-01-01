@@ -1,7 +1,7 @@
 # Shark Android SDK
 
-The online development build requires [plan 5002](../protocol/OBSERVATIONS_V6.md) for L1, L2 and L3.
-Online access is limited to controlled validation. Use synthetic tests for integration.
+The online build requires [plan 5002](../protocol/OBSERVATIONS_V6.md) for L1, L2 and L3.
+Use synthetic tests for integration.
 The previous SDK constructors, ticket callbacks and collectAndSubmit API have been retired.
 See [ScanSession](../app/src/main/kotlin/com/detectany/app/ScanSession.kt) for lifecycle handling
 and [data handling](../site/privacy.md) for the input categories.

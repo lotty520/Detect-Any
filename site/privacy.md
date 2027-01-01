@@ -4,9 +4,9 @@ Each check requires a new confirmation. The app first requests a one-use ticket 
 
 Cancel before submission to stop the transfer. Requests already sent cannot be recalled. There is no offline queue or automatic retry.
 
-## Controlled validation of plan 5002
+## Plan 5002
 
-All online checks require plan 5002. The gateway in Kuala Lumpur accepts controlled tests. Each device check needs separate approval. Network providers may retain connection metadata.
+All online checks require plan 5002. Each device check needs separate approval. Network providers may retain connection metadata.
 L1 can send raw paths, file states, system property names and values, the app certificate,
 code checks and tracing state. L2 adds the device model, mounts, system certificates,
 socket and runtime observations, process mappings, network settings, SIM and region facts,
@@ -32,9 +32,9 @@ No list is included in public builds. There is no automatic retry or offline dec
 
 ## 中文说明
 
-从版本码 27 起，每档检测经同意后均发送本应用签名证书和完整安装包的 SHA-256 摘要。安装包本身留在本机。公开 Demo 通过 `QUERY_ALL_PACKAGES` 查询已安装的应用。SDK 和独立宿主不申请该权限。从版本码 25 起，Android 候选版仅在用户逐次同意 L2 或 L3 后，向吉隆坡的 Shark 发送可见第三方应用的原始包名，以及第三方无障碍服务的包名、组件类名、配置及启用状态。这可能暴露应用使用情况和辅助需求。服务端仅在本轮内存中匹配。两份列表均排除系统应用、系统应用更新及归属不明项。不读取无障碍事件。L1 不读取这两份列表。
+从版本码 27 起，每档检测经同意后均发送本应用签名证书和完整安装包的 SHA-256 摘要。安装包本身留在本机。公开 Demo 通过 `QUERY_ALL_PACKAGES` 查询已安装的应用。SDK 和独立宿主不申请该权限。从版本码 25 起，Android 应用仅在用户逐次同意 L2 或 L3 后，向吉隆坡的 Shark 发送可见第三方应用的原始包名，以及第三方无障碍服务的包名、组件类名、配置及启用状态。这可能暴露应用使用情况和辅助需求。服务端仅在本轮内存中匹配。两份列表均排除系统应用、系统应用更新及归属不明项。不读取无障碍事件。L1 不读取这两份列表。
 
-在线版三档检测均使用计划 5002。吉隆坡网关支持受控验收，网络服务商可能保留连接记录。每次需单独同意，先获取一次性凭据，再经 HTTPS 向吉隆坡的 Shark 服务提交。网络基础设施可见来源 IP。服务在内存中处理原始请求。发送后无法撤回，不自动重试。
+在线版三档检测均使用计划 5002。网络服务商可能保留连接记录。每次需单独同意，先获取一次性凭据，再经 HTTPS 向吉隆坡的 Shark 服务提交。网络基础设施可见来源 IP。服务在内存中处理原始请求。发送后无法撤回，不自动重试。
 
 公开构建不含私有包名名单。私有包可检查一个固定应用目录的可见状态，不读取目录内容，仅传序号和状态。该计划需要逐次同意。L1 可发送原始路径、文件状态、属性名及原值、本应用签名证书、代码测量及跟踪状态。L2 还可发送机型、挂载、系统证书、套接字、运行环境、进程映射、网络设置、SIM 卡槽与地区信息、电池与硬件观测、显示变化、录屏可见状态和前台触控标志及来源。不会读取画面、坐标、按键或文字。L3 还会发送锁定状态、补丁月份、首发 Android 版本分组和本轮硬件证明链，可能包含包名、签名摘要和证书序列号。私钥留在本机。
 

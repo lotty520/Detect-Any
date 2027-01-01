@@ -9,11 +9,13 @@
 
 [体验合成样本](https://shark.pvxhome.com/) · [查看隐私说明](site/privacy.md) · [反馈真机结果](https://github.com/lotty520/shark-android/issues/new?template=device-report.yml)
 
-网页只演示三组合成样本，不读取手机。在线版尚在验证，[历史版本](https://github.com/lotty520/shark-android/releases/latest)中的 v0.7.0 等 APK 仍使用离线架构。安装前请对照该版本发布说明中的 SHA-256 校验下载文件。
+[下载 Shark v0.8.0 安卓安装包](https://github.com/lotty520/shark-android/releases/download/v0.8.0/Shark-v0.8.0.apk) · [发布说明及 SHA-256](https://github.com/lotty520/shark-android/releases/tag/v0.8.0)
 
-当前在线版的三档检测仅使用计划 5002。吉隆坡网关已支持受控验收。真机每次检测均须单独同意，网页体验使用合成样本。公开 APK 和 SDK 不含私有包名名单。详见[候选数据协议](protocol/OBSERVATIONS_V6.md)。
+安装前请对照 `SHA256SUMS` 校验文件。**从 Detect-Any v0.7.0 升级时，请先导出需要保留的报告。** 新旧版本签名不同，需要卸载旧版后再安装 Shark。卸载会删除本地数据。网页仅演示三组合成样本，不读取手机。
 
-从版本码 27 起，公开 Demo 通过 `QUERY_ALL_PACKAGES` 查询已安装的应用。SDK 和独立宿主不申请该权限。从版本码 25 起，候选版在用户同意 L2 或 L3 后，会向吉隆坡的 Shark 发送可见第三方应用的原始包名、无障碍服务包名和组件类名、配置及启用状态。这些信息可能暴露应用使用情况和辅助需求。L1 不读取这两份列表。
+当前在线版的三档检测仅使用计划 5002。检测请求通过 HTTPS 发送到吉隆坡网关。真机每次检测均须单独同意，网页体验使用合成样本。公开 APK 和 SDK 不含私有包名名单。详见[数据协议](protocol/OBSERVATIONS_V6.md)。
+
+从版本码 27 起，公开 Demo 通过 `QUERY_ALL_PACKAGES` 查询已安装的应用。SDK 和独立宿主不申请该权限。从版本码 25 起，应用在用户同意 L2 或 L3 后，会向吉隆坡的 Shark 发送可见第三方应用的原始包名、无障碍服务包名和组件类名、配置及启用状态。这些信息可能暴露应用使用情况和辅助需求。L1 不读取这两份列表。
 
 ## 构建与体验
 

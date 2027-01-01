@@ -6,4 +6,4 @@ Build from the repository root with `./gradlew -p protocol build`. Schema checks
 
 For ticket, tier and hardware proof framing, see [online SDK](../online-sdk/README.md).
 
-The [v6 candidate](OBSERVATIONS_V6.md) has an isolated synthetic admission harness. The online gateway is limited to controlled validation.
+The [v6 protocol](OBSERVATIONS_V6.md) has an isolated synthetic admission harness.

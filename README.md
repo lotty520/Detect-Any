@@ -9,10 +9,12 @@ English · [简体中文](README.zh-CN.md)
 
 [Try the synthetic demo](https://shark.pvxhome.com/) · [Review data handling](site/privacy.md) · [Report a device result](https://github.com/lotty520/shark-android/issues/new?template=device-report.yml)
 
-The browser demo uses three fixed samples. It never inspects your phone. The online Android build is under validation. [Historical releases](https://github.com/lotty520/shark-android/releases/latest) including v0.7.0 are offline diagnostics. Verify the APK against the SHA-256 value in its own release notes before installing.
+[Download Shark v0.8.0 for Android](https://github.com/lotty520/shark-android/releases/download/v0.8.0/Shark-v0.8.0.apk) · [Release notes and SHA-256](https://github.com/lotty520/shark-android/releases/tag/v0.8.0)
 
-The online build requires plan 5002 for every tier. The Kuala Lumpur gateway supports controlled validation over HTTPS. Each device check needs separate consent. See the [build guide](site/build.md) and [project documentation](https://lotty520.github.io/shark-android/).
-The public APK and SDK contain no private package list. See the [candidate data contract](protocol/OBSERVATIONS_V6.md).
+Verify the APK against `SHA256SUMS`. **Coming from Detect-Any v0.7.0?** Export your reports first. The signing certificate changed, so you must uninstall the old app before installing Shark. Uninstalling deletes local data. The browser demo uses three fixed samples and never inspects your phone.
+
+The online build requires plan 5002 for every tier. The Kuala Lumpur gateway processes checks over HTTPS. Each device check needs separate consent. See the [build guide](site/build.md) and [project documentation](https://lotty520.github.io/shark-android/).
+The public APK and SDK contain no private package list. See the [data contract](protocol/OBSERVATIONS_V6.md).
 
 From build 27, the standalone demo declares `QUERY_ALL_PACKAGES` to query installed apps. The SDK and example host do not request this permission. Since build 25, approving L2 or L3 sends visible third-party package names and accessibility service components with their configuration and enabled states to Shark in Kuala Lumpur. This can reveal app use and accessibility needs. L1 skips both lists.
 

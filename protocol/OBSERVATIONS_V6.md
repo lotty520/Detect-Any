@@ -1,6 +1,6 @@
 # Plan 5002 observation contract
 
-The Kuala Lumpur gateway accepts plan 5002 for controlled validation. A live route does not grant permission to run a device check or distribute a candidate. Use fixed synthetic inputs for offline verification.
+The Kuala Lumpur gateway accepts plan 5002. A live route does not grant permission to run a device check or distribute a candidate. Use fixed synthetic inputs for offline verification.
 
 The private v6.12 host matches fixed visible app inputs locally. At L2 and L3 it sends the list version and app match states. After explicit per-round disclosure, it also sends the raw package and component class names of enabled accessibility services for server-side classification. It does not send accessibility events or screen contents. L1 omits both fields. The public build carries no private lists. The private service representation requires the paired gateway and must not be decoded as the older local service match vector.
 The browser demo is separate. Never reuse a ticket, consent or observation from another plan.

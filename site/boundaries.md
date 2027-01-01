@@ -6,12 +6,12 @@ The public build has no package list or endpoint reader. L3 reports hardware pro
 
 A rejected request has no decision. Unknown delivery means the request may have reached the service. Starting again requires a new confirmation.
 
-This development build has not passed full device parity checks against previous releases.
+Results from older offline versions may differ because observations and policy have changed.
 
-## Candidate plan 5002
+## Plan 5002
 
-The online build uses only plan 5002. Online access is limited to controlled validation.
-The isolated policy returns a version 6 decision summary for synthetic observations.
+The online build uses only plan 5002.
+After consent, the gateway returns a version 6 summary for the current check.
 HTTP 204 means the test gateway accepted a request. It supplies no score or decision.
 
 | Condition | Result in the candidate |

@@ -5,9 +5,9 @@ Detect-Any is now Shark. Each Android check requires your approval. The client, 
 [Try three synthetic samples](https://shark.pvxhome.com/){ .md-button .md-button--primary }
 [Build the client](build.md){ .md-button }
 
-The browser demo uses fixed samples. It does not scan your phone. The Android build uses plan 5002 and is under controlled validation.
+The browser demo uses fixed samples. It does not scan your phone. The Android build uses plan 5002.
 
-[Previous offline APKs](https://github.com/lotty520/shark-android/releases/latest) use a different architecture. Match the APK's SHA-256 digest to its release notes before installing.
+[Download Shark v0.8.0](https://github.com/lotty520/shark-android/releases/tag/v0.8.0) and verify the APK against `SHA256SUMS`. If you use Detect-Any v0.7.0, export your reports before uninstalling it. Uninstalling deletes local data. The new certificate prevents an in-place upgrade.
 
 ## Choose a level
 
