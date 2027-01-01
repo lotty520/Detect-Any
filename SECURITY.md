@@ -8,6 +8,6 @@ Include the affected version or commit, Android version, expected behavior, obse
 
 ## Which build did you test?
 
-Check the [latest published APK](https://github.com/lotty520/shark-android/releases/latest) and identify any changes you built from source. The v0.7.0 APK is a debug-signed diagnostic build. The migration branch uses a separate online development build. Never include one-use tickets or attestation chains.
+Check the [latest published APK](https://github.com/lotty520/shark-android/releases/latest) and identify any changes you built from source. The v0.7.0 APK is a debug-signed diagnostic build. The default branch contains the online development build. Never include one-use tickets or attestation chains.
 
 For routine detection errors or device compatibility feedback, use the [public issue forms](https://github.com/lotty520/shark-android/issues/new/choose) with a short, redacted summary. If the result could reveal a vulnerability, use the private channel above.

@@ -10,7 +10,7 @@ This development build has not passed full device parity checks against previous
 
 ## Candidate plan 5002
 
-All builds on this branch use plan 5002 exclusively. Online access is limited to controlled validation.
+The online build uses only plan 5002. Online access is limited to controlled validation.
 The isolated policy returns a version 6 decision summary for synthetic observations.
 HTTP 204 means the test gateway accepted a request. It supplies no score or decision.
 
