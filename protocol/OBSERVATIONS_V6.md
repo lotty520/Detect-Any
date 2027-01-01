@@ -5,7 +5,7 @@ The Kuala Lumpur gateway accepts plan 5002 for controlled validation. A live rou
 The private v6.12 host matches fixed visible app inputs locally. At L2 and L3 it sends the list version and app match states. After explicit per-round disclosure, it also sends the raw package and component class names of enabled accessibility services for server-side classification. It does not send accessibility events or screen contents. L1 omits both fields. The public build carries no private lists. The private service representation requires the paired gateway and must not be decoded as the older local service match vector.
 The browser demo is separate. Never reuse a ticket, consent or observation from another plan.
 
-## Visible third-party inventory in build 25
+## Visible third-party inventory since build 25
 
 Only an explicitly approved L2 or L3 review with inventory enabled may open these readers after the ticket arrives. The ordinary SDK entry point keeps its prior behavior. Deploy a compatible decoder before enabling this candidate. No extra Android permissions are required.
 
@@ -20,13 +20,40 @@ Each list allows up to 65,536 bytes of entry values. Applications have a 512-ent
 1. Obtain fresh foreground consent for one tier and generate a random 16-byte round ID.
 2. POST an empty body to `https://shark.pvxhome.com/v6/tickets`. Wait for the
    single-use ticket before opening any reader. The grant expires after 30 seconds.
-3. POST one `application/vnd.detectany.observations-v6` frame with the bearer ticket to
+3. POST one raw or negotiated frame with the bearer ticket to
    `https://shark.pvxhome.com/v6/collections`. Both requests carry `X-Plan: 5002`,
    `X-Summary-Version: 6`, `X-Purpose: integrity`, the chosen `X-Scan-Tier` and
    `X-Round` as 32 lowercase hexadecimal characters.
 4. Reject redirects, retries, reused grants and mismatched versions. A 426 at ticket time
    requires an upgrade. A 204 acknowledges admission only. If delivery is uncertain, never
    resend. Stop on cancellation or expiration. Keep raw observations in memory only.
+
+## Per-ticket upload compression
+
+The default body is `application/vnd.detectany.observations-v6`. L1 always uses this
+format. On L2 and L3 a valid ticket can carry exactly one `X-Shark-Upload` header
+matching `g1(\+m1)?(\+c1-[0-9a-f]{64})?`. Ignore missing, duplicate or invalid offers.
+Never reuse an offer across tickets. Both formats require a fixed content length and
+no HTTP content encoding. Ticket and summary bodies are unchanged.
+
+The negotiated media type is `application/vnd.detectany.upload-v1`. It contains a
+one-byte flag mask, a four-byte big-endian original length, a 32-byte dictionary ID
+when bit 0 is set, and one gzip stream. Zero flags mean plain gzip. Bit 0 allows
+exact system CA references with the advertised dictionary. Bit 1 allows lossless
+address deltas in mapping rows. Each replacement preserves row order, field state,
+duplicates and the original byte boundaries. Restore the original frame before
+validation. The original tier limits still apply at each step.
+
+Only a completed, strictly smaller body may replace the raw frame. The shared
+optimization budget is at most 100 ms within the local deadline, reserving 50 ms
+for submission setup. Expiration and cancellation still take priority. No retries.
+
+The SDK resource `detectany-upload.fp` stores the dictionary ID, count and 118
+length/SHA-256 pairs in source order. The ID hashes the concatenation of each
+two-byte big-endian length and its DER bytes. The index is derived from
+https://curl.se/ca/cacert-2026-11-05.pem under https://www.mozilla.org/MPL/2.0/ .
+It does not install a trust anchor. If the index is unavailable or its digest or
+ID differs, omit certificate references. Other negotiated modes remain available.
 
 ## Wire format
 

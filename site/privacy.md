@@ -14,7 +14,7 @@ battery and hardware readings, display changes, recording visibility and foregro
 The input reader captures flags and sources only, excluding coordinates, text, key presses and screen content.
 L3 also sends the lock declaration, patch month, launch Android version group and fresh hardware certificate chain. It can include a package name, signing digest and certificate serial numbers. The temporary private key stays in Android Keystore.
 
-In the Android candidate with version code 25, approving L2 or L3 sends the raw package names of visible third-party apps and the package and class names of third-party accessibility services. These include which services are configured and which Android reports as enabled. This can reveal app use and accessibility needs. Shark matches the names in memory for the current check in Kuala Lumpur. These lists exclude system apps, their updates and unresolved owners. No accessibility events are collected. L1 skips both lists.
+Starting with Android candidate build 25, approving L2 or L3 sends the raw package names of visible third-party apps and the package and class names of third-party accessibility services. These include which services are configured and which Android reports as enabled. This can reveal app use and accessibility needs. Shark matches the names in memory for the current check in Kuala Lumpur. These lists exclude system apps, their updates and unresolved owners. No accessibility events are collected. L1 skips both lists.
 
 On L2 and L3, these observations are separate from local list matches. This check can send the app’s package name, Android app user ID (UID), other package names sharing that UID, installation and data directory paths, profile type, process groups, open file paths, CPU details, sensor names and timing, and debugging settings. On Android 7–9, it can also send local socket names. These names and paths may reveal other apps.
 
@@ -32,7 +32,7 @@ No list is included in public builds. There is no automatic retry or offline dec
 
 ## 中文说明
 
-版本码 25 的 Android 候选版仅在用户逐次同意 L2 或 L3 后，向吉隆坡的 Shark 发送可见第三方应用的原始包名，以及第三方无障碍服务的包名、组件类名、配置及启用状态。这可能暴露应用使用情况和辅助需求。服务端仅在本轮内存中匹配。两份列表均排除系统应用、系统应用更新及归属不明项。不读取无障碍事件。L1 不读取这两份列表。
+从版本码 25 起，Android 候选版仅在用户逐次同意 L2 或 L3 后，向吉隆坡的 Shark 发送可见第三方应用的原始包名，以及第三方无障碍服务的包名、组件类名、配置及启用状态。这可能暴露应用使用情况和辅助需求。服务端仅在本轮内存中匹配。两份列表均排除系统应用、系统应用更新及归属不明项。不读取无障碍事件。L1 不读取这两份列表。
 
 在线版三档检测均使用计划 5002。吉隆坡网关支持受控验收，网络服务商可能保留连接记录。每次需单独同意，先获取一次性凭据，再经 HTTPS 向吉隆坡的 Shark 服务提交。网络基础设施可见来源 IP。服务在内存中处理原始请求。发送后无法撤回，不自动重试。
 

@@ -13,6 +13,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisibleReadingsTest {
+    @Test fun inventoryUsesSharedUpload() {
+        for (tier in listOf(Tier.L2,Tier.L3)) {
+            val review = ScanConsent.candidateWithInventory(tier)
+            val receipt = UploadSessionTest.run("gzip", review)
+            assertEquals(OnlineSdk.Delivery.REJECTED, receipt.delivery)
+            assertFalse(review.inventoryActive())
+        }
+    }
+
     private fun owner(name:String,flags:Int=0) = Owner(name,flags)
     private fun names(r:Reading) = r.rows.map { it.value().decodeToString() }
     private fun source(

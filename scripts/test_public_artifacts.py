@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from check_online_candidate import MODULES, VERSION, verify
+from check_online_candidate import MODULES, ROOT, VERSION, check_upload, verify
 from record_online_candidate import verify_signer
 import zipfile
 
@@ -21,6 +21,20 @@ def archive(entries):
 
 
 class IsolationTest(unittest.TestCase):
+    def test_negotiated_upload(self):
+        name = "detectany-upload.fp"
+        index = (ROOT / "online-sdk/src/main/resources" / name).read_bytes()
+        markers = b"X-Shark-Upload application/vnd.detectany.upload-v1"
+        with zipfile.ZipFile(BytesIO(archive({name: index}))) as sdk:
+            check_upload(sdk, markers)
+            with self.assertRaisesRegex(ValueError, "upload path"):
+                check_upload(sdk, b"X-Shark-Upload")
+        for files in ({}, {name: index[:-1] + bytes([index[-1] ^ 1])}):
+            with zipfile.ZipFile(BytesIO(archive(files))) as sdk, self.assertRaises(ValueError):
+                check_upload(sdk, markers)
+        with self.assertRaisesRegex(ValueError, "marker"):
+            scan("embedded.jar", archive({"catalog.derbin": b"server-only"}))
+
     def test_native_build_metadata(self):
         name = "lib/arm64-v8a/libdetectany_native.so"
         for marker in (b".debug_info", b".zdebug_line", b"/Users/build/", b"/home/runner/",
