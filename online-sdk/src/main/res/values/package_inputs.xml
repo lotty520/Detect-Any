@@ -1,3 +1,4 @@
 <resources>
     <bool name="shark_fixed_packages">false</bool>
+    <bool name="shark_measure_apk">false</bool>
 </resources>

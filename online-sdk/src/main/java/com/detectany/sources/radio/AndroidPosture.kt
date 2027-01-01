@@ -18,7 +18,7 @@ object AndroidPosture {
                            process: () -> String?, runtime: () -> String?): SourceFrame.Packet =
         collect(context,level,allowed,frame,process,runtime,
             { android.icu.util.TimeZone.getRegion(java.util.TimeZone.getDefault().id) },
-            { Locale.getDefault().country }, { File("/sys/class/power_supply").list()?.isEmpty() },
+            { Locale.getDefault().country }, { supplyEmpty(File("/sys/class/power_supply")) },
             System::getProperty)
 
     @Suppress("DEPRECATION")

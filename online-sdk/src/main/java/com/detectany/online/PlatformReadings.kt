@@ -46,11 +46,13 @@ internal class PlatformReadings(
     private val display: ((Reading) -> Reading)? = null,
     private val declarations: (() -> ByteArray)? = null,
     private val proof: ((ByteArray) -> AttestationSource)? = null,
+    private val wholeApk: Boolean = false,
 ) : CandidateSession.Source {
     constructor(tier: OnlineSdk.Tier, app: Context, window: ForegroundReadings? = null,
                 endpoint: EndpointReader? = null, active: () -> Boolean = { false },
                 inventory: Boolean = false) : this(tier,
         context = app,
+        wholeApk = app.resources.getBoolean(R.bool.shark_measure_apk),
         visible = if (inventory && tier != OnlineSdk.Tier.L1) visibleReadings(app,active) else null,
         fixedPackages = {
             if (app.resources.getBoolean(R.bool.shark_fixed_packages)) PackageReadings(FixedPackages.read(),app)
@@ -136,7 +138,17 @@ internal class PlatformReadings(
                     Row("patch",values.int.toString().toByteArray()), Row("launch",values.get().toString().toByteArray())))
             }
             Field.SIGNING -> measurement("signer") { certificate?.invoke() }
-            Field.CODE -> measurement("dex-crc32") {
+            Field.CODE -> if (wholeApk) measurement("apk-sha256") {
+                val info = context?.applicationInfo ?: return@measurement null
+                try {
+                    installedApkDigest(File(info.sourceDir), !info.splitSourceDirs.isNullOrEmpty(), ::checkpoint)
+                } catch (_: SecurityException) {
+                    null
+                } catch (e: IOException) {
+                    checkpoint()
+                    null
+                }
+            } else measurement("dex-crc32") {
                 code?.invoke()?.takeIf { it in 0..0xffffffffL }?.toString()?.toByteArray()
             }
             Field.TRACE -> measurement("tracer") {

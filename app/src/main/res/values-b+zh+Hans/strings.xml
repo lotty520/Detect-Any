@@ -31,9 +31,10 @@
     <string name="approve">仅允许本次</string>
     <string name="more">查看数据明细</string>
     <string name="less">收起数据明细</string>
-    <string name="scope_quick">将发送文件路径、系统属性、应用签名和代码信息，用于检测设备完整性。</string>
-    <string name="scope_full">检测设备完整性需发送系统、网络、屏幕和输入设备信息，以及可见第三方应用的原始包名、无障碍服务包名和组件类名、配置及启用状态。这些信息可能暴露应用使用情况和辅助需求。</string>
-    <string name="scope_deep">检测设备完整性需发送系统、网络、屏幕和输入设备信息，以及可见第三方应用的原始包名、无障碍服务包名和组件类名、配置及启用状态。这些信息可能暴露应用使用情况和辅助需求。还会发送可能含序列号的硬件证明链，私钥留在本机。</string>
+    <string name="scope_quick">将发送文件路径、系统属性、Shark 签名证书及本应用安装包的 SHA-256 摘要。</string>
+    <string name="shark_basic">将发送原始文件路径和读取状态、系统属性名称和值、本应用签名证书、安装包的 SHA-256 摘要及跟踪状态。安装包本身留在本机。</string>
+    <string name="scope_full">Shark 可查询所有已安装应用。本次将发送第三方应用原始包名、无障碍服务包名和组件类名、配置及启用状态，以及本应用签名证书、安装包摘要和系统、网络、屏幕、输入设备信息。这些信息可能暴露应用使用情况和辅助需求。</string>
+    <string name="scope_deep">Shark 可查询所有已安装应用。本次将发送第三方应用原始包名、无障碍服务包名和组件类名、配置及启用状态，以及本应用签名证书、安装包摘要和系统、网络、屏幕、输入设备信息。这些信息可能暴露应用使用情况和辅助需求。还会发送可能含序列号的硬件证明链，私钥留在本机。</string>
     <string name="send_once">%1$s\n通过 HTTPS 发送一次，无法撤回。原始数据仅在内存中处理。</string>
     <string name="unknown">送达状态未知</string>
     <string name="rejected">请求被拒绝</string>

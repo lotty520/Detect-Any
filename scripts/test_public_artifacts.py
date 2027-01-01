@@ -9,7 +9,7 @@ from check_online_candidate import MODULES, ROOT, VERSION, check_upload, verify
 from record_online_candidate import verify_signer
 import zipfile
 
-from check_public_artifacts import scan, check_library
+from check_public_artifacts import scan, check_library, manifest
 
 
 def archive(entries):
@@ -72,6 +72,23 @@ class IsolationTest(unittest.TestCase):
         for entry in ("queries", "uses-permission", "uses-permission-sdk-23"):
             with self.assertRaisesRegex(ValueError, "permissions"):
                 check_library(f"<manifest><{entry}/></manifest>".encode())
+
+    def test_demo_visibility_is_not_inherited_by_hosts(self):
+        def inspect(role, permissions):
+            text = "".join(f"uses-permission: name='{p}'\n" for p in permissions)
+            with patch("check_public_artifacts.android_tool", return_value="tool"), \
+                    patch("subprocess.check_output", side_effect=["", text]):
+                manifest(Path("app-release-unsigned.apk"), role)
+        host = ["android.permission.INTERNET"]
+        app = host + ["android.permission.ACCESS_NETWORK_STATE", "android.permission.DETECT_SCREEN_RECORDING",
+                      "com.detectany.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"]
+        query = ["android.permission.QUERY_ALL_PACKAGES"]
+        inspect("app", app + query)
+        inspect("host", host)
+        for role, items in [("host", host + query), ("app", app), ("app", app + query * 2),
+                            ("app", app + query + ["android.permission.READ_CONTACTS"])]:
+            with self.assertRaisesRegex(ValueError, "permission mismatch"):
+                inspect(role, items)
 
     def test_missing_abi(self):
         files = {"AndroidManifest.xml": b"<manifest/>", "classes.jar": archive({}),

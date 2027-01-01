@@ -27,6 +27,7 @@ HTTP 204 means the test gateway accepted a request. It supplies no score or deci
 | Short input window or missing endpoint reader | Limited coverage. No clean finding is inferred. |
 
 The app requests recording visibility on Android 15 and later. It cannot see the recorded
-image through that permission. A host can omit the permission. The public builds have no
-private package table or broad package visibility permission. A private test build can
+image through that permission. A host can omit the permission. The public demo declares
+`QUERY_ALL_PACKAGES` starting with build 27. The SDK and example host do not declare it.
+Android can still limit visibility. The public builds contain no private package table. A private test build can
 include a fixed table in its native library. Anyone with that build could extract it.

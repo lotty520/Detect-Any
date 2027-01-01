@@ -7,7 +7,15 @@ The browser demo is separate. Never reuse a ticket, consent or observation from 
 
 ## Visible third-party inventory since build 25
 
-Only an explicitly approved L2 or L3 review with inventory enabled may open these readers after the ticket arrives. The ordinary SDK entry point keeps its prior behavior. Deploy a compatible decoder before enabling this candidate. No extra Android permissions are required.
+Only an explicitly approved L2 or L3 review with inventory enabled may open these readers after the ticket arrives. The ordinary SDK entry point keeps its prior behavior. Build 27 adds QUERY_ALL_PACKAGES to the demo only. The SDK uses the visibility granted to its host.
+
+## Signed APK measurement from build 27
+
+After consent and ticket issuance, the standalone demo sends the signing certificate in SIGNING and one CODE row named `apk-sha256` in all tiers. Its value is the lowercase 64-character SHA-256 of the signed, installed base APK. Split installs and read failures report unavailable. No APK bytes are uploaded. The gateway checks both measurements against an independently verified build. A match alone cannot authenticate a client that controls its own reports.
+
+Hosts without `shark_measure_apk` enabled continue to use `dex-crc32`. The new key requires a paired gateway. A single reading cannot combine both formats.
+
+## Inventory encoding
 
 The application and service fields use separate versioned headers, `apps3` and `services3`. The value is `3,omitted,flags`. Omitted counts unresolved owners, capped at 99,999. Flags represent truncation (1), invalid input (2), unavailable service settings (4), unavailable service manager (8) and a difference between available sources (16). A nonzero flag or omitted count requires PARTIAL. A successful empty observation has only its header. Restricted and unavailable observations carry no rows. Mixing generations within a nonempty pair is rejected.
 

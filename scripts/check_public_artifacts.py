@@ -108,6 +108,7 @@ def manifest(path, role):
     if role == "app":
         package = "com.detectany.app" + (".online" if path.name == "app-debug.apk" else "")
         expected |= {"android.permission.ACCESS_NETWORK_STATE", "android.permission.DETECT_SCREEN_RECORDING",
+                     "android.permission.QUERY_ALL_PACKAGES",
                      package + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"}
     actual = re.findall(r"^uses-permission[^:]*: name='([^']+)'", permissions, re.M)
     require(set(actual) == expected and len(actual) == len(expected), f"{role} permission mismatch")

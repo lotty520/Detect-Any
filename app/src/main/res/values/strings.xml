@@ -1,4 +1,5 @@
 <resources>
+    <bool name="shark_measure_apk">true</bool>
     <string name="app_name">Shark</string>
     <string name="about">About Shark</string>
     <string name="about_body">Shark checks device integrity. Higher scores indicate greater risk.</string>
@@ -31,9 +32,10 @@
     <string name="approve">Allow once</string>
     <string name="more">View data details</string>
     <string name="less">Hide data details</string>
-    <string name="scope_quick">Shark will check device integrity using file paths, system properties, app signature and code data.</string>
-    <string name="scope_full">Shark checks device integrity using system, network, display and input data. It sends visible third-party app package names and accessibility component names, settings and enabled status. These can reveal app use and accessibility needs.</string>
-    <string name="scope_deep">Shark checks device integrity using system, network, display and input data. It sends visible third-party app package names and accessibility component names, settings and enabled status. These can reveal app use and accessibility needs. It also sends a hardware certificate chain that may include serial numbers. Private keys stay on this device.</string>
+    <string name="scope_quick">Shark sends file paths, system properties, its signing certificate and the SHA-256 digest of its installed APK.</string>
+    <string name="shark_basic">This sends raw paths and file states, system property names and values, the app signing certificate, the SHA-256 digest of this installed APK and tracing state. The APK itself stays on the phone.</string>
+    <string name="scope_full">Shark can query all installed apps. This check sends third-party package names, accessibility component names, settings and enabled status, plus the app certificate, APK digest, system, network, display and input data. This may reveal app use and accessibility needs.</string>
+    <string name="scope_deep">Shark can query all installed apps. This check sends third-party package names, accessibility component names, settings and enabled status, plus the app certificate, APK digest, system, network, display and input data. This may reveal app use and accessibility needs. It also sends a hardware certificate chain that may include serial numbers. Private keys stay on this device.</string>
     <string name="send_once">%1$s\nData is sent once over HTTPS and cannot be recalled. Raw data stays in memory only.</string>
     <string name="unknown">Delivery unknown</string>
     <string name="rejected">Request declined</string>

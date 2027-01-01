@@ -9,6 +9,30 @@ import java.io.File
 import java.io.IOException
 
 class PlatformReadingsTest {
+    @Test fun digestCoversEveryByteAndNeverFallsBackToDex() {
+        val file = File.createTempFile("shark-base-", ".apk")
+        try {
+            assertNull(installedApkDigest(file, false) {})
+            file.writeText("abc")
+            assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                installedApkDigest(file, false) {}!!.decodeToString())
+            assertNull(installedApkDigest(file, true) {})
+            file.writeBytes(ByteArray(131073) { it.toByte() })
+            val first = installedApkDigest(file, false) {}!!
+            file.appendBytes(byteArrayOf(0))
+            assertFalse(first.contentEquals(installedApkDigest(file, false) {}!!))
+            var count = 0
+            assertThrows(IOException::class.java) {
+                installedApkDigest(file, false) { if (++count == 2) throw IOException("cancelled") }
+            }
+            assertEquals(2,count)
+            for (tier in Tier.values()) {
+                val reader = PlatformReadings(tier,wholeApk = true,code = { fail("Legacy fallback"); 0L })
+                assertEquals(State.UNAVAILABLE, reader.read(Field.CODE).state)
+            }
+        } finally { file.delete() }
+    }
+
     @Test fun guardReadsAreIndependentAndNeverComparedLocally() {
         for (tier in Tier.values()) {
             val reader = PlatformReadings(tier,certificate = { byteArrayOf(1,2) },

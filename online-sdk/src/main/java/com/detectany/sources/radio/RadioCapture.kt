@@ -22,6 +22,7 @@ internal interface Radio {
 }
 
 internal object RadioCapture {
+    private const val READY = 5
     private const val LOADED = 10
     private val keys = setOf(TELEPHONY, SLOTS, SIM, NETWORK, OPERATOR)
     private val beforeRadio = setOf(VPN.key, OWNER.key, SOURCES.key)
@@ -58,7 +59,7 @@ internal object RadioCapture {
         }
         put(TELEPHONY, available?.toString())
         if (available == true) put(SLOTS, slots.joinToString(",").ifEmpty { "-" })
-        if (LOADED in slots) {
+        if (slots.any { it == READY || it == LOADED }) {
             val source = checkNotNull(modem)
             val country = window.read(SIM) { countryValue(source::country) }
             val blank = window.read(OPERATOR) { platform(source::operatorBlank) }

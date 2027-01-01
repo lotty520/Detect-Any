@@ -25,7 +25,7 @@ class PostureReadingsTest {
         assertTrue(bytes.all { it == 0.toByte() })
     }
 
-    private fun sample(slots: List<Int>, level: Int, country: () -> String? = { "" }): SourceFrame.Packet {
+    private fun sample(slots: List<Int>, level: Int, tier: Int = 2, country: () -> String? = { "" }): SourceFrame.Packet {
         val modem = object : Radio {
             override fun available() = true
             override fun count() = slots.size
@@ -35,7 +35,7 @@ class PostureReadingsTest {
             override fun operatorBlank() = true
         }
         val radio = setOf(Input.TELEPHONY,Input.SLOTS,Input.SIM,Input.NETWORK,Input.OPERATOR)
-        return RadioCapture.capture(2,{true},{modem}) { window ->
+        return RadioCapture.capture(tier,{true},{modem}) { window ->
             for (key in Input.entries - radio) {
                 window.record(key,if (key==Input.LEVEL && level<0) Access.UNKNOWN else Access.AVAILABLE)
             }
@@ -44,6 +44,32 @@ class PostureReadingsTest {
                 Row("process","sample".toByteArray()))
             val posture = Reading(if (level<0) State.PARTIAL else State.COMPLETE,rows)
             NextFrame.Frame(mapOf(Field.POSTURE to posture),null,null)
+        }
+    }
+
+    @Test fun readyAndLoadedShareOneSubscriptionReadPerRound() {
+        for (tier in 2..3) for (slots in listOf(listOf(5), listOf(10), listOf(1,5), listOf(5,5), listOf(5,10))) {
+            var calls = 0
+            val packet = sample(slots,60,tier) { calls++; "ca" }
+            val fields = packet.frame.readings.getValue(Field.POSTURE).rows.associate { it.key() to it.value().decodeToString() }
+            assertEquals(1,calls)
+            assertEquals(slots.joinToString(","),fields["slots"])
+            assertEquals("ca",fields["sim"])
+            assertEquals("us",fields["network"])
+            assertEquals("true",fields["operatorBlank"])
+            for (input in listOf(Input.SIM,Input.NETWORK,Input.OPERATOR))
+                assertEquals(Access.AVAILABLE,packet.access[input])
+        }
+    }
+
+    @Test fun restrictedReadyAndMissingSlotsAreDistinct() {
+        val denied = sample(listOf(5),60) { throw SecurityException() }
+        assertEquals(Access.RESTRICTED,denied.access[Input.SIM])
+        assertEquals(Access.AVAILABLE,denied.access[Input.NETWORK])
+        assertFalse(denied.frame.readings.getValue(Field.POSTURE).rows.any { it.key()=="sim" })
+        for ((slots,status) in listOf(listOf(1,1) to Access.SKIPPED, listOf(0,1) to Access.UNKNOWN)) {
+            val packet = sample(slots,60) { error("Unexpected country read") }
+            for (key in listOf(Input.SIM,Input.NETWORK,Input.OPERATOR)) assertEquals(status,packet.access[key])
         }
     }
 

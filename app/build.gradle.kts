@@ -20,7 +20,7 @@ android {
         applicationId = "com.detectany.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 26
+        versionCode = 28
         versionName = "0.8.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -81,6 +81,9 @@ android {
     }
 
     lint {
+        // GitHub demo only. The reviewed inventory has no fixed client target list.
+        // check_public_artifacts.py separately rejects this permission in the SDK and host.
+        warning += "QueryAllPackagesPermission"
         // Include library errors in the app lint gate.
         checkDependencies = true
     }
