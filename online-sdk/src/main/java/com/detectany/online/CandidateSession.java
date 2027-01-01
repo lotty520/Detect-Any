@@ -166,7 +166,8 @@ final class CandidateSession {
         return submit(() -> {
             ForegroundReadings window = tier == OnlineSdk.Tier.L1 ? null : new ForegroundReadings(owner, review);
             PlatformReadings readings = new PlatformReadings(tier, owner.getApplicationContext(), window,
-                review.takeEndpoint(), () -> allowed() && System.nanoTime() - expires < 0);
+                review.takeEndpoint(), () -> allowed() && System.nanoTime() - expires < 0,
+                review.inventoryActive());
             if (window != null) window.start();
             return readings;
         });

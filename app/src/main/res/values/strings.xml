@@ -32,8 +32,8 @@
     <string name="more">View data details</string>
     <string name="less">Hide data details</string>
     <string name="scope_quick">Shark will check device integrity using file paths, system properties, app signature and code data.</string>
-    <string name="scope_full">Shark will check device integrity using system, app, network, display and input device data. This may identify you and reveal which apps you use.</string>
-    <string name="scope_deep">Shark will check device integrity using system, app, network, display, input device and hardware certificate data. This may identify you and reveal which apps you use. Private keys stay on this device.</string>
+    <string name="scope_full">Shark checks device integrity using system, network, display and input data. It sends visible third-party app package names and accessibility component names, settings and enabled status. These can reveal app use and accessibility needs.</string>
+    <string name="scope_deep">Shark checks device integrity using system, network, display and input data. It sends visible third-party app package names and accessibility component names, settings and enabled status. These can reveal app use and accessibility needs. It also sends a hardware certificate chain that may include serial numbers. Private keys stay on this device.</string>
     <string name="send_once">%1$s\nData is sent once over HTTPS and cannot be recalled. Raw data stays in memory only.</string>
     <string name="unknown">Delivery unknown</string>
     <string name="rejected">Request declined</string>

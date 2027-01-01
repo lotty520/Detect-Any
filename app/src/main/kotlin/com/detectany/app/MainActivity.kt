@@ -46,7 +46,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onAction = {
                         if (session != null) cancel()
-                        else if (consent == null) consent = ScanConsent.candidate(tier)
+                        else if (consent == null) consent = if (tier == Tier.L1) ScanConsent.candidate(tier)
+                            else ScanConsent.candidateWithInventory(tier)
                     },
                 )
                 consent?.let { review ->

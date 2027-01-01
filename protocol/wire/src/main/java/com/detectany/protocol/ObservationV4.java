@@ -24,7 +24,7 @@ public final class ObservationV4 {
         SIGNING(3, 1, 16, 8192), CODE(4, 1, 128, 256), TRACE(5, 1, 1, 32),
         PROPERTY_AREA(6, 2, 256, 1024), MOUNT(7, 2, 1024, 4096),
         CERTIFICATE(8, 2, 256, 8192), ENDPOINT(9, 2, 256, 1024),
-        APPLICATION(10, 2, 66, 9), SERVICE(11, 2, 129, 9),
+        APPLICATION(10, 2, 513, 255), SERVICE(11, 2, 129, 1024),
         MAPPING(12, 2, 4096, 2048), DEVICE(13, 2, 64, 1024),
         BEHAVIOR(14, 2, 128, 256), RUNTIME(15, 2, 256, 1024),
         ENVIRONMENT(16, 2, 128, 512), POSTURE(17, 2, 128, 512),
@@ -104,7 +104,12 @@ public final class ObservationV4 {
         } else {
             String value = text(row.value);
             if (field == Field.APPLICATION || field == Field.SERVICE) {
-                // A versioned result vector, never package names, components or certificate bytes.
+                String header = field == Field.APPLICATION ? "apps3" : "services3";
+                if (keys.contains(header)) {
+                    require(keys.size()==1 || !row.key.equals(header), MALFORMED);
+                    return; // The entire v3 vector is validated below.
+                }
+                require(row.value.length <= 9, LIMIT);
                 if (keys.size() == 1) {
                     require(row.key.equals("version") && value.matches("[1-9][0-9]{0,8}"), MALFORMED);
                 } else if (field == Field.APPLICATION) {
@@ -127,12 +132,16 @@ public final class ObservationV4 {
     private static void count(Field field, State state, int size) {
         require(size <= field.maxRows, LIMIT);
         if (field == Field.APPLICATION || field == Field.SERVICE) {
-            require(size <= (field == Field.APPLICATION ? 66 : 129), LIMIT);
-            if (state == State.COMPLETE || state == State.PARTIAL)
-                require(size >= (field == Field.APPLICATION ? 2 : 1), MALFORMED);
+            if (state == State.COMPLETE || state == State.PARTIAL) require(size > 0, MALFORMED);
         }
         require(state == State.COMPLETE || state == State.PARTIAL || size == 0, MALFORMED);
         require(state != State.PARTIAL || size > 0, MALFORMED);
+    }
+
+    private static void inventory(Field field, State state, List<Row> rows) {
+        if (VisibleInventory.current(field,rows)) VisibleInventory.check(field,state,rows);
+        else if (field == Field.APPLICATION && !rows.isEmpty())
+            require(rows.size() >= 2 && rows.size() <= 66, MALFORMED);
     }
 
     /** The L3 challenge binds every observation except the chain created in response. */
@@ -170,6 +179,7 @@ public final class ObservationV4 {
                 Reading reading = fields.get(field);
                 require(reading != null, BINDING);
                 count(field, reading.state, reading.rows.size());
+                inventory(field, reading.state, reading.rows);
                 blocks++;
                 out.writeByte(field.id);
                 out.writeByte(reading.state.code);
@@ -187,6 +197,7 @@ public final class ObservationV4 {
                     rows++;
                 }
             }
+            VisibleInventory.pair(fields);
             require(blocks == fields.size() && rows > 0, BINDING);
             require(buffer.size() <= limit, LIMIT);
             return buffer.toByteArray();
@@ -228,10 +239,12 @@ public final class ObservationV4 {
                     validate(field, row, keys);
                     rows.add(row);
                 }
+                inventory(field, state, rows);
                 result.put(field, new Reading(state, rows));
                 total += size;
             }
             require(total > 0 && in.read() == -1, MALFORMED);
+            VisibleInventory.pair(result);
             return Collections.unmodifiableMap(result);
         } catch (IOException invalid) {
             throw new Contract.Rejection(MALFORMED);

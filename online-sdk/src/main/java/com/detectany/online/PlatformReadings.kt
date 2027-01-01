@@ -17,7 +17,7 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import com.detectany.sdk.InstrumentTargets.EndpointReader
 
-/** Reader for the candidate round only. Local package matching uses fixed host inputs only. */
+/** Readers are scoped to one approved round. Existing hosts keep their previous package mode. */
 internal class PlatformReadings(
     private val tier: OnlineSdk.Tier,
     private val stat: (String) -> Int = { path ->
@@ -41,14 +41,17 @@ internal class PlatformReadings(
     private val context: Context? = null,
     private val packages: PackageReadings? = null,
     private val fixedPackages: (() -> PackageReadings?)? = null,
+    private val visible: VisibleReadings? = null,
     private val foreground: ForegroundReadings? = null,
     private val display: ((Reading) -> Reading)? = null,
     private val declarations: (() -> ByteArray)? = null,
     private val proof: ((ByteArray) -> AttestationSource)? = null,
 ) : CandidateSession.Source {
     constructor(tier: OnlineSdk.Tier, app: Context, window: ForegroundReadings? = null,
-                endpoint: EndpointReader? = null, active: () -> Boolean = { false }) : this(tier,
+                endpoint: EndpointReader? = null, active: () -> Boolean = { false },
+                inventory: Boolean = false) : this(tier,
         context = app,
+        visible = if (inventory && tier != OnlineSdk.Tier.L1) visibleReadings(app,active) else null,
         fixedPackages = {
             if (app.resources.getBoolean(R.bool.shark_fixed_packages)) PackageReadings(FixedPackages.read(),app)
             else null
@@ -114,8 +117,10 @@ internal class PlatformReadings(
             Field.ENVIRONMENT -> environment?.invoke(::checkpoint) ?: Reading(State.UNCONFIGURED, emptyList())
             Field.MAPPING -> readMapping().reading
             Field.POSTURE -> Reading(State.UNCONFIGURED,emptyList())
-            Field.APPLICATION -> listReader.getOrThrow()?.applications(::checkpoint) ?: Reading(State.UNCONFIGURED,emptyList())
-            Field.SERVICE -> listReader.getOrThrow()?.services(::checkpoint) ?: Reading(State.UNCONFIGURED,emptyList())
+            Field.APPLICATION -> visible?.applications(::checkpoint) ?: listReader.getOrThrow()?.applications(::checkpoint)
+                ?: Reading(State.UNCONFIGURED,emptyList())
+            Field.SERVICE -> visible?.services(::checkpoint) ?: listReader.getOrThrow()?.services(::checkpoint)
+                ?: Reading(State.UNCONFIGURED,emptyList())
             Field.DISPLAY -> {
                 val window = foreground?.finish()
                 pendingInput = window?.second

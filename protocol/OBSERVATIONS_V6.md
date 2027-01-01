@@ -5,6 +5,16 @@ The Kuala Lumpur gateway accepts plan 5002 for controlled validation. A live rou
 The private v6.12 host matches fixed visible app inputs locally. At L2 and L3 it sends the list version and app match states. After explicit per-round disclosure, it also sends the raw package and component class names of enabled accessibility services for server-side classification. It does not send accessibility events or screen contents. L1 omits both fields. The public build carries no private lists. The private service representation requires the paired gateway and must not be decoded as the older local service match vector.
 The browser demo is separate. Never reuse a ticket, consent or observation from another plan.
 
+## Visible third-party inventory in build 25
+
+Only an explicitly approved L2 or L3 review with inventory enabled may open these readers after the ticket arrives. The ordinary SDK entry point keeps its prior behavior. Deploy a compatible decoder before enabling this candidate. No extra Android permissions are required.
+
+The application and service fields use separate versioned headers, `apps3` and `services3`. The value is `3,omitted,flags`. Omitted counts unresolved owners, capped at 99,999. Flags represent truncation (1), invalid input (2), unavailable service settings (4), unavailable service manager (8) and a difference between available sources (16). A nonzero flag or omitted count requires PARTIAL. A successful empty observation has only its header. Restricted and unavailable observations carry no rows. Mixing generations within a nonempty pair is rejected.
+
+Applications use ordered keys `v0`, `v1`, … and raw package names. Services use `s0`, `s1`, … and the canonical component prefixed by `S:` for settings only, `M:` for Android manager only or `B:` for both. Values are unique and sorted by name. Settings alone do not establish enablement. The client excludes system apps, updates to system apps and owners it cannot classify. Names cannot establish signatures, content, directory existence or absence of any package.
+
+Each list allows up to 65,536 bytes of entry values. Applications have a 512-entry cap and a 500 ms processing budget. Services have a 64-entry cap and a 150 ms processing budget. The session deadline still applies. Names are used in memory for the approved round only and must stay out of logs, persisted records and responses.
+
 ## One round
 
 1. Obtain fresh foreground consent for one tier and generate a random 16-byte round ID.

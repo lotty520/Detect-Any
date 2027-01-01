@@ -14,6 +14,8 @@ The browser demo uses three fixed samples. It never inspects your phone. The onl
 The online build requires plan 5002 for every tier. The Kuala Lumpur gateway supports controlled validation over HTTPS. Each device check needs separate consent. See the [build guide](site/build.md) and [project documentation](https://lotty520.github.io/shark-android/).
 The public APK and SDK contain no private package list. See the [candidate data contract](protocol/OBSERVATIONS_V6.md).
 
+In build 25, approving L2 or L3 sends visible third-party package names and accessibility service components with their configuration and enabled states to Shark in Kuala Lumpur. This can reveal app use and accessibility needs. L1 skips both lists.
+
 ## Build and try
 
 Use JDK 17+, Android SDK 35, NDK 25.2.9519653 and CMake 3.22.1. The app targets ARM devices running Android 7 or later.

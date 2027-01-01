@@ -20,11 +20,18 @@ DETECT_SCREEN_RECORDING for the visibility of its own window. Hosts may omit it.
 No callback starts before consent. Foreground input is cleared on pause and listeners stop
 at cancellation, expiry or completion. Unavailable evidence must remain unavailable.
 
-The default builds have no private package selectors. An isolated Debug host can provide
-fixed inputs through the Java Native Interface (JNI). The binary can be inspected by its
-recipient. Without a configured table, no list lookup runs. Missing native inputs in a
-configured host mark the affected sources unavailable. A version mismatch is rejected.
-For each review, create a fresh `ScanConsent.candidate(tier)`. Display the full
+The default builds contain no private package selectors. `ScanConsent.candidate(tier)`
+keeps the existing host behavior. Only an isolated host that supplies a fixed table
+can use that local matching path.
+
+The Android app uses `ScanConsent.candidateWithInventory(tier)` at L2 and L3.
+This requires explicit approval to send raw visible third-party package names and
+third-party accessibility component names with their configured and enabled states.
+The server matches them in memory. System apps, updated system apps and unresolved
+owners are excluded from these lists. No accessibility events are read. L1 uses
+`ScanConsent.candidate(tier)` and never opens either reader.
+
+For each review, create a fresh consent object. Display the full
 `candidateNotice(context)` or pair a tier-specific summary with an expandable copy of
 that notice before any ticket or read. Keep the purpose, sensitive data categories,
 destination, retention and one-time transfer terms visible before approval. Call `approve()` only in response to an
@@ -35,7 +42,7 @@ One review covers one plan, tier and round. Discard the review after that attemp
 
 ## Optional host observation for one round
 
-The default app uses `ScanConsent.candidate(tier)` and has no endpoint reader. For L2 or L3,
+The default app has no endpoint reader. A host can use a separate L2 or L3 review to
 bind an existing observation when creating the review, before presenting its notice.
 
 ```kotlin

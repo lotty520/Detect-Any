@@ -15,8 +15,10 @@ public final class ScanConsent implements AutoCloseable {
     private Runnable revoke;
     private EndpointReader endpoint;
     private final boolean endpointConfigured;
+    private final boolean visibleInventory;
 
-    private ScanConsent(OnlineSdk.Tier tier, EndpointReader endpoint) {
+    private ScanConsent(OnlineSdk.Tier tier, EndpointReader endpoint, boolean visibleInventory) {
+        this.visibleInventory = visibleInventory;
         this.tier = Objects.requireNonNull(tier);
         this.plan = com.detectany.sources.SourceFrame.PLAN;
         this.endpoint = endpoint;
@@ -25,13 +27,23 @@ public final class ScanConsent implements AutoCloseable {
     }
 
     public static ScanConsent candidate(OnlineSdk.Tier tier) {
-        return new ScanConsent(tier, null);
+        return new ScanConsent(tier, null, false);
+    }
+
+    /** L2/L3 only. Show the raw package and accessibility disclosure before approving this round. */
+    public static ScanConsent candidateWithInventory(OnlineSdk.Tier tier) {
+        if (tier == OnlineSdk.Tier.L1) throw new IllegalArgumentException("Inventory outside plan");
+        return new ScanConsent(tier, null, true);
+    }
+
+    synchronized boolean inventoryActive() {
+        return visibleInventory && phase == Phase.RUNNING;
     }
 
     /** Bind a single existing observation before showing this L2/L3 notice. Never probe from the callback. */
     public static ScanConsent candidate(OnlineSdk.Tier tier, EndpointReader endpoint) {
         if (tier == OnlineSdk.Tier.L1) throw new IllegalArgumentException("Endpoint outside plan");
-        return new ScanConsent(tier, Objects.requireNonNull(endpoint));
+        return new ScanConsent(tier, Objects.requireNonNull(endpoint), false);
     }
 
     /** Called once by the session after receiving its ticket. */
@@ -48,6 +60,8 @@ public final class ScanConsent implements AutoCloseable {
         if (!isCandidate()) throw new IllegalStateException("Wrong plan");
         StringBuilder text = new StringBuilder(context.getString(R.string.shark_review, tier.name()))
             .append("\n\n").append(context.getString(R.string.shark_basic));
+        if (visibleInventory) text.append("\n\n").append(context.getString(R.string.shark_inventory));
+        else if (tier != OnlineSdk.Tier.L1) text.append("\n\n").append(context.getString(R.string.shark_local_matches));
         if (tier != OnlineSdk.Tier.L1) text.append("\n\n").append(context.getString(R.string.shark_extended));
         if (endpointConfigured) text.append("\n\n").append(context.getString(R.string.shark_endpoint));
         if (tier == OnlineSdk.Tier.L3) text.append("\n\n").append(context.getString(R.string.shark_proof));
