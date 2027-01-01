@@ -18,6 +18,7 @@ APKS = {
     "tools/online-host/build/outputs/apk/release/online-host-release-unsigned.apk": "host",
 }
 MARKERS = (
+    "catalog.derbin", "roots.bin", "profile.bin",
     "QuickTable", "QuickProjection", "PropertyProjection", "AndroidFullReaders", "FullProjection",
     "AndroidQuickKt", "/v2/tickets", "/v2/collections", "/v3/collections", "DetectAny/L3/v2/",
     "LocalAppTargets", "AppFingerprintCollector", "AndroidLocalV3", "SyntheticProofSample",

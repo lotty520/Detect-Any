@@ -1,5 +1,6 @@
 """Check the exact published runtime set and L3 encoding markers before host tests."""
 import argparse
+import hashlib
 import io
 from pathlib import Path
 import re
@@ -20,12 +21,23 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def check_upload(archive, session):
+    index = "detectany-upload.fp"
+    require(archive.namelist().count(index) == 1, "Missing or duplicate upload index")
+    require(hashlib.sha256(archive.read(index)).hexdigest() ==
+            "3ebe26fb2cf38a9b1d6ee7da330bc6cc5e2157ff71ea0184c5a1acbec344844e",
+            "Wrong upload fingerprint index")
+    require(b"X-Shark-Upload" in session and b"application/vnd.detectany.upload-v1" in session,
+            "Missing negotiated upload path")
+
+
 def check_encoding(path):
     with zipfile.ZipFile(path) as archive:
         if path.suffix == ".aar":
             with zipfile.ZipFile(io.BytesIO(archive.read("classes.jar"))) as classes:
                 body = classes.read("com/detectany/online/HardwareProof.class")
                 session = classes.read("com/detectany/online/CandidateSession.class")
+                check_upload(classes, session)
                 require(b"https://shark.pvxhome.com/v6/" in session and
                         not any(s in session for s in (b"/v4/", b"/v5/", b"127.0.0.1", b"localPort")),
                         f"{path.name}: wrong or mixed client routes")
@@ -34,6 +46,7 @@ def check_encoding(path):
                         "Missing v6 challenge or media type")
         else:
             body = b"".join(archive.read(n) for n in archive.namelist() if re.fullmatch(r"classes\d*\.dex", n))
+            check_upload(archive, body)
             require(b"DetectAny/L3/v6/" in body and b"observations-v6" in body and
                     b"https://shark.pvxhome.com/v6/" in body, f"{path.name}: missing v6 session")
     for token in (b"ro.boot.flash.locked", b"SECURITY_PATCH", b"ro.product.first_api_level"):
