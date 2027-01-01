@@ -29,6 +29,7 @@ final class SessionDeadline {
             : TimeUnit.SECONDS.toNanos(10) + OnlineSdk.localBudgetNs(tier));
     }
 
+    synchronized long localEnd() { return limit; }
     synchronized boolean expired() { return System.nanoTime() - limit >= 0; }
 
     synchronized void local(long expires) {

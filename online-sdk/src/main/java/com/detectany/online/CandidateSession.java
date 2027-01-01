@@ -46,6 +46,7 @@ final class CandidateSession {
     private volatile boolean submitted;
     private Outcome ticketFailure = Outcome.INVALID_RESULT;
     private long expires;
+    private String uploadOffer;
     private int stage;
 
     private synchronized void mark(int next) {
@@ -145,7 +146,9 @@ final class CandidateSession {
             } catch (java.io.EOFException truncated) {
                 return null;
             }
-            return key.matches("[A-Za-z0-9_-]{43}") ? key : null;
+            if (!key.matches("[A-Za-z0-9_-]{43}")) return null;
+            if (tier != OnlineSdk.Tier.L1) uploadOffer = Upload.offer(response.headers("X-Shark-Upload"));
+            return key;
         }
     }
 
@@ -157,7 +160,10 @@ final class CandidateSession {
             @Override public long contentLength() { return data.length; }
             @Override public void writeTo(BufferedSink out) throws IOException {
                 if (!written.compareAndSet(false,true) || !allowed()) throw new IOException("Stopped");
-                out.write(data);
+                for (int off = 0; off < data.length; off += 16384) {
+                    if (!allowed()) throw new IOException("Stopped");
+                    out.write(data, off, Math.min(16384, data.length - off));
+                }
             }
         };
     }
@@ -221,6 +227,7 @@ final class CandidateSession {
 
     private Outcome perform(Open factory) {
         byte[] frame = null;
+        Upload upload = null;
         try {
             if (!allowed()) return Outcome.CANCELLED;
             client = buildClient();
@@ -280,10 +287,18 @@ final class CandidateSession {
             mark(3);
             if (System.nanoTime()-expires >= 0) return Outcome.TIMEOUT;
             if (!allowed()) return Outcome.CANCELLED;
+            if (uploadOffer != null) {
+                upload = new Upload(frame, deadline.localEnd(), this::allowed, System::nanoTime);
+                upload.choose(level, uploadOffer, null);
+                if (deadline.expired()) return Outcome.TIMEOUT;
+                if (!allowed()) return Outcome.CANCELLED;
+            }
+            byte[] payload = upload == null ? frame : upload.best;
+            MediaType type = MediaType.get(payload == frame ? SourceFrame.TYPE : Upload.TYPE);
             mark(4);
             if (!deadline.transport()) return Outcome.TIMEOUT;
             try (Response response = execute(request("collections").header("Authorization","Bearer " + key)
-                    .post(body(frame, MediaType.get(SourceFrame.TYPE))).build(),true)) {
+                    .post(body(payload, type)).build(),true)) {
                 if (!allowed()) return Outcome.CANCELLED;
                 if (response.code() == 204) return Outcome.ADMITTED;
                 if (response.code() == 200) {
@@ -306,7 +321,7 @@ final class CandidateSession {
                 return response.code() >= 400 && response.code() < 500 ? Outcome.REJECTED : Outcome.UNKNOWN;
             }
         } catch (java.util.concurrent.CancellationException cancelled) {
-            return Outcome.CANCELLED;
+            return deadline.expired() ? Outcome.TIMEOUT : Outcome.CANCELLED;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return Outcome.CANCELLED;
@@ -320,6 +335,7 @@ final class CandidateSession {
                 return Outcome.TIMEOUT;
             return Outcome.UNKNOWN;
         } finally {
+            if (upload != null) upload.clear();
             if (frame != null) Arrays.fill(frame,(byte)0);
         }
     }

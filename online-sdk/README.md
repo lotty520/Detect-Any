@@ -12,6 +12,12 @@ A 426 at ticket time requires an upgrade. Only HTTP 200 with a valid version 6 s
 bound to this plan, tier, round and coverage returns a result. HTTP 204 supplies no decision.
 A real score of zero is distinct from a missing score. Hardware proof is separate from risk.
 
+The SDK negotiates lossless upload compression with each L2 or L3 ticket. This works
+with both consent entry points and requires no host configuration. L1 and gateways
+without a recognized offer use the original frame. The SDK never resends the frame
+if a compressed submission fails. Compression does not change the approved inputs.
+Keep the packaged `detectany-upload.fp` resource when customizing resource filters.
+
 The fixed JNI snapshot can include one directory metadata check. Only its ordinal
 and state leave the reader. Its display evidence never affects a score.
 The SDK manifest requests no permissions. A host supplies INTERNET for transport and
