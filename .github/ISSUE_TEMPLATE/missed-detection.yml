@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        This issue will be public. Omit serial numbers, accounts, private paths and unrelated apps. Keep raw logs, screenshots and exported reports private.
+        This Shark issue will be public. Omit serial numbers, accounts, private paths and unrelated apps. Keep certificates, tokens, raw logs and screenshots private.
         [Report a vulnerability privately](https://github.com/lotty520/Detect-Any/security/advisories/new).
   - type: input
     id: environment
@@ -17,16 +17,16 @@ body:
   - type: input
     id: build
     attributes:
-      label: Detect-Any version and signature database version
-      description: Check Settings. Use "unknown" for any unavailable version.
+      label: Shark version or commit
+      description: Include whether you used a migration build or a historical APK.
     validations:
       required: true
   - type: input
     id: coverage
     attributes:
       label: Scan tier and coverage
-      description: Check Capabilities. List limited or unavailable checks, or state that all scheduled checks completed.
-      placeholder: L2 Full, C1 limited
+      description: Include the selected level, number of complete groups and policy coverage, if available.
+      placeholder: L2, 8 of 12 complete, INCOMPLETE
     validations:
       required: true
   - type: textarea

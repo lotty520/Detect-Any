@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="472"
+    android:viewportHeight="472">
+    <group android:translateX="108" android:translateY="108">
+        <path
+            android:pathData="@string/shark_contour"
+            android:strokeColor="@color/shark_launcher_foreground"
+            android:strokeWidth="15"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

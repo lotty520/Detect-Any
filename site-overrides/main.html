@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block extrahead %}
+  {{ super() }}
+  <meta property="og:title" content="{{ page.title | default(config.site_name, true) | e }} · Shark">
+  <meta property="og:description" content="{{ config.site_description | e }}">
+  <meta property="og:image" content="{{ config.site_url }}assets/brand/share.png">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" sizes="16x16" href="{{ 'assets/brand/favicon-16.png' | url }}">
+  <link rel="icon" sizes="32x32" href="{{ 'assets/brand/favicon-32.png' | url }}">
+{% endblock %}

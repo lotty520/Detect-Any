@@ -1,27 +1,29 @@
-# Threat model and limits
+# Reading the result
 
-Detect-Any observes the environment available to an ordinary Android application. A finding identifies a condition worth reviewing. It cannot establish who caused the condition, whether the user consented or whether an account is at risk.
+A decision applies to the submitted observations. A score of zero cannot establish that the whole device is safe. Partial and unavailable checks reduce coverage. A compromised client can misrepresent ordinary observations.
 
-## What the app can observe
+The public build has no package list or endpoint reader. L3 reports hardware proof separately from the risk decision. The service checks the app identity and binds the proof to this submission. If verification is unavailable, the other observations can still support a score. A boot warning alone does not establish a false system claim. A missing score does not imply a compromised device.
 
-| Scenario | Evidence the app can collect | Where the evidence stops |
-| --- | --- | --- |
-| Root frameworks such as Magisk, KernelSU or APatch | Package, filesystem, boot state and runtime observations | Installation alone cannot demonstrate active privileges. Kernel-only changes may leave no visible trace. |
-| Process injection and instrumentation such as Zygisk, LSPosed or Frida | Loaded code, unexpected memory mappings, local service behavior and changes to executable code | Visibility depends on the current process, timing and Android restrictions. A scan can miss short-lived changes. |
-| Device identity and attestation | Differences across reported properties, boot information and certificate fields | Stock firmware can ship inconsistent properties. A missing attestation leaves a gap in coverage. |
-| Emulation, containers and cloud devices | Hardware, sensor, graphics and battery observations | Real hardware passed through to a virtual environment can resemble a physical phone. |
-| App-level hosting | Process ownership and private directory discrepancies | A system clone, work profile or installed host alone cannot establish hosting. Multiple Android APIs can return the same underlying metadata. A discrepancy cannot identify a product or establish intent. |
-| Users and profiles | Current user type when available, visible related users and installations of this app in eligible profiles | Android may hide profiles. Counts cannot establish device-wide totals or simultaneous use. |
-| Remote access, recording and automation | App recording visibility, selected video route, display context and input indicators | A mirrored main display may produce no recording callback or secondary display. Display ownership is unknown. Keyboard-only and default remote input may be unobservable. ADB alone does not imply control. |
+A rejected request has no decision. Unknown delivery means the request may have reached the service. Starting again requires a new confirmation.
 
-## Read the result in context
+This development build has not passed full device parity checks against previous releases.
 
-A low score on a limited scan leaves the unavailable checks unresolved. For example, if Android restricts access to socket information, the app cannot use that missing information to establish that a service has stopped. Check **Capabilities**, repeat the same tier and compare the [coverage and verdict rules](detection.md).
+## Candidate plan 5002
 
-A high score can also reflect a legitimate configuration. Review the individual observations before taking action. See [two examples from stock devices](essay-oem-fp-forensics.md).
+All builds on this branch use plan 5002 exclusively. Online access is limited to controlled validation.
+The isolated policy returns a version 6 decision summary for synthetic observations.
+HTTP 204 means the test gateway accepted a request. It supplies no score or decision.
 
-## Network and data
+| Condition | Result in the candidate |
+| --- | --- |
+| No local package list | Unconfigured. No package queries. |
+| Permission denied or a package cannot be seen | Restricted or unobserved. Installation status remains unknown. |
+| Package, fixed directory or remote desktop match | Display evidence only. It adds no points. |
+| An enabled service is observed separately | Shark evaluates the service and handles repeated observations. |
+| Mismatched list version or invalid data | Rejected before a decision. |
+| Short input window or missing endpoint reader | Limited coverage. No clean finding is inferred. |
 
-L1 and L2 do not need an external service. Local endpoint checks may use loopback sockets. When configured, the app checks for signed signature updates at startup. L3 can fetch Google's revocation data and use a local snapshot when available. Network failures can limit freshness.
-
-An exported report may reveal details about the device or installed software. Share only the information needed to reproduce the finding. See [how to report a result](challenge.md).
+The app requests recording visibility on Android 15 and later. It cannot see the recorded
+image through that permission. A host can omit the permission. The public builds have no
+private package table or broad package visibility permission. A private test build can
+include a fixed table in its native library. Anyone with that build could extract it.

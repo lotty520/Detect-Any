@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## Shark online migration (unreleased)
 
-### Changed
+- Use the Shark line mark for the Android launcher, status card, documentation and demo. Show all three check levels and their data sharing terms on one screen.
+- Route L1, L2 and L3 to Shark after per-scan consent. Keep scores and hardware verification on the server.
+- Separate the development application ID from existing installs.
+- Retire offline scoring, local signature updates, pilot replay and offline report exports in this branch.
+- Track coverage gaps and hardware attestation status explicitly. Device parity is pending.
 
-- As of 2026-12-25, the first scan includes scanner initialization. L1 allows 500 ms for the first scan and 60 ms for each subsequent scan. L2 allows 2,500 ms and 1,500 ms respectively. Both tiers include self-protection. The shared 10-second collector deadline and pilot incremental budgets are unchanged. Earlier measurements retain their original verdicts.
+Earlier versions are listed at https://github.com/lotty520/Detect-Any/releases .

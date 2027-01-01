@@ -1,5 +1,5 @@
-site_name: Detect-Any
-site_description: Open-source Android environment integrity checks, evidence grading and verification guides.
+site_name: Shark Docs
+site_description: Android integrity observations and online assessment with Shark.
 site_url: https://lotty520.github.io/Detect-Any/
 repo_url: https://github.com/lotty520/Detect-Any
 repo_name: lotty520/Detect-Any
@@ -10,26 +10,32 @@ site_dir: build/site
 theme:
   name: material
   language: en
+  custom_dir: site-overrides
+  features:
+    - content.code.copy
+  logo: assets/brand/shark-docs.svg
+  favicon: assets/brand/shark-small.svg
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: indigo
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: indigo
-      accent: indigo
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
-  font:
-    text: Inter
-    code: JetBrains Mono
-  icon:
-    logo: material/shield-check
+  font: false
+
+hooks:
+  - scripts/shark_docs.py
+extra_css:
+  - assets/shark.css
 
 markdown_extensions:
   - toc:
@@ -43,11 +49,7 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Detection Coverage: detection.md
-  - detection.zh-CN.md
-  - Threat Model and Limits: boundaries.md
-  - Accuracy and Testing: accuracy.md
-  - Build and Contribute: build.md
-  - "Essay: OEM FP Forensics": essay-oem-fp-forensics.md
-  - Deep-Hiding Challenge: challenge.md
+  - Coverage and limits: boundaries.md
+  - Build and contribute: build.md
   - Privacy: privacy.md
+  - Brand assets: assets/brand/credits.md
