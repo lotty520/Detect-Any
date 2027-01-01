@@ -21,8 +21,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Check protocol isolation and fixtures
         run: ./gradlew -p protocol build
-      - name: Allocate an empty candidate repository
-        run: echo "CANDIDATE=$(mktemp -d)" >> "$GITHUB_ENV"
+      - name: Isolate the debug keystore and candidate repository
+        run: |
+          echo "ANDROID_USER_HOME=$(mktemp -d)" >> "$GITHUB_ENV"
+          echo "CANDIDATE=$(mktemp -d)" >> "$GITHUB_ENV"
+      - name: Verify the generated debug certificate
+        run: |
+          ./gradlew :app:validateSigningDebug
+          keytool -exportcert -alias androiddebugkey -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android > /dev/null
       - name: Build and test the online client
         run: |
           ./gradlew -PDA_ONLINE_REPOSITORY="$CANDIDATE" test :app:assembleDebug :app:assembleDebugAndroidTest :app:assembleRelease :app:lintDebug :online-sdk:lintRelease :app:verify16kAlignment onlineRepository
