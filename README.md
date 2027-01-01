@@ -7,11 +7,11 @@ English · [简体中文](README.zh-CN.md)
 
 **Android integrity checks with online decisions.** Shark continues Detect-Any with an open-source [Android client](app/build.gradle.kts), [SDK](online-sdk/README.md) and [observation protocol](protocol/README.md). Shark runs the risk policy, key attestation verification and scoring on the server.
 
-[Try the synthetic demo](https://shark.pvxhome.com/) · [Review data handling](site/privacy.md) · [Report a device result](https://github.com/lotty520/Detect-Any/issues/new?template=device-report.yml)
+[Try the synthetic demo](https://shark.pvxhome.com/) · [Review data handling](site/privacy.md) · [Report a device result](https://github.com/lotty520/shark-android/issues/new?template=device-report.yml)
 
-The browser demo uses three fixed samples. It never inspects your phone. The online Android build is under validation. [Historical releases](https://github.com/lotty520/Detect-Any/releases/latest) including v0.7.0 are offline diagnostics. Verify the APK against the SHA-256 value in its own release notes before installing.
+The browser demo uses three fixed samples. It never inspects your phone. The online Android build is under validation. [Historical releases](https://github.com/lotty520/shark-android/releases/latest) including v0.7.0 are offline diagnostics. Verify the APK against the SHA-256 value in its own release notes before installing.
 
-This branch requires plan 5002 for every tier. The Kuala Lumpur gateway supports controlled validation over HTTPS. Each device check needs separate consent. See the [build guide](site/build.md) and [project documentation](https://lotty520.github.io/Detect-Any/).
+The online build requires plan 5002 for every tier. The Kuala Lumpur gateway supports controlled validation over HTTPS. Each device check needs separate consent. See the [build guide](site/build.md) and [project documentation](https://lotty520.github.io/shark-android/).
 The public APK and SDK contain no private package list. See the [candidate data contract](protocol/OBSERVATIONS_V6.md).
 
 ## Build and try

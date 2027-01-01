@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         This Shark issue will be public. Omit serial numbers, accounts, private paths and unrelated apps. Keep certificates, tokens, raw logs and screenshots private.
-        [Report a vulnerability privately](https://github.com/lotty520/Detect-Any/security/advisories/new).
+        [Report a vulnerability privately](https://github.com/lotty520/shark-android/security/advisories/new).
   - type: textarea
     id: result
     attributes:

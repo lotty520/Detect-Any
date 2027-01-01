@@ -7,11 +7,11 @@
 
 **Android 设备完整性在线检测。** Shark 延续 Detect-Any 项目，公开 Android 客户端、SDK 和观测协议，风险规则、硬件证明核验、评分与定性均由 Shark 服务执行。
 
-[体验合成样本](https://shark.pvxhome.com/) · [查看隐私说明](site/privacy.md) · [反馈真机结果](https://github.com/lotty520/Detect-Any/issues/new?template=device-report.yml)
+[体验合成样本](https://shark.pvxhome.com/) · [查看隐私说明](site/privacy.md) · [反馈真机结果](https://github.com/lotty520/shark-android/issues/new?template=device-report.yml)
 
-网页只演示三组合成样本，不读取手机。在线版尚在验证，[历史版本](https://github.com/lotty520/Detect-Any/releases/latest)中的 v0.7.0 等 APK 仍使用离线架构。安装前请对照该版本发布说明中的 SHA-256 校验下载文件。
+网页只演示三组合成样本，不读取手机。在线版尚在验证，[历史版本](https://github.com/lotty520/shark-android/releases/latest)中的 v0.7.0 等 APK 仍使用离线架构。安装前请对照该版本发布说明中的 SHA-256 校验下载文件。
 
-迁移分支的三档检测仅使用计划 5002。吉隆坡网关已支持受控验收。真机每次检测均须单独同意，网页体验使用合成样本。公开 APK 和 SDK 不含私有包名名单。详见[候选数据协议](protocol/OBSERVATIONS_V6.md)。
+当前在线版的三档检测仅使用计划 5002。吉隆坡网关已支持受控验收。真机每次检测均须单独同意，网页体验使用合成样本。公开 APK 和 SDK 不含私有包名名单。详见[候选数据协议](protocol/OBSERVATIONS_V6.md)。
 
 ## 构建与体验
 

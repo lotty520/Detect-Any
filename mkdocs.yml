@@ -1,8 +1,8 @@
 site_name: Shark Docs
 site_description: Android integrity observations and online assessment with Shark.
-site_url: https://lotty520.github.io/Detect-Any/
-repo_url: https://github.com/lotty520/Detect-Any
-repo_name: lotty520/Detect-Any
+site_url: https://lotty520.github.io/shark-android/
+repo_url: https://github.com/lotty520/shark-android
+repo_name: lotty520/shark-android
 edit_uri: ""
 docs_dir: site
 site_dir: build/site
