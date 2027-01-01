@@ -6,4 +6,4 @@ Build from the repository root with `./gradlew -p protocol build`. Schema checks
 
 For ticket, tier and hardware proof framing, see [online SDK](../online-sdk/README.md).
 
-The [v6 protocol](OBSERVATIONS_V6.md) has an isolated synthetic admission harness.
+Start with the [v6 protocol](OBSERVATIONS_V6.md) for current inventory limits, consent, transport and response semantics. The [archived v4 contract](OBSERVATIONS_V4.md) describes the shared inner framing. Run the [example host tests](../online-sdk/README.md#evaluate-the-sdk-locally) with synthetic data to exercise the SDK without sending device observations.

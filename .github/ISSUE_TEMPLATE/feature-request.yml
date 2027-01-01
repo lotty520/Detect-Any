@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest an improvement to detection, reporting or documentation.
+description: Describe an SDK integration need or suggest a change to Shark.
 title: "[Idea] "
 body:
   - type: markdown
@@ -11,7 +11,7 @@ body:
     id: result
     attributes:
       label: What would you like to accomplish?
-      description: Describe the situation, what happens today and an observable outcome that would solve it. Use a fictional example if needed.
+      description: Describe the current behavior and the outcome you need. For SDK requests, use a fictional app and explain when it needs a result. Omit company names, customer data and credentials.
     validations:
       required: true
   - type: checkboxes

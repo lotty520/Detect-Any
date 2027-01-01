@@ -1,5 +1,5 @@
 site_name: Shark Docs
-site_description: Android integrity observations and online assessment with Shark.
+site_description: Check Android device integrity with Shark. Review data sharing, download the signed APK or test the open-source Android SDK.
 site_url: https://lotty520.github.io/shark-android/
 repo_url: https://github.com/lotty520/shark-android
 repo_name: lotty520/shark-android
@@ -50,6 +50,6 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Coverage and limits: boundaries.md
-  - Build and contribute: build.md
+  - Install, build and integrate: build.md
   - Privacy: privacy.md
   - Brand assets: assets/brand/credits.md

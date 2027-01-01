@@ -17,6 +17,15 @@ Hosts without `shark_measure_apk` enabled continue to use `dex-crc32`. The new k
 
 ## Inventory encoding
 
+The v6 inventory overrides the historical APPLICATION and SERVICE rows in the [v4 field register](OBSERVATIONS_V4.md). Keep the v4 inner framing. Apply both the [field limits](wire/src/main/java/com/detectany/protocol/ObservationV4.java) and the stricter [inventory checks](wire/src/main/java/com/detectany/protocol/VisibleInventory.java).
+
+| Field | Header | Field ceiling (rows / bytes per value) | Inventory entries excluding header |
+| --- | --- | --- | --- |
+| 10 APPLICATION | `apps3` | 513 / 255 | Up to 512 package names |
+| 11 SERVICE | `services3` | 129 / 1024 | Up to 64 components, each up to 1022 bytes plus a two-byte status prefix |
+
+The header counts as one row. A `services3` reading therefore has at most 65 rows even though the shared field permits 129. The 65,536-byte budget per list below applies to entry values.
+
 The application and service fields use separate versioned headers, `apps3` and `services3`. The value is `3,omitted,flags`. Omitted counts unresolved owners, capped at 99,999. Flags represent truncation (1), invalid input (2), unavailable service settings (4), unavailable service manager (8) and a difference between available sources (16). A nonzero flag or omitted count requires PARTIAL. A successful empty observation has only its header. Restricted and unavailable observations carry no rows. Mixing generations within a nonempty pair is rejected.
 
 Applications use ordered keys `v0`, `v1`, … and raw package names. Services use `s0`, `s1`, … and the canonical component prefixed by `S:` for settings only, `M:` for Android manager only or `B:` for both. Values are unique and sorted by name. Settings alone do not establish enablement. The client excludes system apps, updates to system apps and owners it cannot classify. Names cannot establish signatures, content, directory existence or absence of any package.

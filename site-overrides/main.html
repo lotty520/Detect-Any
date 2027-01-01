@@ -1,11 +1,15 @@
 {% extends "base.html" %}
 {% block extrahead %}
   {{ super() }}
-  <meta property="og:title" content="{{ page.title | default(config.site_name, true) | e }} · Shark">
-  <meta property="og:description" content="{{ config.site_description | e }}">
+  {% if page %}
+  <meta property="og:title" content="{{ (page.meta.title or page.title or config.site_name) | e }} · Shark">
+  <meta property="og:description" content="{{ (page.meta.description or config.site_description) | e }}">
+  <meta property="og:url" content="{{ page.canonical_url | e }}">
   <meta property="og:image" content="{{ config.site_url }}assets/brand/share.png">
+  <meta property="og:image:alt" content="Shark Android integrity checks with three sample results">
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
+  {% endif %}
   <link rel="icon" sizes="16x16" href="{{ 'assets/brand/favicon-16.png' | url }}">
   <link rel="icon" sizes="32x32" href="{{ 'assets/brand/favicon-32.png' | url }}">
 {% endblock %}

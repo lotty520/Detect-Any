@@ -1,6 +1,6 @@
 # Archived v4 observation contract
 
-RC13 uses the [v6 envelope](OBSERVATIONS_V6.md). The field register below still defines the inner body. The v4 HTTP route is retired in the client.
+The current SDK uses the [v6 envelope](OBSERVATIONS_V6.md). It reuses the inner header, field IDs and row framing below. The v4 HTTP route is retired. For the public app's visible inventory, use the [v6 inventory encoding and limits](OBSERVATIONS_V6.md#inventory-encoding). The local match rules and limits for fields 10 and 11 below describe the historical format only.
 
 Version 4, plan 4003, purpose integrity. Isolated synthetic tests only. The production gateway does not register this plan. Never use a v2 or v3 credential, prior consent or a fallback transport. A 204 in the isolated harness means admission only. No v4 decision or hardware trust is implied.
 
@@ -141,8 +141,8 @@ First tier includes all higher tiers. All fields require explicit per-round cons
 | 7 | MOUNT | L2 | 1024 | 4096 | Visible mount table | Layout consistency |
 | 8 | CERTIFICATE | L2 | 256 | 8192 | Readable public DER | System or app provenance |
 | 9 | ENDPOINT | L2 | 256 | 1024 | Platform-visible socket facts | Endpoint consistency |
-| 10 | APPLICATION | L2 | 66 | 9 | Local package matches | Installation evidence, display only |
-| 11 | SERVICE | L2 | 129 | 9 | Local service matches | Installed vs enabled |
+| 10 | APPLICATION | L2 | 66 | 9 | Legacy local matches, see [v6 apps3](OBSERVATIONS_V6.md#inventory-encoding) | Installation evidence, display only |
+| 11 | SERVICE | L2 | 129 | 9 | Legacy local matches, see [v6 services3](OBSERVATIONS_V6.md#inventory-encoding) | Installed vs enabled |
 | 12 | MAPPING | L2 | 4096 | 2048 | Own process mappings | Mapping consistency |
 | 13 | DEVICE | L2 | 64 | 1024 | Platform-permitted model and identifiers | Device baseline |
 | 14 | BEHAVIOR | L2 | 128 | 256 | Existing guarded platform calls | Measurement consistency |

@@ -1,10 +1,26 @@
 # Shark Android SDK
 
-The online build requires [plan 5002](../protocol/OBSERVATIONS_V6.md) for L1, L2 and L3.
-Use synthetic tests for integration.
-The previous SDK constructors, ticket callbacks and collectAndSubmit API have been retired.
-See [ScanSession](../app/src/main/kotlin/com/detectany/app/ScanSession.kt) for lifecycle handling
-and [data handling](../site/privacy.md) for the input categories.
+Use the open-source SDK to review consent, collect Android observations and interpret a Shark response. The service runs the risk policy, scoring and hardware attestation checks. The SDK targets a fixed Shark gateway. Building it locally does not register a production app or grant service access.
+
+## Evaluate the SDK locally
+
+Start from the repository root with the [Android build prerequisites](../site/build.md). Publish the four candidate modules to a fresh local Maven repository, then test and build the independent host. The tests use synthetic inputs and require no phone. The first build may download toolchain dependencies.
+
+```sh
+candidate=$(mktemp -d)
+./gradlew -PDA_ONLINE_REPOSITORY="$candidate" onlineRepository
+./gradlew -p tools/online-host -PDA_ONLINE_REPOSITORY="$candidate" testDebugUnitTest assembleRelease
+```
+
+Follow the [host repository configuration](../tools/online-host/settings.gradle.kts) and [dependency check](../tools/online-host/build.gradle.kts). All modules use the same `online` version in the [version catalog](../gradle/libs.versions.toml). The example resolves them from the local directory.
+
+- Review the consent and submission calls in [Kotlin](../tools/online-host/src/main/java/com/detectany/example/KotlinHost.kt) or [Java](../tools/online-host/src/main/java/com/detectany/example/JavaHost.java).
+- Follow the app's [confirmation screen](../app/src/main/kotlin/com/detectany/app/MainActivity.kt) and [session lifecycle](../app/src/main/kotlin/com/detectany/app/ScanSession.kt). Read [what leaves the phone](../site/privacy.md) before any live check.
+- [Suggest an integration use case](https://github.com/lotty520/shark-android/issues/new?template=feature-request.yml) using a fictional example. GitHub sign-in is required. Issues are public. Omit customer details, app inventories and credentials.
+
+## Consent and online checks
+
+The online build requires [plan 5002](../protocol/OBSERVATIONS_V6.md) for L1, L2 and L3. The previous constructors, ticket callbacks and `collectAndSubmit` API have been retired.
 
 After approval, the SDK requests a single-use ticket from /v6/tickets and sends one
 request to /v6/collections on the same fixed HTTPS origin. Never downgrade or retry.
@@ -101,7 +117,7 @@ returns NOT_SENT. Only a 4xx from the collection endpoint returns REJECTED.
 
 ## Upgrading from RC10
 
-Build all four Maven components at the same RC13 version. Create a new consent for every
+Rebuild all four Maven components at the same version from the [current catalog](../gradle/libs.versions.toml). Create a new consent for every
 attempt. The app and the SDK only submit v6 requests. A host with an existing endpoint
 reader must supply the single matched port for a positive transport and omit it otherwise.
 The default app has no such reader. L2 and L3 preserve independent input availability.
