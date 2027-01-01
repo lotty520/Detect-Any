@@ -171,23 +171,28 @@ public class CandidateConsentTest {
                 review.approve();
                 CandidateSession attempt = session(review,tier,mode);
                 var response = attempt.submit(source(review,mode));
+                String context = "tier=" + tier + " mode=" + mode + " delivery=" + response.delivery
+                    + " reason=" + response.reason + " totalUs=" + response.totalUs;
                 if (mode.equals("receipt") || mode.equals("receiptNone")) {
-                    assertEquals(mode,OnlineSdk.Delivery.ACCEPTED,response.delivery);
-                    assertEquals(6,response.result.outputVersion);
-                    assertEquals(tier,response.result.tier);
-                    assertEquals(tier == Tier.L3,response.result.proof != null);
-                    if (mode.equals("receiptNone")) assertNull(response.result.risk);
+                    assertEquals(context,OnlineSdk.Delivery.ACCEPTED,response.delivery);
+                    assertEquals(context,OnlineSdk.Reason.OK,response.reason);
+                    assertNotNull(context,response.result);
+                    assertEquals(context,6,response.result.outputVersion);
+                    assertEquals(context,tier,response.result.tier);
+                    assertEquals(context,tier == Tier.L3,response.result.proof != null);
+                    if (mode.equals("receiptNone")) assertNull(context,response.result.risk);
                     else {
-                        assertEquals(0,response.result.risk.score);
-                        assertNull(response.result.risk.rating);
+                        assertNotNull(context,response.result.risk);
+                        assertEquals(context,0,response.result.risk.score);
+                        assertNull(context,response.result.risk.rating);
                     }
                 } else {
-                    assertNull(mode,response.result);
-                    assertEquals(mode,OnlineSdk.Delivery.UNKNOWN,response.delivery);
-                    assertEquals(mode,mode.equals("receiptCancel") ? OnlineSdk.Reason.CANCELLED
+                    assertNull(context,response.result);
+                    assertEquals(context,OnlineSdk.Delivery.UNKNOWN,response.delivery);
+                    assertEquals(context,mode.equals("receiptCancel") ? OnlineSdk.Reason.CANCELLED
                         : OnlineSdk.Reason.INVALID_RESULT,response.reason);
                 }
-                assertNull(attempt.submit(source(review,mode)).result);
+                assertNull(context,attempt.submit(source(review,mode)).result);
             }
         }
         assertEquals(51,submits.get());

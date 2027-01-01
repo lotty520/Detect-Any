@@ -116,6 +116,43 @@ public class L2DeadlineTest {
         assertFalse(review.approve());
     }
 
+    @Test public void completedRoundCanHandOffWhileTheOtherWorkerIsOccupied() {
+        // The outer round holds one slot. Each inner round needs the same free slot.
+        SessionDeadline outer = new SessionDeadline(System.nanoTime(),Tier.L3);
+        assertEquals(Outcome.RECEIVED,outer.await(() -> {
+            for (int i = 0; i < 2000; i++) {
+                SessionDeadline next = new SessionDeadline(System.nanoTime(),Tier.L3);
+                assertEquals("handoff " + i,Outcome.RECEIVED,next.await(() -> Outcome.RECEIVED));
+            }
+            return Outcome.RECEIVED;
+        }));
+    }
+
+    @Test public void cancelledReaderStillOccupiesItsSlotUntilItExits() throws Exception {
+        CountDownLatch release = new CountDownLatch(1), finished = new CountDownLatch(1);
+        SessionDeadline cancelled = new SessionDeadline(System.nanoTime(),Tier.L2);
+        try {
+            assertEquals(Outcome.CANCELLED,cancelled.await(() -> {
+                cancelled.cancel();
+                try {
+                    // A platform read may ignore interruption after revocation.
+                    for (;;) try {
+                        if (release.await(5,SECONDS)) return Outcome.CANCELLED;
+                        throw new AssertionError("Reader was not released");
+                    } catch (InterruptedException ignored) { }
+                } finally { finished.countDown(); }
+            }));
+            SessionDeadline second = new SessionDeadline(System.nanoTime(),Tier.L2);
+            assertEquals(Outcome.RECEIVED,second.await(() -> {
+                SessionDeadline third = new SessionDeadline(System.nanoTime(),Tier.L2);
+                assertEquals(Outcome.BUSY,third.await(() -> { throw new AssertionError("Over capacity"); }));
+                SessionDeadline other = new SessionDeadline(System.nanoTime(),Tier.L1);
+                return other.await(() -> Outcome.RECEIVED);
+            }));
+        } finally { release.countDown(); }
+        assertTrue(finished.await(2,SECONDS));
+    }
+
     @Test public void explicitCancellationAndInterruptionAreNotTimeouts() {
         SessionDeadline window = new SessionDeadline(System.nanoTime(),Tier.L2);
         assertEquals(Outcome.CANCELLED,window.await(() -> {

@@ -38,4 +38,8 @@ val checkRuntime by tasks.registering {
             it.moduleVersion!!.version == expectedVersion })
     }
 }
-tasks.withType<Test>().configureEach { dependsOn(checkRuntime) }
+tasks.withType<Test>().configureEach {
+    dependsOn(checkRuntime)
+    // Keep assertion messages visible in the default CI console output.
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+}

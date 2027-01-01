@@ -5,19 +5,29 @@ import static com.detectany.online.CandidateSession.Outcome;
 
 /** The caller owns the deadline. Blocking platform reads may outlive their round. */
 final class SessionDeadline {
-    private static final ExecutorService L1 = pool("online-l1");
-    private static final ExecutorService L2 = pool("online-l2");
-    private static final ExecutorService L3 = pool("online-l3");
-    // No queue behind a stuck reader. A second worker permits immediate handoff.
-    private static ExecutorService pool(String name) {
-        return new ThreadPoolExecutor(0, 2, 10, TimeUnit.SECONDS, new SynchronousQueue<>(), task -> {
-            Thread worker = new Thread(task, name);
-            worker.setDaemon(true);
-            return worker;
-        });
+    private static final Workers L1 = new Workers("online-l1");
+    private static final Workers L2 = new Workers("online-l2");
+    private static final Workers L3 = new Workers("online-l3");
+
+    private static final class Workers {
+        private static final int SIZE = 2;
+        final Semaphore slots = new Semaphore(SIZE);
+        final ThreadPoolExecutor pool;
+
+        Workers(String name) {
+            // Only admitted work can wait for a returning thread. Two blocked readers
+            // hold both permits, so no third round can queue behind them.
+            pool = new ThreadPoolExecutor(SIZE, SIZE, 10, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(SIZE), task -> {
+                    Thread worker = new Thread(task, name);
+                    worker.setDaemon(true);
+                    return worker;
+                });
+            pool.allowCoreThreadTimeOut(true);
+        }
     }
 
-    private final ExecutorService workers;
+    private final Workers workers;
     private final long end;
     private long limit;
     private boolean cancelled;
@@ -56,15 +66,34 @@ final class SessionDeadline {
     Outcome await(Callable<Outcome> work) {
         if (Thread.currentThread().isInterrupted()) return Outcome.CANCELLED;
         if (expired()) return Outcome.TIMEOUT;
-        FutureTask<Outcome> task = new FutureTask<Outcome>(work) {
-            @Override protected void done() {
-                synchronized (SessionDeadline.this) { SessionDeadline.this.notifyAll(); }
+        var task = new FutureTask<Outcome>(work) {
+            boolean finished;
+
+            @Override public void run() {
+                try {
+                    super.run();
+                } finally {
+                    // FutureTask.done() can run on the cancelling thread before the
+                    // reader exits. Release only here, before publishing completion.
+                    workers.slots.release();
+                    synchronized (SessionDeadline.this) {
+                        finished = true;
+                        SessionDeadline.this.notifyAll();
+                    }
+                }
             }
         };
+        if (!workers.slots.tryAcquire()) return Outcome.BUSY;
         try {
-            workers.execute(task);
+            workers.pool.execute(task);
+        } catch (RuntimeException | Error failure) {
+            workers.slots.release();
+            if (failure instanceof RejectedExecutionException) return Outcome.BUSY;
+            throw failure;
+        }
+        try {
             synchronized (this) {
-                while (!cancelled && !task.isDone()) {
+                while (!cancelled && !task.finished) {
                     long left = limit - System.nanoTime();
                     if (left <= 0) return Outcome.TIMEOUT;
                     TimeUnit.NANOSECONDS.timedWait(this, left);
@@ -76,8 +105,6 @@ final class SessionDeadline {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return Outcome.CANCELLED;
-        } catch (RejectedExecutionException busy) {
-            return Outcome.BUSY;
         } catch (ExecutionException failed) {
             Throwable cause = failed.getCause();
             if (cause instanceof Error) throw (Error) cause;
