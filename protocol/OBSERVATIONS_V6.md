@@ -23,6 +23,8 @@ Applications use ordered keys `v0`, `v1`, … and raw package names. Services us
 
 Each list allows up to 65,536 bytes of entry values. Applications have a 512-entry cap and a 500 ms processing budget. Services have a 64-entry cap and a 150 ms processing budget. The session deadline still applies. Names are used in memory for the approved round only and must stay out of logs, persisted records and responses.
 
+The gateway compares each `apps3` package name with registered names and aliases using exact, case-sensitive matching. Multiple matches for one target yield a single display label at the configured B or C grade. Package matches add no points and do not verify third-party APK contents, signatures or running state. Another publisher may reuse the same name. A certificate requirement still needs separate evidence. A partial inventory can establish a match but cannot rule out an installation. The demo's own signing certificate and APK digest are checked separately.
+
 ## One round
 
 1. Obtain fresh foreground consent for one tier and generate a random 16-byte round ID.

@@ -19,7 +19,8 @@ HTTP 204 means the test gateway accepted a request. It supplies no score or deci
 | L1 or a host without a package source | No visible app or service inventory is read. |
 | L2 or L3 with inventory consent | Shark matches visible third-party names on the server. Missing names cannot establish absence. |
 | Configured service without Android enablement evidence | Configuration alone cannot establish that the service is enabled. |
-| Name match without certificate, content or directory evidence | These details remain unverified. |
+| Exact third-party package name or registered alias | One B or C label per target. A different publisher can reuse the same package name. The match does not verify the certificate, APK contents or directory. |
+| Similar name, different case or extra suffix | No match unless that exact spelling is registered. |
 | Permission denied or a package cannot be seen | Restricted or unobserved. Installation status remains unknown. |
 | Package, fixed directory or remote desktop match | Display evidence only. It adds no points. |
 | An enabled service is observed separately | Shark evaluates the service and handles repeated observations. |
